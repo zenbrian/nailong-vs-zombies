@@ -149,7 +149,10 @@ export class Game {
     this.debug = new DebugPanel(root);
     if (this.debug.enabled) this.setupDebug();
 
-    this.pauseOverlay = this.createOverlay('pause-overlay', '<div class="title">已暫停</div><div class="hint">點一下繼續</div>');
+    this.pauseOverlay = this.createOverlay(
+      'pause-overlay',
+      '<div class="px-title big">PAUSED</div><div class="ov-sub">已暫停</div><div class="ov-hint blink-slow">▶ 點一下繼續</div>',
+    );
     this.pauseOverlay.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       this.resume();
@@ -162,7 +165,10 @@ export class Game {
     window.addEventListener('keydown', (e) => {
       if (this.state === 'gameover' && (e.code === 'Enter' || e.code === 'Space')) this.restart();
     });
-    this.createOverlay('rotate-overlay', '<div class="title">請將手機轉為橫向</div>');
+    this.createOverlay(
+      'rotate-overlay',
+      '<div class="px-title">ROTATE</div><div class="ov-sub">請將手機轉為橫向</div>',
+    );
 
     // ── 系統事件 ──
     window.addEventListener('resize', this.onResize);
@@ -299,8 +305,8 @@ export class Game {
     const hint = document.createElement('div');
     hint.id = 'touch-hint';
     hint.innerHTML =
-      '<div class="th-side"><div class="th-ring"></div>左邊：移動<br><small>推到底奔跑</small></div>' +
-      '<div class="th-side"><div class="th-ring aim"></div>右邊：瞄準射擊<br><small>往哪推就往哪射</small></div>';
+      '<div class="th-side"><div class="th-ring"></div><b>MOVE</b>左邊：移動<small>推到底奔跑</small></div>' +
+      '<div class="th-side"><div class="th-ring aim"></div><b>AIM</b>右邊：瞄準射擊<small>往哪推就往哪射</small></div>';
     this.root.appendChild(hint);
     const dismiss = (): void => {
       hint.classList.add('hide');
@@ -346,15 +352,16 @@ export class Game {
 
     const lv = this.progression.level;
     this.gameOverOverlay.innerHTML =
-      `<div class="go-title">奶龍倒下了</div>` +
-      (isNewBest && best > 0 ? `<div class="go-best-new">新紀錄！</div>` : '') +
-      `<div class="go-stats">` +
+      `<div class="px-title big">GAME OVER</div>` +
+      `<div class="ov-sub">奶龍倒下了</div>` +
+      (isNewBest && best > 0 ? `<div class="go-best-new">★ NEW RECORD 新紀錄 ★</div>` : '') +
+      `<div class="go-stats px-box">` +
       `<div><span>存活</span><b>${fmtTime(this.time)}</b></div>` +
-      `<div><span>等級</span><b>Lv ${lv}</b></div>` +
+      `<div><span>等級</span><b>${lv}</b></div>` +
       `<div><span>擊殺</span><b>${this.kills}</b></div>` +
       `</div>` +
-      `<div class="go-best">最佳紀錄 ${fmtTime(Math.max(best, this.time))}</div>` +
-      `<button type="button" class="go-restart">再來一局</button>`;
+      `<div class="go-best">BEST ${fmtTime(Math.max(best, this.time))}</div>` +
+      `<button type="button" class="go-restart px-btn">▶ 再來一局</button>`;
     this.gameOverOverlay.classList.add('visible');
   }
 

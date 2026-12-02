@@ -18,7 +18,7 @@ export class LevelUpModal {
     this.el = document.createElement('div');
     this.el.id = 'levelup-overlay';
     this.el.className = 'overlay';
-    this.el.innerHTML = `<div class="lu-title"></div><div class="lu-sub"></div><div class="lu-cards"></div>`;
+    this.el.innerHTML = `<div class="lu-title px-title"></div><div class="lu-sub"></div><div class="lu-cards"></div>`;
     root.appendChild(this.el);
     this.titleEl = this.el.querySelector('.lu-title')!;
     this.subEl = this.el.querySelector('.lu-sub')!;
@@ -37,13 +37,14 @@ export class LevelUpModal {
     this.choices = choices;
     this.onPick = onPick;
     this.unlockAt = performance.now() + CONFIG.progression.pickDelay * 1000;
-    this.titleEl.textContent = `升級！ Lv ${level}`;
-    this.subEl.textContent = remaining > 1 ? `選一個能力（還有 ${remaining - 1} 次升級）` : '選一個能力';
+    this.titleEl.textContent = 'LEVEL UP!';
+    this.subEl.textContent =
+      `LV ${level}　選一個能力` + (remaining > 1 ? `（還有 ${remaining - 1} 次升級）` : '');
 
     this.cardsEl.innerHTML = '';
     choices.forEach((c, idx) => {
       const card = document.createElement('button');
-      card.className = 'lu-card locked';
+      card.className = 'lu-card px-box locked';
       card.type = 'button';
       if (c.kind === 'heal') {
         card.innerHTML =

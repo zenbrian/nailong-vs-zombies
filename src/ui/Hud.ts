@@ -1,4 +1,5 @@
 import type { Player } from '../entities/Player';
+import { ICON_BOLT, ICON_HEART, ICON_SKULL } from './pixelIcons';
 
 /** HTML 疊加層 HUD。只在數值變化時更新 DOM，避免每幀重排。 */
 export class Hud {
@@ -28,17 +29,22 @@ export class Hud {
     root.insertAdjacentHTML(
       'beforeend',
       `<div id="hud">
-        <div class="xp-bar"><div class="xp-fill"></div></div>
         <div class="hud-row">
-          <div class="hud-left">
-            <div class="stat hp"><span class="icon">❤</span><div class="bar"><div class="fill"></div></div><span class="num"></span></div>
-            <div class="stat en"><span class="icon">⚡</span><div class="bar"><div class="fill"></div></div><span class="num"></span></div>
+          <div class="hud-left px-box">
+            <div class="stat hp">${ICON_HEART}<div class="bar"><div class="fill"></div></div><span class="num"></span></div>
+            <div class="stat en">${ICON_BOLT}<div class="bar"><div class="fill"></div></div><span class="num"></span></div>
           </div>
-          <div class="hud-center"><div class="time">00:00</div><div class="level">Lv 1</div></div>
-          <div class="hud-right"><span class="kills">☠ 0</span></div>
+          <div class="hud-center">
+            <div class="time px-title">00:00</div>
+            <div class="xp-row">
+              <span class="level">LV 1</span>
+              <div class="xp-bar"><div class="xp-fill"></div></div>
+            </div>
+          </div>
+          <div class="hud-right px-box">${ICON_SKULL}<span class="kills">0</span></div>
         </div>
       </div>
-      <div id="wave-warning"><div class="wave-text">屍潮來襲！</div></div>`,
+      <div id="wave-warning"><div class="wave-text px-title">!! 屍潮來襲 !!</div></div>`,
     );
     this.waveEl = root.querySelector<HTMLElement>('#wave-warning')!;
     const q = (sel: string) => root.querySelector<HTMLElement>(sel)!;
@@ -83,11 +89,11 @@ export class Hud {
     }
     if (level !== L.level) {
       L.level = level;
-      this.levelText.textContent = `Lv ${level}`;
+      this.levelText.textContent = `LV ${level}`;
     }
     if (kills !== L.kills) {
       L.kills = kills;
-      this.killText.textContent = `☠ ${kills}`;
+      this.killText.textContent = String(kills);
     }
     const xp = Math.round(xpFrac * 200) / 200;
     if (xp !== L.xp) {

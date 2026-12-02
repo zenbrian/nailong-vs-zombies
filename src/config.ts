@@ -8,7 +8,7 @@ export const CONFIG = {
 
   render: {
     maxPixelRatio: 1.5, // 手機效能關鍵：限制像素比
-    background: 0x2b2f33,
+    background: 0x2a1438, // 遠處霧色：配合 90s 霓虹 UI 改成暗紫色
     fogNear: 30,
     fogFar: 60,
   },
