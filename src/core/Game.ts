@@ -6,6 +6,7 @@ import { RunTrail } from '../entities/RunTrail';
 import { ProjectileSystem } from '../entities/ProjectileSystem';
 import { CHASE, EnemySystem, WANDER } from '../entities/EnemySystem';
 import { GemSystem } from '../entities/GemSystem';
+import { ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
 import { MilkShot } from '../weapons/MilkShot';
 import { OrbitShield } from '../weapons/OrbitShield';
 import { Shockwave } from '../weapons/Shockwave';
@@ -69,6 +70,8 @@ export class Game {
   private readonly orbit: OrbitShield;
   private readonly shockwave: Shockwave;
   private readonly gems: GemSystem;
+  private readonly pickups: PickupSystem;
+  private readonly screenPt = { x: 0, y: 0 };
   private readonly progression = new Progression();
   private readonly statTargets: StatTargets;
   private readonly diff = createDifficulty();
@@ -126,6 +129,7 @@ export class Game {
     this.projectiles = new ProjectileSystem(this.scene);
     this.enemies = new EnemySystem(this.scene);
     this.gems = new GemSystem(this.scene);
+    this.pickups = new PickupSystem(this.scene, this.chunks); // 要在第一次 chunks.update 之前建立
     this.orbit = new OrbitShield(this.scene);
     this.shockwave = new Shockwave(this.scene);
     this.statTargets = { player: this.player, milkShot: this.milkShot, orbit: this.orbit, shockwave: this.shockwave };
@@ -175,6 +179,12 @@ export class Game {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.pause();
     });
+
+    // 開局先把所有材質的 shader 編譯好。否則第一次出現補給、震波等新材質時，
+    // GPU 要當場編譯，手機上會卡一下（實測桌機第一次就要 400ms 以上）
+    this.shockwave.setVisibleForPrecompile(true);
+    this.renderer.compile(this.scene, this.rig.camera);
+    this.shockwave.setVisibleForPrecompile(false);
 
     this.loop = new Loop(this.step, this.render);
   }
@@ -251,6 +261,7 @@ export class Game {
       if (en.hp[i] <= 0) {
         this.kills++;
         this.gems.spawn(en.x[i], en.z[i], CONFIG.enemy.xp);
+        this.pickups.onKill(en.x[i], en.z[i]);
         en.remove(i);
       }
     }
@@ -259,6 +270,9 @@ export class Game {
     // 7. 撿寶石 → 經驗 → 升級
     const gained = this.gems.update(dt, p);
     if (gained > 0) this.progression.addXp(gained);
+
+    // 8. 補給品（隨機生成 + 拾取）
+    this.pickups.update(dt, this.time, p, this.onPickup);
 
     this.time += dt;
     if (p.hp <= 0) this.gameOver();
@@ -315,6 +329,29 @@ export class Game {
     };
     layer.addEventListener('pointerdown', dismiss);
   }
+
+  /** 撿到補給：補血 / 補能量，並在奶龍頭上飄出數字 */
+  private onPickup = (t: PickupType): boolean => {
+    const p = this.player;
+    const c = CONFIG.pickup;
+    let gained: number;
+    if (t === HEAL) {
+      gained = Math.min(c.healAmount, p.maxHp - p.hp);
+      p.hp += gained;
+    } else {
+      gained = Math.min(c.energyAmount, p.maxEnergy - p.energy);
+      p.energy += gained;
+    }
+    if (gained <= 0) return false;
+    this.rig.toScreen(p.x, 2.2, p.z, this.screenPt);
+    this.hud.floatText(
+      t === HEAL ? `+${Math.round(gained)} HP` : `+${Math.round(gained)} EN`,
+      t === HEAL ? 'hp' : 'en',
+      this.screenPt.x,
+      this.screenPt.y,
+    );
+    return true;
+  };
 
   private releaseInputs(): void {
     this.moveStick.release();
@@ -373,6 +410,7 @@ export class Game {
     this.enemies.reset();
     this.projectiles.reset();
     this.gems.reset();
+    this.pickups.reset();
     this.milkShot.reset();
     this.shockwave.reset();
     this.progression.reset();
@@ -398,6 +436,7 @@ export class Game {
     p.render(a, dt);
     this.enemies.render(a, dt);
     this.gems.render(a, dt);
+    this.pickups.render(a, dt);
     this.projectiles.render(a);
     this.orbit.render(a, p.viewX, p.viewZ);
     this.shockwave.render(p.viewX, p.viewZ, dt);
@@ -422,9 +461,10 @@ export class Game {
         `spawn chunk ${s.chunkSpawned} timed ${s.timedSpawned} wave ${s.waveSpawned}  next wave ${this.spawner.secondsToWave.toFixed(0)}s\n` +
         `culled ${s.culled}  despawned ${s.despawned}  full-skip ${s.skippedFull}\n` +
         `bullets ${this.projectiles.count}  gems ${this.gems.count}  xp ${this.progression.xp}/${this.progression.xpToNext()}\n` +
+        `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}\n` +
         `chunkMax ${this.diff.chunkMax.toFixed(1)}  perSec ${this.diff.perSec.toFixed(2)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}\n` +
         `chunk (${c.currentCx}, ${c.currentCz})  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
-        `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [L] level up`
+        `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [L] level up  [P] pickups`
       );
     });
   };
@@ -444,6 +484,11 @@ export class Game {
       if (e.code === 'KeyZ') this.setDebugZoom(!this.debugZoom);
       if (e.code === 'KeyI') this.debugInvincible = !this.debugInvincible;
       if (e.code === 'KeyK') this.debugSpawnRing(50);
+      if (e.code === 'KeyP') {
+        // 在奶龍前方放一顆愛心、一顆閃電
+        this.pickups.spawn(HEAL, this.player.x - 2.5, this.player.z - 3);
+        this.pickups.spawn(ENERGY, this.player.x + 2.5, this.player.z - 3);
+      }
       if (e.code === 'KeyL' && this.state === 'playing') {
         this.progression.addXp(this.progression.xpToNext() - this.progression.xp);
       }

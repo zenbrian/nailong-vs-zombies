@@ -35,6 +35,11 @@ export class Shockwave {
     scene.add(this.ring);
   }
 
+  /** 開局預先編譯 shader 用：暫時讓光圈可見，編譯完再藏起來 */
+  setVisibleForPrecompile(on: boolean): void {
+    this.ring.visible = on;
+  }
+
   reset(): void {
     this.timer = 0;
     this.visualT = 0;

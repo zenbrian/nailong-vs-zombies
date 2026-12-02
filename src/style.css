@@ -389,6 +389,41 @@ body::after {
   text-shadow: 2px 2px 0 var(--px-ink);
 }
 
+/* 撿到補給時的浮動文字 */
+.float-text {
+  position: fixed;
+  z-index: 4;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  font-family: var(--font-num);
+  font-size: 12px;
+  white-space: nowrap;
+  text-shadow:
+    2px 0 0 var(--px-ink),
+    -2px 0 0 var(--px-ink),
+    0 2px 0 var(--px-ink),
+    0 -2px 0 var(--px-ink);
+  animation: float-up 0.9s steps(9) forwards;
+}
+.float-text.hp {
+  color: var(--hp);
+}
+.float-text.en {
+  color: var(--en);
+}
+@keyframes float-up {
+  0% {
+    transform: translate(-50%, -50%) scale(1.4);
+  }
+  20% {
+    transform: translate(-50%, -80%) scale(1);
+  }
+  100% {
+    transform: translate(-50%, -260%);
+    opacity: 0;
+  }
+}
+
 /* ── 疊加畫面（暫停 / 結算 / 升級 / 直式提示） ── */
 .overlay {
   position: fixed;

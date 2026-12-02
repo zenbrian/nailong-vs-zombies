@@ -23,6 +23,17 @@ export class Hud {
     this.waveEl.classList.toggle('visible', on);
   }
 
+  /** 浮動文字（例如撿到補給的 +25 HP），飄上去後自己消失 */
+  floatText(text: string, kind: 'hp' | 'en', screenX: number, screenY: number): void {
+    const el = document.createElement('div');
+    el.className = `float-text ${kind}`;
+    el.textContent = text;
+    el.style.left = `${screenX}px`;
+    el.style.top = `${screenY}px`;
+    document.body.appendChild(el);
+    el.addEventListener('animationend', () => el.remove(), { once: true });
+  }
+
   private last = { hp: -1, maxHp: -1, en: -1, maxEn: -1, exhausted: false, sec: -1, level: -1, kills: -1, xp: -1 };
 
   constructor(root: HTMLElement) {

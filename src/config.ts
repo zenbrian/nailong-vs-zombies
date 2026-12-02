@@ -99,6 +99,32 @@ export const CONFIG = {
     despawnDist: 70,
   },
 
+  // 補給品：血量（愛心）與能量（閃電），卡通渲染（3 渲 2）
+  pickup: {
+    max: 24,
+    healAmount: 25,
+    energyAmount: 40,
+    // 隨機生成：每個新載入的區塊各擲一次
+    chunkHealChance: 0.2,
+    chunkEnergyChance: 0.25,
+    chunkCooldown: 90, // 同一區塊多久內不會再生補給（秒）
+    // 殭屍掉落（低機率，讓站著打也偶爾有補給）
+    killHealChance: 0.015,
+    killEnergyChance: 0.02,
+    // 拾取：靠近時被吸過來（範圍跟寶石一樣受「大胃王」影響）
+    collectDist: 0.9,
+    magnetAccel: 30,
+    magnetMaxSpeed: 14,
+    despawnDist: 70,
+    // 外觀
+    size: 1.15, // 模型高度
+    floatHeight: 1.1,
+    outlineScale: 1.13, // 外框描邊的放大倍率
+    healColor: 0xff4f8b,
+    energyColor: 0xffd23f,
+    outlineColor: 0x1a0526,
+  },
+
   progression: {
     maxAbilityLevel: 5,
     choices: 3,

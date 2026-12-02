@@ -63,6 +63,13 @@ export class CameraRig {
     return v.x > -m && v.x < m && v.y > -m && v.y < m;
   }
 
+  /** 世界座標 → 螢幕像素座標（給浮動文字用） */
+  toScreen(x: number, y: number, z: number, out: { x: number; y: number }): void {
+    const v = this.tmp.set(x, y, z).project(this.camera);
+    out.x = (v.x * 0.5 + 0.5) * window.innerWidth;
+    out.y = (-v.y * 0.5 + 0.5) * window.innerHeight;
+  }
+
   private apply(): void {
     this.camera.position.set(this.tx, this.offY, this.tz + this.offZ);
     this.camera.lookAt(this.tx, 0, this.tz);
