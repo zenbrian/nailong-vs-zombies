@@ -4,7 +4,7 @@ import { clamp, damp, dampAngle } from '../core/math';
 import type { MoveIntent } from '../input/MoveIntent';
 
 /**
- * 奶龍：血量 / 能量 / 經驗，走路與奔跑。
+ * 奶蛙：血量 / 能量 / 經驗，走路與奔跑。
  * 邏輯（update）以固定步長執行；畫面（render）在兩步之間插值。
  */
 export class Player {

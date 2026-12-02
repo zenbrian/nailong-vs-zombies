@@ -330,7 +330,7 @@ export class Game {
     layer.addEventListener('pointerdown', dismiss);
   }
 
-  /** 撿到補給：補血 / 補能量，並在奶龍頭上飄出數字 */
+  /** 撿到補給：補血 / 補能量，並在奶蛙頭上飄出數字 */
   private onPickup = (t: PickupType): boolean => {
     const p = this.player;
     const c = CONFIG.pickup;
@@ -390,7 +390,7 @@ export class Game {
     const lv = this.progression.level;
     this.gameOverOverlay.innerHTML =
       `<div class="px-title big">GAME OVER</div>` +
-      `<div class="ov-sub">奶龍倒下了</div>` +
+      `<div class="ov-sub">奶蛙倒下了</div>` +
       (isNewBest && best > 0 ? `<div class="go-best-new">★ NEW RECORD 新紀錄 ★</div>` : '') +
       `<div class="go-stats px-box">` +
       `<div><span>存活</span><b>${fmtTime(this.time)}</b></div>` +
@@ -485,7 +485,7 @@ export class Game {
       if (e.code === 'KeyI') this.debugInvincible = !this.debugInvincible;
       if (e.code === 'KeyK') this.debugSpawnRing(50);
       if (e.code === 'KeyP') {
-        // 在奶龍前方放一顆愛心、一顆閃電
+        // 在奶蛙前方放一顆愛心、一顆閃電
         this.pickups.spawn(HEAL, this.player.x - 2.5, this.player.z - 3);
         this.pickups.spawn(ENERGY, this.player.x + 2.5, this.player.z - 3);
       }
@@ -495,7 +495,7 @@ export class Game {
     });
   }
 
-  /** 壓力測試：在奶龍周圍一圈生出 n 隻追擊中的殭屍 */
+  /** 壓力測試：在奶蛙周圍一圈生出 n 隻追擊中的殭屍 */
   debugSpawnRing(n: number): void {
     const p = this.player;
     for (let k = 0; k < n; k++) {

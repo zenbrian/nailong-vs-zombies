@@ -6,7 +6,7 @@ import type { SpatialHash } from '../systems/SpatialHash';
 
 const VISUAL_TIME = 0.35;
 
-/** 副武器：震波。每隔一段時間以奶龍為中心造成範圍傷害，並把殭屍擊退。 */
+/** 副武器：震波。每隔一段時間以奶蛙為中心造成範圍傷害，並把殭屍擊退。 */
 export class Shockwave {
   /** 由 Abilities.recomputeStats 設定；level = 0 代表還沒取得 */
   readonly stats = {

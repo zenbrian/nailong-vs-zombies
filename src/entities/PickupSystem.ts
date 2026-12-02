@@ -145,7 +145,7 @@ export class PickupSystem {
         i--;
         continue;
       }
-      // 用不到時不吸過來（避免一直黏在奶龍身上）；用得到時進入範圍就吸
+      // 用不到時不吸過來（避免一直黏在奶蛙身上）；用得到時進入範圍就吸
       if (!useful) {
         this.magnet[i] = 0;
         this.speed[i] = 0;

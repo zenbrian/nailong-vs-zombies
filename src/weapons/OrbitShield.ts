@@ -6,7 +6,7 @@ import type { SpatialHash } from '../systems/SpatialHash';
 
 const MAX_ORBS = 8;
 
-/** 副武器：環繞護盾。幾顆方塊繞著奶龍轉，碰到殭屍就造成傷害（同一隻有命中冷卻）。 */
+/** 副武器：環繞護盾。幾顆方塊繞著奶蛙轉，碰到殭屍就造成傷害（同一隻有命中冷卻）。 */
 export class OrbitShield {
   /** 由 Abilities.recomputeStats 設定；count = 0 代表還沒取得 */
   readonly stats = { count: 0, damage: CONFIG.orbitShield.damage as number };

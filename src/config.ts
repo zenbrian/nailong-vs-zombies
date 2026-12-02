@@ -56,7 +56,7 @@ export const CONFIG = {
     speed: 20,
     life: 1.2, // 飛行多久後回收
     damage: 10,
-    spawnOffset: 0.7, // 從奶龍身前多遠射出
+    spawnOffset: 0.7, // 從奶蛙身前多遠射出
     height: 0.6,
   },
 
@@ -138,7 +138,7 @@ export const CONFIG = {
     radius: 0.45,
     color: 0x4caf50,
     hp: 10, // 基礎血量（乘上難度表的血量倍率）
-    speed: 3.3, // 比奶龍走路 3.0 快，比奔跑 5.0 慢
+    speed: 3.3, // 比奶蛙走路 3.0 快，比奔跑 5.0 慢
     contactDamage: 10,
     xp: 1,
     // 閒晃
@@ -166,7 +166,7 @@ export const CONFIG = {
   spawner: {
     chunkCooldown: 45, // 同一區塊多久內不重刷（秒）
     chunkMemory: 200, // 最多記住幾個區塊的刷怪時間
-    minPlayerDist: 18, // 刷怪點與奶龍的最小距離
+    minPlayerDist: 18, // 刷怪點與奶蛙的最小距離
     offscreenMarginNdc: 0.2, // 判斷「畫面外」時多留的邊（螢幕座標比例）
     pointRetries: 6,
     groupRadius: 3.5, // 同一群殭屍散開的半徑

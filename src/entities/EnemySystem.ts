@@ -145,7 +145,7 @@ export class EnemySystem {
   }
 
   /**
-   * 一個邏輯步：狀態切換 → 想走的速度 → 分離力 → 套用位移 → 推開奶龍 / 接觸傷害。
+   * 一個邏輯步：狀態切換 → 想走的速度 → 分離力 → 套用位移 → 推開奶蛙 / 接觸傷害。
    * hash 必須是這一步開頭用目前位置建好的。
    */
   update(dt: number, p: Player, hash: SpatialHash): void {
@@ -249,7 +249,7 @@ export class EnemySystem {
     // 被同伴叫去追的（只在這一步新進入追擊的殭屍附近找）
     this.processAlerts(hash, p);
 
-    // ── 2. 套用位移、推開奶龍、接觸傷害 ──
+    // ── 2. 套用位移、推開奶蛙、接觸傷害 ──
     const pr = e.radius + CONFIG.player.radius;
     const pr2 = pr * pr;
     const hit2 = (pr + 0.05) * (pr + 0.05);
@@ -264,7 +264,7 @@ export class EnemySystem {
       const od2 = ox * ox + oz * oz;
       if (od2 < hit2) p.takeDamage(e.contactDamage);
       if (od2 < pr2 && od2 > 1e-6) {
-        // 奶龍不會被推動；殭屍貼著奶龍外圈
+        // 奶蛙不會被推動；殭屍貼著奶蛙外圈
         const od = Math.sqrt(od2);
         this.x[i] = p.x + (ox / od) * pr;
         this.z[i] = p.z + (oz / od) * pr;
@@ -300,7 +300,7 @@ export class EnemySystem {
         if (dx * dx + dz * dz > ar2) continue;
         this.state[j] = CHASE;
         this.loseTimer[j] = 0;
-        // 本步已經算好閒晃速度了，改成朝奶龍追
+        // 本步已經算好閒晃速度了，改成朝奶蛙追
         const px = p.x - this.x[j];
         const pz = p.z - this.z[j];
         const pd = Math.hypot(px, pz) || 1;

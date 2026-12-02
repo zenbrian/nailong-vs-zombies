@@ -79,7 +79,7 @@ export const ABILITIES: readonly AbilityDef[] = [
   },
   { id: 'regen', name: '喘口氣', category: '能量', icon: '🌬️', describe: () => '能量回復速度 +20%' },
   { id: 'runCost', name: '省力跑法', category: '能量', icon: '👟', describe: () => '奔跑消耗 -12%' },
-  { id: 'speed', name: '奶龍飛毛腿', category: '移動', icon: '💨', describe: () => '走路和奔跑速度 +8%' },
+  { id: 'speed', name: '奶蛙飛毛腿', category: '移動', icon: '💨', describe: () => '走路和奔跑速度 +8%' },
   { id: 'pickup', name: '大胃王', category: '經驗', icon: '🧲', describe: () => '拾取範圍 +30%' },
 ];
 

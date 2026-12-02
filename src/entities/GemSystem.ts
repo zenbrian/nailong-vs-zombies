@@ -4,7 +4,7 @@ import type { Player } from './Player';
 
 /**
  * 經驗寶石：SoA + 1 個 InstancedMesh。
- * 進入拾取範圍後被「吸住」，加速飛向奶龍；一旦被吸住就不會再放開。
+ * 進入拾取範圍後被「吸住」，加速飛向奶蛙；一旦被吸住就不會再放開。
  */
 export class GemSystem {
   readonly max = CONFIG.gem.max;
