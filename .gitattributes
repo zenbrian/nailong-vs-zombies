@@ -1,0 +1,16 @@
+# 文字檔一律用 LF 存進 git，避免 Windows / Mac 換行符號造成整檔差異
+* text=auto eol=lf
+
+# 二進位資產：不做換行轉換、不比對內容
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ktx2 binary
+*.glb binary
+*.gltf text
+*.blend binary
+*.fbx binary
+*.mp3 binary
+*.ogg binary
+*.wav binary

@@ -1,0 +1,120 @@
+import * as THREE from 'three';
+import { CONFIG } from '../config';
+
+/**
+ * 子彈池：SoA 陣列 + 1 個 InstancedMesh。
+ * 刪除時把最後一顆搬到空位（swap-remove），活著的子彈永遠在 0..count-1。
+ */
+export class ProjectileSystem {
+  readonly max = CONFIG.projectile.max;
+  count = 0;
+
+  readonly x: Float32Array;
+  readonly z: Float32Array;
+  private readonly px: Float32Array; // 上一步位置（插值用）
+  private readonly pz: Float32Array;
+  readonly vx: Float32Array;
+  readonly vz: Float32Array;
+  readonly life: Float32Array;
+  readonly damage: Float32Array;
+  /** 還能再穿透幾隻 */
+  readonly pierce: Int16Array;
+  /** 上一次打中的殭屍 id（穿透時避免連續幾步打中同一隻） */
+  readonly lastHit: Uint32Array;
+
+  private readonly mesh: THREE.InstancedMesh;
+  private readonly m = new THREE.Matrix4();
+  private readonly y = CONFIG.milkShot.height;
+
+  constructor(scene: THREE.Scene) {
+    const n = this.max;
+    this.x = new Float32Array(n);
+    this.z = new Float32Array(n);
+    this.px = new Float32Array(n);
+    this.pz = new Float32Array(n);
+    this.vx = new Float32Array(n);
+    this.vz = new Float32Array(n);
+    this.life = new Float32Array(n);
+    this.damage = new Float32Array(n);
+    this.pierce = new Int16Array(n);
+    this.lastHit = new Uint32Array(n);
+
+    const c = CONFIG.projectile;
+    this.mesh = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(c.radius, 0),
+      new THREE.MeshBasicMaterial({ color: c.color }),
+      n,
+    );
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+    scene.add(this.mesh);
+  }
+
+  reset(): void {
+    this.count = 0;
+    this.mesh.count = 0;
+  }
+
+  spawn(
+    x: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    speed: number,
+    life: number,
+    damage: number,
+    pierce: number,
+  ): void {
+    if (this.count >= this.max) return;
+    const i = this.count++;
+    this.x[i] = this.px[i] = x;
+    this.z[i] = this.pz[i] = z;
+    this.vx[i] = dirX * speed;
+    this.vz[i] = dirZ * speed;
+    this.life[i] = life;
+    this.damage[i] = damage;
+    this.pierce[i] = pierce;
+    this.lastHit[i] = 0;
+  }
+
+  update(dt: number): void {
+    for (let i = 0; i < this.count; i++) {
+      this.life[i] -= dt;
+      if (this.life[i] <= 0) {
+        this.remove(i);
+        i--;
+        continue;
+      }
+      this.px[i] = this.x[i];
+      this.pz[i] = this.z[i];
+      this.x[i] += this.vx[i] * dt;
+      this.z[i] += this.vz[i] * dt;
+    }
+  }
+
+  remove(i: number): void {
+    const last = --this.count;
+    if (i === last) return;
+    this.x[i] = this.x[last];
+    this.z[i] = this.z[last];
+    this.px[i] = this.px[last];
+    this.pz[i] = this.pz[last];
+    this.vx[i] = this.vx[last];
+    this.vz[i] = this.vz[last];
+    this.life[i] = this.life[last];
+    this.damage[i] = this.damage[last];
+    this.pierce[i] = this.pierce[last];
+    this.lastHit[i] = this.lastHit[last];
+  }
+
+  render(alpha: number): void {
+    for (let i = 0; i < this.count; i++) {
+      const rx = this.px[i] + (this.x[i] - this.px[i]) * alpha;
+      const rz = this.pz[i] + (this.z[i] - this.pz[i]) * alpha;
+      this.m.makeTranslation(rx, this.y, rz);
+      this.mesh.setMatrixAt(i, this.m);
+    }
+    this.mesh.count = this.count;
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+}

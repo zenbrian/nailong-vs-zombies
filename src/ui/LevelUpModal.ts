@@ -1,0 +1,85 @@
+import { CONFIG } from '../config';
+import type { Choice } from '../systems/Progression';
+
+/**
+ * 升級三選一。卡片出現後短暫鎖住，避免正在推搖桿的手指剛好點到。
+ * 電腦可以按 1 / 2 / 3 選擇。
+ */
+export class LevelUpModal {
+  private readonly el: HTMLElement;
+  private readonly titleEl: HTMLElement;
+  private readonly subEl: HTMLElement;
+  private readonly cardsEl: HTMLElement;
+  private choices: Choice[] = [];
+  private onPick: ((c: Choice) => void) | null = null;
+  private unlockAt = 0;
+
+  constructor(root: HTMLElement) {
+    this.el = document.createElement('div');
+    this.el.id = 'levelup-overlay';
+    this.el.className = 'overlay';
+    this.el.innerHTML = `<div class="lu-title"></div><div class="lu-sub"></div><div class="lu-cards"></div>`;
+    root.appendChild(this.el);
+    this.titleEl = this.el.querySelector('.lu-title')!;
+    this.subEl = this.el.querySelector('.lu-sub')!;
+    this.cardsEl = this.el.querySelector('.lu-cards')!;
+
+    // 擋住所有觸控，不讓它穿到搖桿層
+    this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    window.addEventListener('keydown', (e) => {
+      if (!this.el.classList.contains('visible')) return;
+      const n = ['Digit1', 'Digit2', 'Digit3', 'Numpad1', 'Numpad2', 'Numpad3'].indexOf(e.code);
+      if (n >= 0) this.pick(n % 3);
+    });
+  }
+
+  show(level: number, remaining: number, choices: Choice[], onPick: (c: Choice) => void): void {
+    this.choices = choices;
+    this.onPick = onPick;
+    this.unlockAt = performance.now() + CONFIG.progression.pickDelay * 1000;
+    this.titleEl.textContent = `升級！ Lv ${level}`;
+    this.subEl.textContent = remaining > 1 ? `選一個能力（還有 ${remaining - 1} 次升級）` : '選一個能力';
+
+    this.cardsEl.innerHTML = '';
+    choices.forEach((c, idx) => {
+      const card = document.createElement('button');
+      card.className = 'lu-card locked';
+      card.type = 'button';
+      if (c.kind === 'heal') {
+        card.innerHTML =
+          `<div class="lu-icon">🍼</div><div class="lu-name">喝口奶</div>` +
+          `<div class="lu-lv">能力已全滿</div><div class="lu-desc">回復 ${c.amount} 血</div>`;
+      } else {
+        const lvText = c.nextLevel === 1 ? '<span class="lu-new">新！</span>' : `Lv ${c.nextLevel - 1} → ${c.nextLevel}`;
+        card.innerHTML =
+          `<div class="lu-icon">${c.def.icon}</div><div class="lu-name">${c.def.name}</div>` +
+          `<div class="lu-lv"><span class="lu-cat">${c.def.category}</span>${lvText}</div>` +
+          `<div class="lu-desc">${c.def.describe(c.nextLevel)}</div>`;
+      }
+      const key = document.createElement('div');
+      key.className = 'lu-key';
+      key.textContent = String(idx + 1);
+      card.appendChild(key);
+      card.addEventListener('click', () => this.pick(idx));
+      this.cardsEl.appendChild(card);
+    });
+    this.el.classList.add('visible');
+    window.setTimeout(() => {
+      this.cardsEl.querySelectorAll('.lu-card').forEach((c) => c.classList.remove('locked'));
+    }, CONFIG.progression.pickDelay * 1000);
+  }
+
+  hide(): void {
+    this.el.classList.remove('visible');
+    this.onPick = null;
+  }
+
+  private pick(idx: number): void {
+    if (!this.onPick || performance.now() < this.unlockAt) return;
+    const c = this.choices[idx];
+    if (!c) return;
+    const fn = this.onPick;
+    this.onPick = null; // 防止連點
+    fn(c);
+  }
+}

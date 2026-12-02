@@ -1,0 +1,98 @@
+import type { Player } from '../entities/Player';
+
+/** HTML 疊加層 HUD。只在數值變化時更新 DOM，避免每幀重排。 */
+export class Hud {
+  private readonly hpFill: HTMLElement;
+  private readonly hpText: HTMLElement;
+  private readonly enBar: HTMLElement;
+  private readonly enFill: HTMLElement;
+  private readonly enText: HTMLElement;
+  private readonly xpFill: HTMLElement;
+  private readonly timeText: HTMLElement;
+  private readonly levelText: HTMLElement;
+  private readonly killText: HTMLElement;
+
+  private readonly waveEl: HTMLElement;
+  private waveShown = false;
+
+  /** 屍潮警告：畫面邊緣紅光閃爍 + 中上方文字 */
+  setWaveWarning(on: boolean): void {
+    if (on === this.waveShown) return;
+    this.waveShown = on;
+    this.waveEl.classList.toggle('visible', on);
+  }
+
+  private last = { hp: -1, maxHp: -1, en: -1, maxEn: -1, exhausted: false, sec: -1, level: -1, kills: -1, xp: -1 };
+
+  constructor(root: HTMLElement) {
+    root.insertAdjacentHTML(
+      'beforeend',
+      `<div id="hud">
+        <div class="xp-bar"><div class="xp-fill"></div></div>
+        <div class="hud-row">
+          <div class="hud-left">
+            <div class="stat hp"><span class="icon">❤</span><div class="bar"><div class="fill"></div></div><span class="num"></span></div>
+            <div class="stat en"><span class="icon">⚡</span><div class="bar"><div class="fill"></div></div><span class="num"></span></div>
+          </div>
+          <div class="hud-center"><div class="time">00:00</div><div class="level">Lv 1</div></div>
+          <div class="hud-right"><span class="kills">☠ 0</span></div>
+        </div>
+      </div>
+      <div id="wave-warning"><div class="wave-text">屍潮來襲！</div></div>`,
+    );
+    this.waveEl = root.querySelector<HTMLElement>('#wave-warning')!;
+    const q = (sel: string) => root.querySelector<HTMLElement>(sel)!;
+    this.hpFill = q('#hud .hp .fill');
+    this.hpText = q('#hud .hp .num');
+    this.enBar = q('#hud .en');
+    this.enFill = q('#hud .en .fill');
+    this.enText = q('#hud .en .num');
+    this.xpFill = q('#hud .xp-fill');
+    this.timeText = q('#hud .time');
+    this.levelText = q('#hud .level');
+    this.killText = q('#hud .kills');
+  }
+
+  update(p: Player, timeSec: number, kills: number, level: number, xpFrac: number): void {
+    const L = this.last;
+    const hp = Math.ceil(p.hp);
+    if (hp !== L.hp || p.maxHp !== L.maxHp) {
+      L.hp = hp;
+      L.maxHp = p.maxHp;
+      this.hpFill.style.transform = `scaleX(${p.hp / p.maxHp})`;
+      this.hpText.textContent = `${hp}/${p.maxHp}`;
+    }
+    // 能量條每 0.5 精度更新一次，看起來平順又不會每幀改 DOM
+    const en = Math.round(p.energy * 2) / 2;
+    if (en !== L.en || p.maxEnergy !== L.maxEn) {
+      L.en = en;
+      L.maxEn = p.maxEnergy;
+      this.enFill.style.transform = `scaleX(${p.energy / p.maxEnergy})`;
+      this.enText.textContent = `${Math.floor(p.energy)}/${p.maxEnergy}`;
+    }
+    if (p.exhausted !== L.exhausted) {
+      L.exhausted = p.exhausted;
+      this.enBar.classList.toggle('exhausted', p.exhausted);
+    }
+    const sec = Math.floor(timeSec);
+    if (sec !== L.sec) {
+      L.sec = sec;
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      this.timeText.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+    if (level !== L.level) {
+      L.level = level;
+      this.levelText.textContent = `Lv ${level}`;
+    }
+    if (kills !== L.kills) {
+      L.kills = kills;
+      this.killText.textContent = `☠ ${kills}`;
+    }
+    const xp = Math.round(xpFrac * 200) / 200;
+    if (xp !== L.xp) {
+      L.xp = xp;
+      this.xpFill.style.transform = `scaleX(${xpFrac})`;
+    }
+  }
+}

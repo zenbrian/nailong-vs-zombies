@@ -1,0 +1,182 @@
+// 所有可調數值集中在這裡。調手感只改這個檔。
+
+export const CONFIG = {
+  loop: {
+    fixedDt: 1 / 60, // 遊戲邏輯固定 60Hz
+    maxSubSteps: 5, // 單幀最多補幾個邏輯步
+  },
+
+  render: {
+    maxPixelRatio: 1.5, // 手機效能關鍵：限制像素比
+    background: 0x2b2f33,
+    fogNear: 30,
+    fogFar: 60,
+  },
+
+  camera: {
+    fov: 40,
+    pitchDeg: 55, // 俯角
+    distance: 22, // 與追蹤點的距離
+    followSharpness: 8, // 越大跟得越緊
+    runLeadDist: 2.5, // 奔跑時鏡頭往前看的距離
+    leadSharpness: 3,
+  },
+
+  player: {
+    size: 1,
+    radius: 0.5,
+    color: 0xffd23f,
+    maxHp: 100,
+    maxEnergy: 100,
+    walkSpeed: 3.0, // 殭屍 3.3：走路會被追上
+    runSpeed: 5.0, // 奔跑甩得掉
+    turnSharpness: 14,
+    invulnTime: 0.5,
+  },
+
+  energy: {
+    runCostPerSec: 100 / 6, // 滿能量（100）剛好可跑 6 秒
+    regenDelay: 0.8, // 停止奔跑後多久開始回復
+    regenWalkPerSec: 15,
+    regenIdlePerSec: 25,
+    exhaustRecoverRatio: 0.15, // 力竭後能量回到最大值的 15% 才能再跑（最大能量升級後也跟著算）
+  },
+
+  joystick: {
+    radiusPx: 60, // 外圈半徑（推到這裡 = 1.0）
+    deadZone: 0.15,
+    runEnter: 0.85, // 推到這裡開始奔跑
+    runExit: 0.7, // 退回這裡以下才恢復走路
+    aimFireThreshold: 0.3, // 右搖桿推過這裡才開火（太小容易誤射）
+  },
+
+  // 主武器：奶泡彈。電腦版按住左鍵朝游標連射；手機版推右搖桿朝那個方向連射
+  milkShot: {
+    interval: 0.25, // 連射間隔（秒）
+    speed: 20,
+    life: 1.2, // 飛行多久後回收
+    damage: 10,
+    spawnOffset: 0.7, // 從奶龍身前多遠射出
+    height: 0.6,
+  },
+
+  projectile: {
+    max: 300,
+    radius: 0.18,
+    color: 0xfff6d5,
+    spreadRad: 0.18, // 散射時每顆子彈之間的夾角（約 10 度）
+  },
+
+  // 副武器：環繞護盾
+  orbitShield: {
+    baseCount: 2, // 取得時的顆數，之後每級 +1
+    radius: 2.0, // 繞行半徑
+    angularSpeed: 3.2, // 弧度 / 秒
+    size: 0.45,
+    hitRadius: 0.45,
+    damage: 8, // 之後每級 +20%
+    hitCooldown: 0.5, // 同一隻殭屍多久才會再被護盾打一次
+    color: 0x7fd8ff,
+  },
+
+  // 副武器：震波
+  shockwave: {
+    cooldown: 3, // 秒；之後每級 -10%
+    radius: 3.5, // 之後每級 +15%
+    damage: 15,
+    knockback: 1.2,
+    color: 0xffe082,
+  },
+
+  gem: {
+    max: 500,
+    size: 0.22,
+    color: 0x4fc3ff,
+    pickupRange: 2.5, // 初始拾取範圍（「大胃王」每級 +30%）
+    collectDist: 0.7, // 距離小於這個就算撿到
+    magnetAccel: 45, // 被吸過來時的加速度
+    magnetMaxSpeed: 20,
+    despawnDist: 70,
+  },
+
+  progression: {
+    maxAbilityLevel: 5,
+    choices: 3,
+    healCardAmount: 30, // 能力全滿後的替代卡片
+    pickDelay: 0.35, // 卡片出現後多久才能點，避免搖桿手指誤觸
+  },
+
+  enemy: {
+    max: 400, // 場上數量上限
+    size: 0.9,
+    radius: 0.45,
+    color: 0x4caf50,
+    hp: 10, // 基礎血量（乘上難度表的血量倍率）
+    speed: 3.3, // 比奶龍走路 3.0 快，比奔跑 5.0 慢
+    contactDamage: 10,
+    xp: 1,
+    // 閒晃
+    wanderSpeedMul: 0.25,
+    wanderChangeMin: 2,
+    wanderChangeMax: 4,
+    wanderIdleChance: 0.3, // 換方向時有機率乾脆站著
+    // 追擊
+    detectRadius: 14, // 玩家進入這個距離就開始追
+    alertRadius: 5, // 開始追時，附近閒晃的同伴也跟著追
+    giveUpRadius: 30, // 玩家跑出這個距離……
+    giveUpTime: 3, // ……超過這麼久就放棄，回到閒晃
+    // 群體
+    separation: 0.6, // 互推強度（0~1；1 = 每步把重疊完全推開）。實測 0.6 最穩、不抖
+    maxSeparationStep: 0.08, // 每步互推位移上限，避免擠成一團時抖動
+    maxNeighbors: 12, // 每隻最多看幾個鄰居
+    // 受擊
+    knockback: 0.25,
+    flashTime: 0.1,
+    // 清除
+    despawnDist: 70, // 超過這個距離直接移除
+    cullMinDist: 28, // 滿額時，只會清掉這個距離外、畫面外的殭屍
+  },
+
+  spawner: {
+    chunkCooldown: 45, // 同一區塊多久內不重刷（秒）
+    chunkMemory: 200, // 最多記住幾個區塊的刷怪時間
+    minPlayerDist: 18, // 刷怪點與奶龍的最小距離
+    offscreenMarginNdc: 0.2, // 判斷「畫面外」時多留的邊（螢幕座標比例）
+    pointRetries: 6,
+    groupRadius: 3.5, // 同一群殭屍散開的半徑
+    openingFactor: 0.5, // 開局周圍區塊的刷怪數量倍率
+    // 隨時間生成（防止站著不動就沒有新殭屍）
+    timedRadiusMin: 22,
+    timedRadiusMax: 26,
+    timedForwardBiasDeg: 60, // 移動中時，偏向前方 ±60 度生成
+    // 屍潮
+    waveInterval: 60, // 每 60 秒一次
+    waveWarning: 3, // 來襲前幾秒開始警告
+    waveRadius: 20, // 包圍圈半徑（若該點在畫面內會再往外推）
+  },
+
+  // 難度時間表（兩點之間線性插值；最後一點之後依 perMinute 繼續成長）
+  difficulty: {
+    table: [
+      { t: 0, chunkMax: 3, perSec: 0.2, wave: 15, hpMul: 1.0 },
+      { t: 60, chunkMax: 5, perSec: 0.4, wave: 20, hpMul: 1.2 },
+      { t: 180, chunkMax: 8, perSec: 0.8, wave: 30, hpMul: 1.6 },
+      { t: 300, chunkMax: 12, perSec: 1.2, wave: 40, hpMul: 2.0 },
+    ],
+    perMinute: { chunkMax: 2, perSec: 0.2, wave: 5, hpMul: 0.3 },
+  },
+
+  spatialHash: {
+    cellSize: 2,
+    gridBits: 7, // 128×128 的循環格子
+  },
+
+  world: {
+    chunkSize: 32, // 區塊邊長
+    gridCell: 4, // 區塊內小格線間距（只是視覺參考）
+    templateCount: 20, // 場景模板數
+    loadRadius: 1, // 1 = 玩家周圍 3×3
+    unloadRadius: 2, // 相距超過 2 格才回收（緩衝，防止邊界抖動）
+    poolSize: 25, // (2*unloadRadius+1)^2：同時存在的區塊上限
+  },
+} as const;

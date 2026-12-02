@@ -1,0 +1,487 @@
+import * as THREE from 'three';
+import { CONFIG } from '../config';
+import { Loop } from './Loop';
+import { Player } from '../entities/Player';
+import { RunTrail } from '../entities/RunTrail';
+import { ProjectileSystem } from '../entities/ProjectileSystem';
+import { CHASE, EnemySystem, WANDER } from '../entities/EnemySystem';
+import { GemSystem } from '../entities/GemSystem';
+import { MilkShot } from '../weapons/MilkShot';
+import { OrbitShield } from '../weapons/OrbitShield';
+import { Shockwave } from '../weapons/Shockwave';
+import { Progression, type Choice } from '../systems/Progression';
+import { recomputeStats, type StatTargets } from '../systems/Abilities';
+import { LevelUpModal } from '../ui/LevelUpModal';
+import { CameraRig } from '../world/CameraRig';
+import { ChunkManager } from '../world/ChunkManager';
+import { SpatialHash } from '../systems/SpatialHash';
+import { Spawner } from '../systems/Spawner';
+import { createDifficulty, difficultyAt } from '../systems/Difficulty';
+import { Joystick } from '../input/Joystick';
+import { Keyboard } from '../input/Keyboard';
+import { Mouse } from '../input/Mouse';
+import { createIntent } from '../input/MoveIntent';
+import { Hud } from '../ui/Hud';
+import { DebugPanel } from '../ui/DebugPanel';
+
+export type GameState = 'playing' | 'paused' | 'levelup' | 'gameover';
+
+const BEST_KEY = 'nailong-vs-zombies.bestTime';
+
+/** 最佳紀錄存在瀏覽器裡；無痕模式等情況存取失敗就當作沒有紀錄 */
+function loadBest(): number {
+  try {
+    return Number(localStorage.getItem(BEST_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveBest(sec: number): void {
+  try {
+    localStorage.setItem(BEST_KEY, String(sec));
+  } catch {
+    // 存不了就算了
+  }
+}
+
+function fmtTime(sec: number): string {
+  const s = Math.floor(sec);
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export class Game {
+  state: GameState = 'playing';
+  private time = 0;
+  private kills = 0;
+
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly rig: CameraRig;
+  private readonly chunks: ChunkManager;
+  private readonly player: Player;
+  private readonly trail: RunTrail;
+  private readonly projectiles: ProjectileSystem;
+  private readonly enemies: EnemySystem;
+  private readonly hash: SpatialHash;
+  private readonly spawner: Spawner;
+  private readonly milkShot = new MilkShot();
+  private readonly orbit: OrbitShield;
+  private readonly shockwave: Shockwave;
+  private readonly gems: GemSystem;
+  private readonly progression = new Progression();
+  private readonly statTargets: StatTargets;
+  private readonly diff = createDifficulty();
+  private readonly queryBuf = new Int32Array(512);
+
+  private readonly moveStick: Joystick; // 左半螢幕
+  private readonly aimStick: Joystick; // 右半螢幕
+  private readonly aimDir = { x: 0, z: 0 };
+  private firingNow = false;
+  private readonly mouse: Mouse;
+  private readonly keyboard = new Keyboard();
+  private readonly intent = createIntent();
+
+  // 滑鼠瞄準：從鏡頭射線打到子彈高度的水平面
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -CONFIG.milkShot.height);
+  private readonly ndc = new THREE.Vector2();
+  private readonly aimPoint = new THREE.Vector3();
+
+  private readonly hud: Hud;
+  private readonly debug: DebugPanel;
+  private readonly pauseOverlay: HTMLElement;
+  private readonly gameOverOverlay: HTMLElement;
+  private readonly levelUpModal: LevelUpModal;
+  private readonly portraitMq = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
+
+  // 除錯
+  private debugZoom = false;
+  private debugInvincible = false; // ?debug 時預設開啟（見 setupDebug），按 I 切換
+  private debugRing: THREE.Mesh | null = null;
+
+  private readonly loop: Loop;
+
+  constructor(private readonly root: HTMLElement) {
+    // ── 渲染器 ──
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, CONFIG.render.maxPixelRatio));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    root.appendChild(this.renderer.domElement);
+
+    // ── 場景 ──
+    const r = CONFIG.render;
+    this.scene.background = new THREE.Color(r.background);
+    this.scene.fog = new THREE.Fog(r.background, r.fogNear, r.fogFar);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x555566, 1.6));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+    sun.position.set(6, 12, 4);
+    this.scene.add(sun);
+
+    this.rig = new CameraRig(window.innerWidth / window.innerHeight);
+    this.chunks = new ChunkManager(this.scene);
+    this.player = new Player(this.scene);
+    this.trail = new RunTrail(this.scene);
+    this.projectiles = new ProjectileSystem(this.scene);
+    this.enemies = new EnemySystem(this.scene);
+    this.gems = new GemSystem(this.scene);
+    this.orbit = new OrbitShield(this.scene);
+    this.shockwave = new Shockwave(this.scene);
+    this.statTargets = { player: this.player, milkShot: this.milkShot, orbit: this.orbit, shockwave: this.shockwave };
+    this.hash = new SpatialHash(this.enemies.max);
+    // Spawner 要在第一次 chunks.update 之前建立，才收得到開局周圍區塊的事件
+    this.spawner = new Spawner(this.chunks, this.enemies, this.rig);
+    this.rig.snap(this.player.x, this.player.z);
+    this.chunks.update(this.player.x, this.player.z);
+
+    // ── 輸入與 UI ──
+    const touchLayer = document.createElement('div');
+    touchLayer.id = 'touch-layer';
+    root.appendChild(touchLayer);
+    this.moveStick = new Joystick(touchLayer, 'left');
+    this.aimStick = new Joystick(touchLayer, 'right');
+    this.mouse = new Mouse(touchLayer);
+    this.setupTouchHint(touchLayer);
+
+    this.hud = new Hud(root);
+    this.levelUpModal = new LevelUpModal(root);
+    this.debug = new DebugPanel(root);
+    if (this.debug.enabled) this.setupDebug();
+
+    this.pauseOverlay = this.createOverlay('pause-overlay', '<div class="title">已暫停</div><div class="hint">點一下繼續</div>');
+    this.pauseOverlay.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.resume();
+    });
+    this.gameOverOverlay = this.createOverlay('gameover-overlay', '');
+    this.gameOverOverlay.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.gameOverOverlay.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('.go-restart')) this.restart();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (this.state === 'gameover' && (e.code === 'Enter' || e.code === 'Space')) this.restart();
+    });
+    this.createOverlay('rotate-overlay', '<div class="title">請將手機轉為橫向</div>');
+
+    // ── 系統事件 ──
+    window.addEventListener('resize', this.onResize);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.pause();
+    });
+
+    this.loop = new Loop(this.step, this.render);
+  }
+
+  start(): void {
+    this.loop.start();
+  }
+
+  pause(): void {
+    if (this.state !== 'playing') return;
+    this.state = 'paused';
+    this.releaseInputs();
+    this.pauseOverlay.classList.add('visible');
+  }
+
+  resume(): void {
+    if (this.state !== 'paused') return;
+    this.state = 'playing';
+    this.pauseOverlay.classList.remove('visible');
+  }
+
+  // ── 固定步長邏輯 ──
+  private step = (dt: number): void => {
+    if (this.state !== 'playing' || this.portraitMq.matches) return;
+    const t0 = performance.now();
+    const p = this.player;
+    const en = this.enemies;
+    difficultyAt(this.time, this.diff);
+
+    // 1. 用目前位置建空間雜湊（本步的瞄準、殭屍互推、子彈判定都用它）
+    this.hash.build(en.x, en.z, en.count);
+
+    // 2. 輸入與瞄準：手機 = 左搖桿移動 + 右搖桿瞄準射擊；電腦 = 鍵盤移動 + 滑鼠左鍵射擊
+    if (!this.moveStick.read(this.intent)) this.keyboard.read(this.intent);
+    let firing = false;
+    let aimX = 0;
+    let aimZ = 0;
+    if (this.aimStick.readAim(this.aimDir)) {
+      firing = true;
+      aimX = this.aimDir.x;
+      aimZ = this.aimDir.z;
+    } else if (this.mouse.leftDown && this.computeAim()) {
+      const dx = this.aimPoint.x - p.x;
+      const dz = this.aimPoint.z - p.z;
+      const len = Math.hypot(dx, dz);
+      if (len > 0.01) {
+        firing = true;
+        aimX = dx / len;
+        aimZ = dz / len;
+      }
+    }
+    p.setAim(firing, aimX, aimZ);
+    this.firingNow = firing;
+
+    // 3. 移動
+    p.godMode = this.debugInvincible;
+    p.update(dt, this.intent);
+    // 區塊載入屬於遊戲邏輯（會觸發刷怪），放在邏輯步裡，不依賴畫面是否有在畫
+    this.chunks.update(p.x, p.z);
+    en.update(dt, p, this.hash);
+    this.orbit.update(dt, p, en, this.hash);
+    this.shockwave.update(dt, p, en, this.hash);
+
+    // 4. 刷怪（新殭屍不在本步的雜湊裡，下一步才參與判定）
+    this.spawner.update(dt, this.time, p, this.diff);
+
+    // 5. 子彈：移動 → 判定 → 發射新的
+    this.projectiles.update(dt);
+    this.resolveBulletHits();
+    this.milkShot.update(dt, firing, p.x, p.z, aimX, aimZ, this.projectiles);
+
+    // 6. 死亡與清除（統一在這裡刪除，前面的編號才穩定）
+    for (let i = en.count - 1; i >= 0; i--) {
+      if (en.hp[i] <= 0) {
+        this.kills++;
+        this.gems.spawn(en.x[i], en.z[i], CONFIG.enemy.xp);
+        en.remove(i);
+      }
+    }
+    this.spawner.despawnFar(p);
+
+    // 7. 撿寶石 → 經驗 → 升級
+    const gained = this.gems.update(dt, p);
+    if (gained > 0) this.progression.addXp(gained);
+
+    this.time += dt;
+    if (p.hp <= 0) this.gameOver();
+    else if (this.progression.pending > 0) this.openLevelUp();
+
+    if (this.debug.enabled) this.debug.addStepTime(performance.now() - t0);
+  };
+
+  private resolveBulletHits(): void {
+    const pr = this.projectiles;
+    const en = this.enemies;
+    const hitR = CONFIG.enemy.radius + CONFIG.projectile.radius;
+    const hitR2 = hitR * hitR;
+    const buf = this.queryBuf;
+    for (let b = 0; b < pr.count; b++) {
+      const bx = pr.x[b];
+      const bz = pr.z[b];
+      // 雜湊是本步開頭建的，殭屍之後又移動了一點，所以查詢範圍多留一些
+      const n = this.hash.query(bx, bz, hitR + 0.3, buf);
+      for (let k = 0; k < n; k++) {
+        const i = buf[k];
+        if (i >= en.count || en.hp[i] <= 0) continue;
+        if (en.id[i] === pr.lastHit[b]) continue; // 穿透中，剛打過這隻
+        const dx = en.x[i] - bx;
+        const dz = en.z[i] - bz;
+        if (dx * dx + dz * dz > hitR2) continue;
+        const sp = Math.hypot(pr.vx[b], pr.vz[b]) || 1;
+        en.hit(i, pr.damage[b], pr.vx[b] / sp, pr.vz[b] / sp);
+        if (pr.pierce[b] > 0) {
+          pr.pierce[b]--;
+          pr.lastHit[b] = en.id[i];
+        } else {
+          pr.remove(b);
+          b--;
+        }
+        break;
+      }
+    }
+  }
+
+  /** 觸控裝置第一次進遊戲時，在左右兩邊提示操作方式；碰一下螢幕就淡出 */
+  private setupTouchHint(layer: HTMLElement): void {
+    if (!window.matchMedia('(pointer: coarse)').matches) return;
+    const hint = document.createElement('div');
+    hint.id = 'touch-hint';
+    hint.innerHTML =
+      '<div class="th-side"><div class="th-ring"></div>左邊：移動<br><small>推到底奔跑</small></div>' +
+      '<div class="th-side"><div class="th-ring aim"></div>右邊：瞄準射擊<br><small>往哪推就往哪射</small></div>';
+    this.root.appendChild(hint);
+    const dismiss = (): void => {
+      hint.classList.add('hide');
+      window.setTimeout(() => hint.remove(), 400);
+      layer.removeEventListener('pointerdown', dismiss);
+    };
+    layer.addEventListener('pointerdown', dismiss);
+  }
+
+  private releaseInputs(): void {
+    this.moveStick.release();
+    this.aimStick.release();
+    this.mouse.release();
+  }
+
+  private openLevelUp(): void {
+    this.state = 'levelup';
+    this.releaseInputs();
+    const prog = this.progression;
+    // 連升多級時，畫面上的等級要顯示「這次選的是第幾級」
+    const levelShown = prog.level - prog.pending + 1;
+    this.levelUpModal.show(levelShown, prog.pending, prog.rollChoices(), this.onPickAbility);
+  }
+
+  private onPickAbility = (c: Choice): void => {
+    this.progression.apply(c, this.statTargets);
+    if (this.progression.pending > 0) {
+      this.openLevelUp(); // 連續升級：依序再選
+    } else {
+      this.levelUpModal.hide();
+      this.state = 'playing';
+    }
+  };
+
+  private gameOver(): void {
+    this.state = 'gameover';
+    this.releaseInputs();
+    this.hud.setWaveWarning(false);
+
+    const best = loadBest();
+    const isNewBest = this.time > best;
+    if (isNewBest) saveBest(this.time);
+
+    const lv = this.progression.level;
+    this.gameOverOverlay.innerHTML =
+      `<div class="go-title">奶龍倒下了</div>` +
+      (isNewBest && best > 0 ? `<div class="go-best-new">新紀錄！</div>` : '') +
+      `<div class="go-stats">` +
+      `<div><span>存活</span><b>${fmtTime(this.time)}</b></div>` +
+      `<div><span>等級</span><b>Lv ${lv}</b></div>` +
+      `<div><span>擊殺</span><b>${this.kills}</b></div>` +
+      `</div>` +
+      `<div class="go-best">最佳紀錄 ${fmtTime(Math.max(best, this.time))}</div>` +
+      `<button type="button" class="go-restart">再來一局</button>`;
+    this.gameOverOverlay.classList.add('visible');
+  }
+
+  /** 重來一局：所有系統回到初始狀態，不重新載入頁面 */
+  restart(): void {
+    this.time = 0;
+    this.kills = 0;
+    this.player.reset();
+    this.enemies.reset();
+    this.projectiles.reset();
+    this.gems.reset();
+    this.milkShot.reset();
+    this.shockwave.reset();
+    this.progression.reset();
+    recomputeStats(this.progression.levels, this.statTargets);
+    this.spawner.reset();
+    this.chunks.reset();
+    this.rig.snap(this.player.x, this.player.z);
+    this.chunks.update(this.player.x, this.player.z); // 重新載入開局區塊 → 觸發開局刷怪
+    this.levelUpModal.hide();
+    this.gameOverOverlay.classList.remove('visible');
+    this.pauseOverlay.classList.remove('visible');
+    this.hud.setWaveWarning(false);
+    this.state = 'playing';
+  }
+
+  // ── 每幀渲染 ──
+  private render = (alpha: number, frameDt: number): void => {
+    const p = this.player;
+    const playing = this.state === 'playing' && !this.portraitMq.matches;
+    const a = playing ? alpha : 1;
+    const dt = playing ? frameDt : 0;
+
+    p.render(a, dt);
+    this.enemies.render(a, dt);
+    this.gems.render(a, dt);
+    this.projectiles.render(a);
+    this.orbit.render(a, p.viewX, p.viewZ);
+    this.shockwave.render(p.viewX, p.viewZ, dt);
+    this.trail.update(dt, p.running && playing, p.viewX, p.viewZ);
+    this.rig.update(p.viewX, p.viewZ, p.moveX, p.moveZ, p.running, frameDt);
+    this.moveStick.setVisual(p.running, p.exhausted);
+    this.aimStick.setFiring(this.firingNow && playing);
+    if (this.debugRing) this.debugRing.position.set(p.viewX, 0.04, p.viewZ);
+
+    this.renderer.render(this.scene, this.rig.camera);
+
+    this.hud.update(p, this.time, this.kills, this.progression.level, this.progression.xpFrac);
+    this.hud.setWaveWarning(this.state === 'playing' && this.spawner.waveIncoming);
+    this.debug.update(frameDt, this.renderer, () => {
+      const c = this.chunks;
+      const en = this.enemies;
+      const s = this.spawner.stats;
+      return (
+        `state ${this.state}  pos ${p.x.toFixed(1)}, ${p.z.toFixed(1)}  hp ${p.hp.toFixed(0)}\n` +
+        `move ${p.running ? 'RUN' : p.moving ? 'walk' : 'idle'}${p.exhausted ? ' (exhausted)' : ''}  energy ${p.energy.toFixed(1)}\n` +
+        `zombies ${en.count}/${en.max}  wander ${en.countByState(WANDER)}  chase ${en.countByState(CHASE)}\n` +
+        `spawn chunk ${s.chunkSpawned} timed ${s.timedSpawned} wave ${s.waveSpawned}  next wave ${this.spawner.secondsToWave.toFixed(0)}s\n` +
+        `culled ${s.culled}  despawned ${s.despawned}  full-skip ${s.skippedFull}\n` +
+        `bullets ${this.projectiles.count}  gems ${this.gems.count}  xp ${this.progression.xp}/${this.progression.xpToNext()}\n` +
+        `chunkMax ${this.diff.chunkMax.toFixed(1)}  perSec ${this.diff.perSec.toFixed(2)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}\n` +
+        `chunk (${c.currentCx}, ${c.currentCz})  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
+        `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [L] level up`
+      );
+    });
+  };
+
+  // ── 除錯工具（?debug） ──
+  private setupDebug(): void {
+    this.debugInvincible = true; // 除錯模式預設不扣血
+    // 發現範圍：圈內的殭屍會開始追
+    const R = CONFIG.enemy.detectRadius;
+    this.debugRing = new THREE.Mesh(
+      new THREE.RingGeometry(R - 0.08, R + 0.08, 96).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xff5252, transparent: true, opacity: 0.5, depthWrite: false }),
+    );
+    this.scene.add(this.debugRing);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyZ') this.setDebugZoom(!this.debugZoom);
+      if (e.code === 'KeyI') this.debugInvincible = !this.debugInvincible;
+      if (e.code === 'KeyK') this.debugSpawnRing(50);
+      if (e.code === 'KeyL' && this.state === 'playing') {
+        this.progression.addXp(this.progression.xpToNext() - this.progression.xp);
+      }
+    });
+  }
+
+  /** 壓力測試：在奶龍周圍一圈生出 n 隻追擊中的殭屍 */
+  debugSpawnRing(n: number): void {
+    const p = this.player;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + Math.random() * 0.1;
+      const d = 22 + Math.random() * 6;
+      this.enemies.spawn(p.x + Math.sin(a) * d, p.z + Math.cos(a) * d, CHASE, this.diff.hpMul);
+    }
+  }
+
+  private setDebugZoom(on: boolean): void {
+    this.debugZoom = on;
+    this.rig.setZoom(on ? 4 : 1);
+    const r = CONFIG.render;
+    this.scene.fog = on ? null : new THREE.Fog(r.background, r.fogNear, r.fogFar);
+  }
+
+  /** 游標 → 世界座標的瞄準點；成功時寫入 this.aimPoint */
+  private computeAim(): boolean {
+    if (!this.mouse.hasPosition) return false;
+    this.ndc.set((this.mouse.x / window.innerWidth) * 2 - 1, -(this.mouse.y / window.innerHeight) * 2 + 1);
+    this.raycaster.setFromCamera(this.ndc, this.rig.camera);
+    return this.raycaster.ray.intersectPlane(this.aimPlane, this.aimPoint) !== null;
+  }
+
+  private onResize = (): void => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, CONFIG.render.maxPixelRatio));
+    this.renderer.setSize(w, h);
+    this.rig.setAspect(w / h);
+  };
+
+  private createOverlay(id: string, html: string): HTMLElement {
+    const el = document.createElement('div');
+    el.id = id;
+    el.className = 'overlay';
+    el.innerHTML = html;
+    this.root.appendChild(el);
+    return el;
+  }
+}

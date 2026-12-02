@@ -1,0 +1,13 @@
+node_modules
+dist
+
+# Blender 自動備份
+*.blend1
+*.blend2
+
+# 個人設定（不同電腦各自不同）
+.claude/settings.local.json
+
+# 系統檔
+.DS_Store
+Thumbs.db
