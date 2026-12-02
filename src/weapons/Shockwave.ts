@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
-import type { EnemySystem } from '../entities/EnemySystem';
+import { EnemySystem } from '../entities/EnemySystem';
 import type { Player } from '../entities/Player';
 import type { SpatialHash } from '../systems/SpatialHash';
 
@@ -53,16 +53,15 @@ export class Shockwave {
     this.timer = this.stats.cooldown;
     this.visualT = VISUAL_TIME;
 
-    const r = this.stats.radius + CONFIG.enemy.radius;
-    const r2 = r * r;
-    const n = hash.query(p.x, p.z, r + 0.3, this.buf);
+    const n = hash.query(p.x, p.z, this.stats.radius + EnemySystem.maxRadius + 0.3, this.buf);
     for (let q = 0; q < n; q++) {
       const i = this.buf[q];
       if (i >= enemies.count || enemies.hp[i] <= 0) continue;
       const dx = enemies.x[i] - p.x;
       const dz = enemies.z[i] - p.z;
       const d2 = dx * dx + dz * dz;
-      if (d2 > r2) continue;
+      const r = this.stats.radius + enemies.rad[i];
+      if (d2 > r * r) continue;
       const d = Math.sqrt(d2) || 1;
       enemies.hit(i, this.stats.damage, dx / d, dz / d, CONFIG.shockwave.knockback);
     }

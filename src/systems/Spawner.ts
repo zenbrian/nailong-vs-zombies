@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import { ChunkManager } from '../world/ChunkManager';
 import type { CameraRig } from '../world/CameraRig';
-import { CHASE, WANDER, type EnemySystem } from '../entities/EnemySystem';
+import { CHASE, NORMAL, RUNNER, TANK, WANDER, type EnemySystem } from '../entities/EnemySystem';
 import type { Player } from '../entities/Player';
 import type { DifficultyParams } from './Difficulty';
 
@@ -32,7 +32,15 @@ export class Spawner {
   wavesSpawned = 0;
 
   /** 除錯統計 */
-  readonly stats = { chunkSpawned: 0, timedSpawned: 0, waveSpawned: 0, culled: 0, skippedFull: 0, despawned: 0 };
+  readonly stats = {
+    chunkSpawned: 0,
+    timedSpawned: 0,
+    waveSpawned: 0,
+    tanksSpawned: 0,
+    culled: 0,
+    skippedFull: 0,
+    despawned: 0,
+  };
 
   constructor(
     private readonly chunks: ChunkManager,
@@ -84,7 +92,7 @@ export class Spawner {
       const z = p.z + Math.cos(a) * r;
       if (this.rig.isOnScreen(x, z, s.offscreenMarginNdc)) continue;
       if (this.chunks.isBlocked(x, z, CONFIG.enemy.radius + 0.2)) continue;
-      this.enemies.spawn(x, z, CHASE, diff.hpMul);
+      this.enemies.spawn(x, z, CHASE, diff.hpMul, this.rollKind(diff));
       this.stats.timedSpawned++;
       return;
     }
@@ -96,7 +104,17 @@ export class Spawner {
     const offset = Math.random() * Math.PI * 2;
     this.wavesSpawned++;
     const step = (Math.PI * 2) / Math.max(1, n);
+    // 坦克平均分散在包圍圈上（例如 3 隻就每隔 1/3 圈一隻）
+    const tanks = Math.min(n, Math.floor(diff.tanks));
+    const tankEvery = tanks > 0 ? n / tanks : Infinity;
+    let nextTank = 0;
     for (let k = 0; k < n; k++) {
+      let kind = this.rollKind(diff);
+      if (k >= nextTank && tanks > 0) {
+        kind = TANK;
+        nextTank += tankEvery;
+      }
+      const rad = CONFIG.enemy.radius * CONFIG.enemy.kinds[kind].scale;
       // 從包圍圈半徑開始，若在畫面內或在建築裡就往外推；整條射線都被擋住時，在相鄰間隔內換幾個角度再試
       let x = 0;
       let z = 0;
@@ -107,7 +125,7 @@ export class Spawner {
           x = p.x + Math.sin(a) * r;
           z = p.z + Math.cos(a) * r;
           if (this.rig.isOnScreen(x, z, s.offscreenMarginNdc)) continue;
-          if (this.chunks.isBlocked(x, z, CONFIG.enemy.radius + 0.2)) continue;
+          if (this.chunks.isBlocked(x, z, rad + 0.2)) continue;
           ok = true;
           break;
         }
@@ -117,8 +135,9 @@ export class Spawner {
         this.stats.skippedFull++;
         return;
       }
-      this.enemies.spawn(x, z, CHASE, diff.hpMul);
+      this.enemies.spawn(x, z, CHASE, diff.hpMul, kind);
       this.stats.waveSpawned++;
+      if (kind === TANK) this.stats.tanksSpawned++;
     }
   }
 
@@ -175,9 +194,14 @@ export class Spawner {
         this.stats.skippedFull++;
         return;
       }
-      this.enemies.spawn(this.pt.x, this.pt.z, WANDER, diff.hpMul);
+      this.enemies.spawn(this.pt.x, this.pt.z, WANDER, diff.hpMul, this.rollKind(diff));
       this.stats.chunkSpawned++;
     }
+  }
+
+  /** 依難度決定是一般還是快速型（坦克只跟屍潮一起來） */
+  private rollKind(diff: DifficultyParams): number {
+    return Math.random() < diff.runner ? RUNNER : NORMAL;
   }
 
   /** 滿額時清掉一隻：距離 > cullMinDist 且在畫面外，閒晃的優先、越遠越優先 */

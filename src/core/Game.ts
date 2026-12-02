@@ -112,8 +112,10 @@ export class Game {
     zombieModels: ZombieModelSet | null = null,
   ) {
     // ── 渲染器 ──
+    const isMobile = window.matchMedia('(pointer: coarse)').matches;
+    const maxDpr = isMobile ? CONFIG.render.mobileMaxPixelRatio : CONFIG.render.maxPixelRatio;
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, CONFIG.render.maxPixelRatio));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, maxDpr));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     root.appendChild(this.renderer.domElement);
@@ -289,7 +291,8 @@ export class Game {
     for (let i = en.count - 1; i >= 0; i--) {
       if (en.hp[i] <= 0) {
         this.kills++;
-        this.progression.addXp(CONFIG.enemy.xp * p.stats.xpMul); // 殺死直接拿經驗（「大胃王」有加成）
+        // 殺死直接拿經驗（坦克給比較多；「大胃王」有加成）
+        this.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[en.kind[i]].xp * p.stats.xpMul);
         this.particles.death(en.x[i], en.z[i]);
         this.pickups.onKill(en.x[i], en.z[i]);
         en.remove(i);
@@ -337,21 +340,22 @@ export class Game {
   private resolveBulletHits(): void {
     const pr = this.projectiles;
     const en = this.enemies;
-    const hitR = CONFIG.enemy.radius + CONFIG.projectile.radius;
-    const hitR2 = hitR * hitR;
+    const pRad = CONFIG.projectile.radius;
+    const queryR = EnemySystem.maxRadius + pRad + 0.3;
     const buf = this.queryBuf;
     for (let b = 0; b < pr.count; b++) {
       const bx = pr.x[b];
       const bz = pr.z[b];
-      // 雜湊是本步開頭建的，殭屍之後又移動了一點，所以查詢範圍多留一些
-      const n = this.hash.query(bx, bz, hitR + 0.3, buf);
+      // 雜湊是本步開頭建的，殭屍之後又移動了一點，所以查詢範圍多留一些（以最大體型的坦克為準）
+      const n = this.hash.query(bx, bz, queryR, buf);
       for (let k = 0; k < n; k++) {
         const i = buf[k];
         if (i >= en.count || en.hp[i] <= 0) continue;
         if (en.id[i] === pr.lastHit[b]) continue; // 穿透中，剛打過這隻
         const dx = en.x[i] - bx;
         const dz = en.z[i] - bz;
-        if (dx * dx + dz * dz > hitR2) continue;
+        const hitR = en.rad[i] + pRad;
+        if (dx * dx + dz * dz > hitR * hitR) continue;
         const sp = Math.hypot(pr.vx[b], pr.vz[b]) || 1;
         en.hit(i, pr.damage[b], pr.vx[b] / sp, pr.vz[b] / sp);
         this.particles.hit(bx, pr.y, bz, pr.vx[b] / sp, pr.vz[b] / sp);
@@ -489,7 +493,7 @@ export class Game {
     const dt = playing ? frameDt : 0;
 
     p.render(a, dt);
-    this.enemies.render(a, dt, p.viewX, p.viewZ);
+    this.enemies.render(a, dt, p.viewX, p.viewZ, this.rig);
     this.pickups.render(a, dt);
     this.projectiles.render(a);
     this.orbit.render(a, p.viewX, p.viewZ);
@@ -524,7 +528,7 @@ export class Game {
         `culled ${s.culled}  despawned ${s.despawned}  full-skip ${s.skippedFull}\n` +
         `bullets ${this.projectiles.count}  xp ${this.progression.xp.toFixed(1)}/${this.progression.xpToNext()} (×${p.stats.xpMul.toFixed(2)})\n` +
         `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}\n` +
-        `chunkMax ${this.diff.chunkMax.toFixed(1)}  perSec ${this.diff.perSec.toFixed(2)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}\n` +
+        `chunkMax ${this.diff.chunkMax.toFixed(1)}  perSec ${this.diff.perSec.toFixed(2)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}  runner ${Math.round(this.diff.runner * 100)}%  tanks ${Math.floor(this.diff.tanks)}\n` +
         `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
         `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [M] map ${c.isDebugVisual ? 'GREYBOX' : 'textured'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [L] level up  [P] pickups`
       );
@@ -595,7 +599,10 @@ export class Game {
   private onResize = (): void => {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, CONFIG.render.maxPixelRatio));
+    const maxDpr = window.matchMedia('(pointer: coarse)').matches
+      ? CONFIG.render.mobileMaxPixelRatio
+      : CONFIG.render.maxPixelRatio;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, maxDpr));
     this.renderer.setSize(w, h);
     this.rig.setAspect(w / h);
   };

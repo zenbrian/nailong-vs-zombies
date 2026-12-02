@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
-import type { EnemySystem } from '../entities/EnemySystem';
+import { EnemySystem } from '../entities/EnemySystem';
 import type { Player } from '../entities/Player';
 import type { SpatialHash } from '../systems/SpatialHash';
 
@@ -36,19 +36,19 @@ export class OrbitShield {
     this.prevAngle = this.angle;
     this.angle += c.angularSpeed * dt;
 
-    const hitR = c.hitRadius + CONFIG.enemy.radius;
-    const hitR2 = hitR * hitR;
+    const queryR = c.hitRadius + EnemySystem.maxRadius + 0.3;
     for (let k = 0; k < n; k++) {
       const a = this.angle + (k / n) * Math.PI * 2;
       const ox = p.x + Math.sin(a) * c.radius;
       const oz = p.z + Math.cos(a) * c.radius;
-      const m = hash.query(ox, oz, hitR + 0.3, this.buf);
+      const m = hash.query(ox, oz, queryR, this.buf);
       for (let q = 0; q < m; q++) {
         const i = this.buf[q];
         if (i >= enemies.count || enemies.hp[i] <= 0 || enemies.orbCooldown[i] > 0) continue;
         const dx = enemies.x[i] - ox;
         const dz = enemies.z[i] - oz;
-        if (dx * dx + dz * dz > hitR2) continue;
+        const hitR = c.hitRadius + enemies.rad[i];
+        if (dx * dx + dz * dz > hitR * hitR) continue;
         // 往外推
         const ex = enemies.x[i] - p.x;
         const ez = enemies.z[i] - p.z;

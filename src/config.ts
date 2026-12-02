@@ -7,7 +7,8 @@ export const CONFIG = {
   },
 
   render: {
-    maxPixelRatio: 1.5, // 手機效能關鍵：限制像素比
+    maxPixelRatio: 1.5, // 桌機像素比上限
+    mobileMaxPixelRatio: 1.0, // 手機像素比上限（少 55% 像素填充，搭像素霓虹風依然銳利）
     background: 0x2a1438, // 遠處霧色：配合 90s 霓虹 UI 改成暗紫色
     fogNear: 30,
     fogFar: 60,
@@ -188,6 +189,22 @@ export const CONFIG = {
     outlineDist: 5, // 離奶蛙這個距離內才畫描邊（殭屍圍成一圈時，後排大多被前排擋住）
     animFrameLerp: false, // 動畫格與格之間內插：開了更滑順，但殭屍的頂點運算加倍
     lodFarDist: 11, // 離奶蛙超過這個距離，改用低面數、無描邊的遠處模型（畫面邊緣附近）
+    // 殭屍種類（索引 = 種類編號：0 一般、1 快速、2 坦克）；數值都是乘在上面的基礎值上
+    kinds: [
+      { name: '一般', speedMul: 1, hpMul: 1, damageMul: 1, scale: 1, knockbackMul: 1, xp: 1 },
+      // 快速型：接近奶蛙奔跑速度（5.0），血少；身上偏紅
+      { name: '快速', speedMul: 1.4, hpMul: 0.5, damageMul: 0.8, scale: 0.92, knockbackMul: 1.2, xp: 1 },
+      // 坦克：體型大、很耐打、撞到很痛、幾乎擊不退；身上偏暗
+      { name: '坦克', speedMul: 0.72, hpMul: 10, damageMul: 2, scale: 1.4, knockbackMul: 0.15, xp: 10 },
+    ] as readonly {
+      name: string;
+      speedMul: number;
+      hpMul: number;
+      damageMul: number;
+      scale: number;
+      knockbackMul: number;
+      xp: number;
+    }[],
   },
 
   spawner: {
@@ -211,14 +228,18 @@ export const CONFIG = {
   // 難度時間表（兩點之間線性插值；最後一點之後依 perMinute 繼續成長）
   difficulty: {
     // 前 45 秒熱身；1:00 起殭屍要兩槍才死、數量明顯變多；之後血量成長跟得上能力升級
+    // 血量加速成長（跟得上玩家傷害 × 攻速 × 多發的相乘成長）：1:00 13、3:00 32、5:00 60、7:00 110
+    // runner = 快速型殭屍佔比（1:00 起出現）；tanks = 每波屍潮帶幾隻坦克
     table: [
-      { t: 0, chunkMax: 3, perSec: 0.3, wave: 15, hpMul: 1.0 },
-      { t: 45, chunkMax: 5, perSec: 0.6, wave: 22, hpMul: 1.05 },
-      { t: 90, chunkMax: 8, perSec: 1.0, wave: 32, hpMul: 1.8 },
-      { t: 180, chunkMax: 12, perSec: 1.6, wave: 45, hpMul: 2.8 },
-      { t: 300, chunkMax: 16, perSec: 2.2, wave: 60, hpMul: 4.0 },
+      { t: 0, chunkMax: 3, perSec: 0.3, wave: 15, hpMul: 1.0, runner: 0, tanks: 0 },
+      { t: 45, chunkMax: 5, perSec: 0.6, wave: 22, hpMul: 1.05, runner: 0, tanks: 1 },
+      { t: 90, chunkMax: 8, perSec: 1.0, wave: 32, hpMul: 1.8, runner: 0.15, tanks: 1 },
+      { t: 180, chunkMax: 12, perSec: 1.6, wave: 45, hpMul: 3.2, runner: 0.2, tanks: 2 },
+      { t: 300, chunkMax: 16, perSec: 2.2, wave: 60, hpMul: 6.0, runner: 0.25, tanks: 3 },
     ],
-    perMinute: { chunkMax: 2, perSec: 0.3, wave: 8, hpMul: 0.6 },
+    perMinute: { chunkMax: 2, perSec: 0.3, wave: 8, hpMul: 2.5, runner: 0.02, tanks: 0.5 },
+    runnerMax: 0.35, // 快速型佔比上限
+    tanksMax: 8, // 每波坦克上限
   },
 
   spatialHash: {

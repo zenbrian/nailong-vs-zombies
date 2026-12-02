@@ -22,7 +22,7 @@ import { dirname } from 'node:path';
 
 const SRC = process.argv[2] ?? '3d_models/naiwa.glb';
 const OUT = process.argv[3] ?? 'public/models/naiwa.glb';
-const TARGET_TRIS = 12000;
+const TARGET_TRIS = 6000;
 
 await MeshoptSimplifier.ready;
 const io = new NodeIO();

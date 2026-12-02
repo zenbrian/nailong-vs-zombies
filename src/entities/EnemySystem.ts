@@ -2,12 +2,18 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { dampAngle } from '../core/math';
 import type { SpatialHash } from '../systems/SpatialHash';
+import type { CameraRig } from '../world/CameraRig';
 import type { ChunkManager } from '../world/ChunkManager';
 import type { Player } from './Player';
 import { ZOMBIE_CHASE_BASE, ZOMBIE_WANDER_BASE, type ZombieLodAsset, type ZombieModelSet } from './ZombieModels';
 
 export const WANDER = 0;
 export const CHASE = 1;
+
+/** 殭屍種類（對應 CONFIG.enemy.kinds 的索引） */
+export const NORMAL = 0;
+export const RUNNER = 1;
+export const TANK = 2;
 
 const WHITE = new THREE.Color(0xffffff);
 
@@ -70,6 +76,10 @@ export class EnemySystem {
   private readonly sz: Float32Array;
   readonly hp: Float32Array;
   readonly state: Uint8Array;
+  /** 種類（NORMAL / RUNNER / TANK） */
+  readonly kind: Uint8Array;
+  /** 碰撞半徑（坦克比較大） */
+  readonly rad: Float32Array;
   private readonly yaw: Float32Array;
   private readonly wanderX: Float32Array;
   private readonly wanderZ: Float32Array;
@@ -109,6 +119,8 @@ export class EnemySystem {
     this.sz = new Float32Array(n);
     this.hp = new Float32Array(n);
     this.state = new Uint8Array(n);
+    this.kind = new Uint8Array(n);
+    this.rad = new Float32Array(n);
     this.yaw = new Float32Array(n);
     this.wanderX = new Float32Array(n);
     this.wanderZ = new Float32Array(n);
@@ -161,15 +173,26 @@ export class EnemySystem {
     return c;
   }
 
-  spawn(x: number, z: number, state: number, hpMul: number): boolean {
+  /** 最大的碰撞半徑（給子彈 / 護盾 / 震波查詢範圍用） */
+  static get maxRadius(): number {
+    const e = CONFIG.enemy;
+    let s = 1;
+    for (const k of e.kinds) s = Math.max(s, k.scale);
+    return e.radius * s;
+  }
+
+  spawn(x: number, z: number, state: number, hpMul: number, kind: number = NORMAL): boolean {
     if (this.count >= this.max) return false;
     const i = this.count++;
+    const kd = CONFIG.enemy.kinds[kind];
     this.x[i] = this.px[i] = x;
     this.z[i] = this.pz[i] = z;
     this.vx[i] = this.vz[i] = 0;
     // 取整數（無條件捨去）：避免 10.2 血這種「差一點點就要多打一發」的情況
-    this.hp[i] = Math.max(1, Math.floor(CONFIG.enemy.hp * hpMul));
+    this.hp[i] = Math.max(1, Math.floor(CONFIG.enemy.hp * hpMul * kd.hpMul));
     this.state[i] = state;
+    this.kind[i] = kind;
+    this.rad[i] = CONFIG.enemy.radius * kd.scale;
     this.yaw[i] = Math.random() * Math.PI * 2;
     this.wanderTimer[i] = 0;
     this.loseTimer[i] = 0;
@@ -193,6 +216,8 @@ export class EnemySystem {
     this.vz[i] = this.vz[l];
     this.hp[i] = this.hp[l];
     this.state[i] = this.state[l];
+    this.kind[i] = this.kind[l];
+    this.rad[i] = this.rad[l];
     this.yaw[i] = this.yaw[l];
     this.wanderX[i] = this.wanderX[l];
     this.wanderZ[i] = this.wanderZ[l];
@@ -211,8 +236,9 @@ export class EnemySystem {
     const e = CONFIG.enemy;
     this.hp[i] -= damage;
     this.flash[i] = e.flashTime;
-    this.x[i] += dirX * knockback;
-    this.z[i] += dirZ * knockback;
+    const kb = knockback * e.kinds[this.kind[i]].knockbackMul;
+    this.x[i] += dirX * kb;
+    this.z[i] += dirZ * kb;
     if (this.state[i] !== CHASE) this.becomeChase(i);
   }
 
@@ -247,10 +273,11 @@ export class EnemySystem {
         this.loseTimer[i] = 0;
       }
 
+      const speed = e.speed * e.kinds[this.kind[i]].speedMul;
       if (this.state[i] === CHASE) {
         const d = Math.sqrt(d2) || 1;
-        this.vx[i] = (dx / d) * e.speed;
-        this.vz[i] = (dz / d) * e.speed;
+        this.vx[i] = (dx / d) * speed;
+        this.vz[i] = (dz / d) * speed;
       } else {
         this.wanderTimer[i] -= dt;
         if (this.wanderTimer[i] <= 0) {
@@ -264,7 +291,7 @@ export class EnemySystem {
             this.wanderZ[i] = Math.cos(a);
           }
         }
-        const s = e.speed * e.wanderSpeedMul;
+        const s = speed * e.wanderSpeedMul;
         this.vx[i] = this.wanderX[i] * s;
         this.vz[i] = this.wanderZ[i] * s;
       }
@@ -322,24 +349,24 @@ export class EnemySystem {
     this.processAlerts(hash, p);
 
     // ── 2. 套用位移、推開奶蛙、接觸傷害 ──
-    const pr = e.radius + CONFIG.player.radius;
-    const pr2 = pr * pr;
-    const hit2 = (pr + 0.05) * (pr + 0.05);
     for (let i = 0; i < n; i++) {
       this.px[i] = this.x[i];
       this.pz[i] = this.z[i];
       this.x[i] += this.vx[i] * dt + this.sx[i];
       this.z[i] += this.vz[i] * dt + this.sz[i];
 
-      if (chunks && chunks.resolveCircle(this.x[i], this.z[i], e.radius, this.colPos)) {
+      if (chunks && chunks.resolveCircle(this.x[i], this.z[i], this.rad[i], this.colPos)) {
         this.x[i] = this.colPos.x;
         this.z[i] = this.colPos.z;
       }
 
+      const pr = this.rad[i] + CONFIG.player.radius;
+      const pr2 = pr * pr;
+      const hit2 = (pr + 0.05) * (pr + 0.05);
       const ox = this.x[i] - p.x;
       const oz = this.z[i] - p.z;
       const od2 = ox * ox + oz * oz;
-      if (od2 < hit2) p.takeDamage(e.contactDamage);
+      if (od2 < hit2) p.takeDamage(e.contactDamage * e.kinds[this.kind[i]].damageMul);
       if (od2 < pr2 && od2 > 1e-6) {
         // 奶蛙不會被推動；殭屍貼著奶蛙外圈
         const od = Math.sqrt(od2);
@@ -363,7 +390,7 @@ export class EnemySystem {
   private processAlerts(hash: SpatialHash, p: Player): void {
     const ar = CONFIG.enemy.alertRadius;
     const ar2 = ar * ar;
-    const speed = CONFIG.enemy.speed;
+    const kinds = CONFIG.enemy.kinds;
     // 連鎖呼叫最多跑一輪，避免一步之內整片殭屍全醒
     const len = this.alertQueue.length;
     for (let q = 0; q < len; q++) {
@@ -381,6 +408,7 @@ export class EnemySystem {
         const px = p.x - this.x[j];
         const pz = p.z - this.z[j];
         const pd = Math.hypot(px, pz) || 1;
+        const speed = CONFIG.enemy.speed * kinds[this.kind[j]].speedMul;
         this.vx[j] = (px / pd) * speed;
         this.vz[j] = (pz / pd) * speed;
       }
@@ -396,7 +424,7 @@ export class EnemySystem {
    *   更遠                ：遠處低面數模型、不畫描邊
    * 不多開 draw call：近處批次裡「有描邊的」先寫進前段，描邊網格只畫前段那幾隻。
    */
-  render(alpha: number, frameDt: number, refX: number, refZ: number): void {
+  render(alpha: number, frameDt: number, refX: number, refZ: number, rig?: CameraRig): void {
     const d = this.dummy;
     if (this.variantBatches) {
       const batches = this.variantBatches;
@@ -416,23 +444,29 @@ export class EnemySystem {
         for (let i = 0; i < this.count; i++) {
           const rx = this.px[i] + (this.x[i] - this.px[i]) * alpha;
           const rz = this.pz[i] + (this.z[i] - this.pz[i]) * alpha;
+          // 畫面外視錐剔除（留 0.28 NDC 邊界防邊緣突現）：省掉 ~70% 無效 GPU 頂點運算
+          if (rig && !rig.isOnScreen(rx, rz, 0.28)) continue;
           const dx = rx - refX;
           const dz = rz - refZ;
           const d2 = dx * dx + dz * dz;
           const vb = batches[this.variant[i]];
-          const tier = d2 <= outline2 ? 0 : vb.far !== null && d2 > lodDist2 ? 2 : 1;
+          const hasOutline = vb.near.outline !== null;
+          const tier = hasOutline && d2 <= outline2 ? 0 : vb.far !== null && d2 > lodDist2 ? 2 : 1;
           if ((pass === 0) === (tier === 1)) continue;
 
           const chase = this.state[i] === CHASE;
+          const kind = this.kind[i];
+          const scale = e.kinds[kind].scale;
           const sp = Math.hypot(this.vx[i], this.vz[i]);
-          // 腳步循環相位跟實際移動速度連動（原地停著時極慢微晃）
-          const dPhase = sp > 0.05 ? (sp * frameDt) / stride : frameDt * 0.16;
+          // 腳步循環相位跟實際移動速度連動（原地停著時極慢微晃）；體型大的步伐也大
+          const dPhase = sp > 0.05 ? (sp * frameDt) / (stride * scale) : frameDt * 0.16;
           let ph = this.gaitPhase[i] + dPhase;
           if (ph >= 1) ph -= Math.floor(ph);
           this.gaitPhase[i] = ph;
 
           d.position.set(rx, 0, rz);
           d.rotation.set(0, this.yaw[i], 0);
+          d.scale.setScalar(scale);
           d.updateMatrix();
 
           const b = tier === 2 ? vb.far! : vb.near;
@@ -444,7 +478,8 @@ export class EnemySystem {
           const o = slot * 3;
           b.animData[o] = chase ? ZOMBIE_CHASE_BASE : ZOMBIE_WANDER_BASE;
           b.animData[o + 1] = ph;
-          b.animData[o + 2] = this.flash[i] > 0 ? 1 : 0;
+          // z = 種類 × 2 + 閃白（0/1）：著色器拆開來，閃白之外再依種類上色
+          b.animData[o + 2] = kind * 2 + (this.flash[i] > 0 ? 1 : 0);
         }
         if (pass === 0) for (const v of batches) v.near.outlined = v.near.count;
       }
@@ -484,6 +519,7 @@ export class EnemySystem {
         this.pz[i] + (this.z[i] - this.pz[i]) * alpha,
       );
       d.rotation.set(0, this.yaw[i], Math.sin(ph) * amp * 0.9);
+      d.scale.setScalar(CONFIG.enemy.kinds[this.kind[i]].scale);
       d.updateMatrix();
       this.boxMesh.setMatrixAt(i, d.matrix);
       this.boxMesh.setColorAt(i, this.flash[i] > 0 ? WHITE : this.baseColor);

@@ -10,14 +10,8 @@ export interface WorldBox {
   maxZ: number;
 }
 
-/** 一個區塊實例。從池裡借出、搬到新座標、切換灰模與碰撞清單，用完歸還；全程不 dispose。 */
+/** 一個區塊資料（純資料物件；畫面由全域 InstancedMesh 統一合批，25 格全部合計 ≤ 8 個 draw call） */
 interface Chunk {
-  group: THREE.Group;
-  floor: THREE.Mesh;
-  /** 預建 6 種道路子群組（切換模板只切 visible，全程零 GC） */
-  variants: THREE.Group[];
-  /** 依角色分類的網格清單，方便在正常貼圖模式與 ?debug 半透明灰模之間即時切換 */
-  roleMeshes: Record<GreyRole, THREE.Mesh[]>;
   cx: number;
   cz: number;
   templateId: number;
@@ -41,19 +35,25 @@ export function chunkHash(cx: number, cz: number): number {
 const key = (cx: number, cz: number): string => `${cx},${cz}`;
 
 /**
- * 無限地圖（6 種道路灰模＋Wang Tile 拼接＋基礎障礙碰撞）：
- * - 維持玩家周圍 3×3 區塊；離開超過 2 格收回物件池
- * - 所有灰模建築／障礙皆採半透明材質，底部直接透出地圖模板編號方便除錯觀察
+ * 無限地圖（6 種道路＋Wang Tile 拼接＋全域 InstancedMesh 合批＋基礎障礙碰撞）：
+ * - 正常遊玩：6 張 1024×1024 暗夜街景地板貼圖＋暗色實心建築／障礙塊（全場 ≤ 8 draw call）
+ * - ?debug 模式：半透明純灰模＋地板編號（可按 M 鍵即時切換）
  */
 export class ChunkManager {
   private readonly active = new Map<string, Chunk>();
   private readonly pool: Chunk[] = [];
   private readonly debugFloorMaterials: THREE.MeshLambertMaterial[] = [];
   private readonly texturedFloorMaterials: THREE.MeshLambertMaterial[] = [];
-  private readonly floorGeo: THREE.PlaneGeometry;
-  private readonly unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
   private readonly debugMats: Record<GreyRole, THREE.MeshLambertMaterial>;
   private readonly normalMats: Record<GreyRole, THREE.MeshLambertMaterial>;
+
+  // 全域 InstancedMesh：地板 6 個（每種模板 1 個）+ 馬路 1 個 + 建築 1 個 + 障礙 1 個
+  private readonly floorBatches: THREE.InstancedMesh[] = [];
+  private readonly roadBatch: THREE.InstancedMesh;
+  private readonly buildingBatch: THREE.InstancedMesh;
+  private readonly obstacleBatch: THREE.InstancedMesh;
+  private readonly dummy = new THREE.Object3D();
+
   private readonly listeners: ChunkActivatedListener[] = [];
   private debugVisual: boolean;
   private playerCx = Number.NaN;
@@ -63,20 +63,22 @@ export class ChunkManager {
   activations = 0;
   created = 0;
 
-  constructor(private readonly scene: THREE.Scene, debugVisual = false) {
+  constructor(scene: THREE.Scene, debugVisual = false) {
     this.debugVisual = debugVisual;
     const w = CONFIG.world;
-    this.floorGeo = new THREE.PlaneGeometry(w.chunkSize, w.chunkSize);
-    this.floorGeo.rotateX(-Math.PI / 2);
+    const isMobile = window.matchMedia('(pointer: coarse)').matches;
+    const floorAniso = isMobile ? 1 : 4;
+
+    const floorGeo = new THREE.PlaneGeometry(w.chunkSize, w.chunkSize);
+    floorGeo.rotateX(-Math.PI / 2);
+    const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
 
     const texLoader = new THREE.TextureLoader();
     for (const tpl of ROAD_TEMPLATES) {
-      // ?debug 地板編號貼圖
-      this.debugFloorMaterials.push(new THREE.MeshLambertMaterial({ map: makeTemplateTexture(tpl) }));
-      // 正常遊玩模式：1024×1024 暗夜混亂街景地板貼圖
+      this.debugFloorMaterials.push(new THREE.MeshLambertMaterial({ map: makeTemplateTexture(tpl, floorAniso) }));
       const map = texLoader.load(import.meta.env.BASE_URL + tpl.floorTextureUrl);
       map.colorSpace = THREE.SRGBColorSpace;
-      map.anisotropy = 4;
+      map.anisotropy = floorAniso;
       this.texturedFloorMaterials.push(new THREE.MeshLambertMaterial({ map }));
     }
 
@@ -102,14 +104,44 @@ export class ChunkManager {
       }),
     };
 
-    // 正常遊玩模式：馬路灰塊隱藏（直接顯示地板貼圖），建築與障礙改暗夜深灰不透明方塊
+    // 正常遊玩模式：馬路灰塊隱藏，建築與障礙為暗夜深灰不透明方塊
     this.normalMats = {
       road: this.debugMats.road,
       building: new THREE.MeshLambertMaterial({ color: 0x221d2b }),
       obstacle: new THREE.MeshLambertMaterial({ color: 0x4b4248 }),
     };
 
-    for (let i = 0; i < w.poolSize; i++) this.pool.push(this.createChunk());
+    const maxChunks = w.poolSize;
+    const floorMats = debugVisual ? this.debugFloorMaterials : this.texturedFloorMaterials;
+    for (let i = 0; i < ROAD_TEMPLATES.length; i++) {
+      const m = new THREE.InstancedMesh(floorGeo, floorMats[i], maxChunks);
+      m.count = 0;
+      m.frustumCulled = false;
+      scene.add(m);
+      this.floorBatches.push(m);
+    }
+
+    const boxMats = debugVisual ? this.debugMats : this.normalMats;
+    this.roadBatch = new THREE.InstancedMesh(unitBoxGeo, boxMats.road, maxChunks * 6);
+    this.roadBatch.count = 0;
+    this.roadBatch.frustumCulled = false;
+    this.roadBatch.renderOrder = 1;
+    this.roadBatch.visible = debugVisual;
+    scene.add(this.roadBatch);
+
+    this.obstacleBatch = new THREE.InstancedMesh(unitBoxGeo, boxMats.obstacle, maxChunks * 4);
+    this.obstacleBatch.count = 0;
+    this.obstacleBatch.frustumCulled = false;
+    this.obstacleBatch.renderOrder = 2;
+    scene.add(this.obstacleBatch);
+
+    this.buildingBatch = new THREE.InstancedMesh(unitBoxGeo, boxMats.building, maxChunks * 6);
+    this.buildingBatch.count = 0;
+    this.buildingBatch.frustumCulled = false;
+    this.buildingBatch.renderOrder = 3;
+    scene.add(this.buildingBatch);
+
+    for (let i = 0; i < maxChunks; i++) this.pool.push(this.createChunk());
   }
 
   /** 是否處於 ?debug 半透明灰模顯示模式 */
@@ -121,17 +153,12 @@ export class ChunkManager {
   setDebugVisual(on: boolean): void {
     if (this.debugVisual === on) return;
     this.debugVisual = on;
-    for (const c of this.active.values()) this.applyVisualMode(c);
-    for (const c of this.pool) this.applyVisualMode(c);
-  }
-
-  private applyVisualMode(c: Chunk): void {
-    const floorMats = this.debugVisual ? this.debugFloorMaterials : this.texturedFloorMaterials;
-    const boxMats = this.debugVisual ? this.debugMats : this.normalMats;
-    c.floor.material = floorMats[c.templateId];
-    for (const m of c.roleMeshes.road) m.visible = this.debugVisual;
-    for (const m of c.roleMeshes.building) m.material = boxMats.building;
-    for (const m of c.roleMeshes.obstacle) m.material = boxMats.obstacle;
+    const floorMats = on ? this.debugFloorMaterials : this.texturedFloorMaterials;
+    const boxMats = on ? this.debugMats : this.normalMats;
+    for (let i = 0; i < this.floorBatches.length; i++) this.floorBatches[i].material = floorMats[i];
+    this.roadBatch.visible = on;
+    this.buildingBatch.material = boxMats.building;
+    this.obstacleBatch.material = boxMats.obstacle;
   }
 
   onChunkActivated(fn: ChunkActivatedListener): void {
@@ -160,16 +187,17 @@ export class ChunkManager {
   }
 
   reset(): void {
-    for (const c of this.active.values()) {
-      c.group.visible = false;
-      this.pool.push(c);
-    }
+    for (const c of this.active.values()) this.pool.push(c);
     this.active.clear();
     this.playerCx = Number.NaN;
     this.playerCz = Number.NaN;
+    for (const m of this.floorBatches) m.count = 0;
+    this.roadBatch.count = 0;
+    this.buildingBatch.count = 0;
+    this.obstacleBatch.count = 0;
   }
 
-  /** 每幀呼叫；只有跨區塊時才真正載入 / 回收 */
+  /** 每幀呼叫；只有跨區塊時才真正載入 / 回收並重建一次實例緩衝 */
   update(px: number, pz: number): void {
     const size = CONFIG.world.chunkSize;
     const cx = Math.floor(px / size + 0.5);
@@ -178,12 +206,13 @@ export class ChunkManager {
     this.playerCx = cx;
     this.playerCz = cz;
 
+    let changed = false;
     const ur = CONFIG.world.unloadRadius;
     for (const [k, c] of this.active) {
       if (Math.abs(c.cx - cx) > ur || Math.abs(c.cz - cz) > ur) {
         this.active.delete(k);
-        c.group.visible = false;
         this.pool.push(c);
+        changed = true;
       }
     }
 
@@ -192,10 +221,12 @@ export class ChunkManager {
       for (let dz = -ring; dz <= ring; dz++) {
         for (let dx = -ring; dx <= ring; dx++) {
           if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
-          this.activate(cx + dx, cz + dz);
+          if (this.activate(cx + dx, cz + dz)) changed = true;
         }
       }
     }
+
+    if (changed) this.rebuildInstances();
   }
 
   /** 世界座標落在哪個區塊 */
@@ -204,10 +235,7 @@ export class ChunkManager {
     return [Math.floor(x / size + 0.5), Math.floor(z / size + 0.5)];
   }
 
-  /**
-   * 圓形與周圍區塊 AABB 障礙的滑動推開碰撞（零配置、直接寫入 out）。
-   * 回傳是否有發生碰撞。
-   */
+  /** 圓形與周圍區塊 AABB 障礙的滑動推開碰撞（零配置、直接寫入 out） */
   resolveCircle(x: number, z: number, radius: number, out: { x: number; z: number }): boolean {
     const size = CONFIG.world.chunkSize;
     const half = size * 0.5;
@@ -260,7 +288,7 @@ export class ChunkManager {
     return hit;
   }
 
-  /** 檢查圓形 (x, z, radius) 是否與任何障礙重疊（含相鄰與未載入的區塊；給刷怪／補給避開建築用） */
+  /** 檢查圓形 (x, z, radius) 是否與任何障礙重疊（含相鄰與未載入的區塊；給刷怪／補給／子彈用） */
   isBlocked(x: number, z: number, radius: number): boolean {
     const size = CONFIG.world.chunkSize;
     const cx0 = Math.floor((x - radius) / size + 0.5);
@@ -284,7 +312,7 @@ export class ChunkManager {
     return false;
   }
 
-  /** 圓心在方塊 b 裡：依距離由近到遠試四個邊，選第一個推出去後是空地的；都不行就退回最近邊 */
+  /** 圓心在方塊 b 裡：依距離由近到遠試四個邊，選第一個推出去後是空地的；都被擋住就沿四個方向往外找最近的空地 */
   private escapeBox(b: WorldBox, x: number, z: number, radius: number, out: { x: number; z: number }): void {
     const c = this.escapeCand;
     c[0].d = x - b.minX;
@@ -299,7 +327,7 @@ export class ChunkManager {
     c[3].d = b.maxZ - z;
     c[3].x = x;
     c[3].z = b.maxZ + radius;
-    c.sort((p, q) => p.d - q.d);
+    c.sort(byDist);
     for (let i = 0; i < 4; i++) {
       if (!this.isBlocked(c[i].x, c[i].z, radius * 0.9)) {
         out.x = c[i].x;
@@ -307,8 +335,7 @@ export class ChunkManager {
         return;
       }
     }
-    // 四邊外面都緊貼著別的建築（例如 L 型轉角、跨區塊連在一起的大樓）：
-    // 沿四個方向繼續往外走，取最短能走到空地的那一個（很少發生，成本可忽略）
+    // 四邊外面都緊貼著別的建築（L 型轉角、跨區塊相連的大樓）：沿四個方向繼續往外走，取最短的（很少發生）
     let bestDist = Infinity;
     let bx = c[0].x;
     let bz = c[0].z;
@@ -316,10 +343,10 @@ export class ChunkManager {
       const dirX = Math.sign(c[i].x - x);
       const dirZ = Math.sign(c[i].z - z);
       for (let s = 0.5; s <= 48; s += 0.5) {
-        const tx = c[i].x + dirX * s;
-        const tz = c[i].z + dirZ * s;
         const dist = c[i].d + s;
         if (dist >= bestDist) break;
+        const tx = c[i].x + dirX * s;
+        const tz = c[i].z + dirZ * s;
         if (!this.isBlocked(tx, tz, radius * 0.9)) {
           bestDist = dist;
           bx = tx;
@@ -338,7 +365,7 @@ export class ChunkManager {
     { d: 0, x: 0, z: 0 },
   ];
 
-  /** 取得任一區塊的障礙清單：已載入就用現成的，否則依決定性規則算出並快取 */
+  /** 取得任一區塊的障礙清單：已載入就用現成的，否則依地圖規則算出並快取 */
   private solidsOf(cx: number, cz: number): WorldBox[] {
     const k = key(cx, cz);
     const c = this.active.get(k);
@@ -358,66 +385,85 @@ export class ChunkManager {
   }
   private readonly solidsCache = new Map<string, WorldBox[]>();
 
-  private activate(cx: number, cz: number): void {
+  private activate(cx: number, cz: number): boolean {
     const k = key(cx, cz);
-    if (this.active.has(k)) return;
+    if (this.active.has(k)) return false;
 
     const c = this.pool.pop() ?? this.createChunk();
     const h = chunkHash(cx, cz);
     const choice = pickChunkRoad(cx, cz, h);
-    const size = CONFIG.world.chunkSize;
-    const wx = cx * size;
-    const wz = cz * size;
 
     c.cx = cx;
     c.cz = cz;
     c.templateId = choice.templateId;
     c.rotation = choice.rotation;
-    this.applyVisualMode(c);
-    for (let i = 0; i < c.variants.length; i++) c.variants[i].visible = i === c.templateId;
-    c.group.position.set(wx, 0, wz);
-    c.group.rotation.y = (c.rotation * Math.PI) / 2;
-    c.group.visible = true;
 
-    // 預先將本地實心長方體轉為世界空間 AABB（90° 旋轉只需對調寬深）
+    // 預先將本地實心長方體轉為世界空間 AABB（和未載入區塊共用同一套算法）
     c.solids.length = 0;
     buildSolids(cx, cz, c.templateId, c.rotation, c.solids);
 
     this.active.set(k, c);
     this.activations++;
     for (const fn of this.listeners) fn(cx, cz, c.templateId);
+    return true;
+  }
+
+  /** 將所有啟用中區塊的地板與建築／障礙寫入全域 InstancedMesh（僅跨區塊時觸發，平時零成本） */
+  private rebuildInstances(): void {
+    const size = CONFIG.world.chunkSize;
+    const d = this.dummy;
+    const floorCounts = new Int32Array(this.floorBatches.length);
+    let roadN = 0;
+    let bldgN = 0;
+    let obsN = 0;
+
+    for (const c of this.active.values()) {
+      const wx = c.cx * size;
+      const wz = c.cz * size;
+
+      // 地板（依模板分批）
+      d.position.set(wx, 0, wz);
+      d.rotation.set(0, (c.rotation * Math.PI) / 2, 0);
+      d.scale.set(1, 1, 1);
+      d.updateMatrix();
+      const fi = floorCounts[c.templateId]++;
+      this.floorBatches[c.templateId].setMatrixAt(fi, d.matrix);
+
+      // 建築 / 障礙 / 除錯馬路色帶（90° 旋轉對調寬深，直接用無旋轉縮放矩陣）
+      const tpl = ROAD_TEMPLATES[c.templateId];
+      const swap = (c.rotation & 1) === 1;
+      d.rotation.set(0, 0, 0);
+      for (const box of tpl.boxes) {
+        const [rx, rz] = rotateLocalXZ(box.x, box.z, c.rotation);
+        d.position.set(wx + rx, box.h * 0.5, wz + rz);
+        d.scale.set(swap ? box.d : box.w, box.h, swap ? box.w : box.d);
+        d.updateMatrix();
+        if (box.role === 'road') this.roadBatch.setMatrixAt(roadN++, d.matrix);
+        else if (box.role === 'building') this.buildingBatch.setMatrixAt(bldgN++, d.matrix);
+        else this.obstacleBatch.setMatrixAt(obsN++, d.matrix);
+      }
+    }
+
+    for (let i = 0; i < this.floorBatches.length; i++) {
+      const m = this.floorBatches[i];
+      m.count = floorCounts[i];
+      if (m.count > 0) m.instanceMatrix.needsUpdate = true;
+    }
+    this.roadBatch.count = roadN;
+    if (roadN > 0) this.roadBatch.instanceMatrix.needsUpdate = true;
+    this.buildingBatch.count = bldgN;
+    if (bldgN > 0) this.buildingBatch.instanceMatrix.needsUpdate = true;
+    this.obstacleBatch.count = obsN;
+    if (obsN > 0) this.obstacleBatch.instanceMatrix.needsUpdate = true;
   }
 
   private createChunk(): Chunk {
-    const group = new THREE.Group();
-    const floorMats = this.debugVisual ? this.debugFloorMaterials : this.texturedFloorMaterials;
-    const boxMats = this.debugVisual ? this.debugMats : this.normalMats;
-    const floor = new THREE.Mesh(this.floorGeo, floorMats[0]);
-    group.add(floor);
-
-    const roleMeshes: Record<GreyRole, THREE.Mesh[]> = { road: [], building: [], obstacle: [] };
-    const variants: THREE.Group[] = ROAD_TEMPLATES.map((tpl) => {
-      const vg = new THREE.Group();
-      vg.visible = false;
-      for (const box of tpl.boxes) {
-        const m = new THREE.Mesh(this.unitBoxGeo, boxMats[box.role]);
-        m.scale.set(box.w, box.h, box.d);
-        m.position.set(box.x, box.h * 0.5, box.z);
-        m.renderOrder = box.role === 'road' ? 1 : box.role === 'obstacle' ? 2 : 3;
-        if (box.role === 'road') m.visible = this.debugVisual;
-        roleMeshes[box.role].push(m);
-        vg.add(m);
-      }
-      group.add(vg);
-      return vg;
-    });
-
-    group.visible = false;
-    this.scene.add(group);
     this.created++;
-    return { group, floor, variants, roleMeshes, cx: 0, cz: 0, templateId: 0, rotation: 0, solids: [] };
+    return { cx: 0, cz: 0, templateId: 0, rotation: 0, solids: [] };
   }
 }
+
+const byDist = (p: { d: number }, q: { d: number }): number => p.d - q.d;
 
 /** 把模板的本地實心長方體轉為世界空間 AABB（90° 旋轉只需對調寬深） */
 function buildSolids(cx: number, cz: number, templateId: number, rotation: number, out: WorldBox[]): void {
@@ -435,7 +481,7 @@ function buildSolids(cx: number, cz: number, templateId: number, rotation: numbe
 }
 
 /** 地板模板編號貼圖（印出 01 STR ～ 06 PLZ 與北向標記，會透過半透明灰模清楚露出） */
-function makeTemplateTexture(tpl: RoadTemplate): THREE.CanvasTexture {
+function makeTemplateTexture(tpl: RoadTemplate, anisotropy: number): THREE.CanvasTexture {
   const w = CONFIG.world;
   const px = 256;
   const canvas = document.createElement('canvas');
@@ -460,12 +506,10 @@ function makeTemplateTexture(tpl: RoadTemplate): THREE.CanvasTexture {
   }
   g.stroke();
 
-  // 區塊邊界
   g.strokeStyle = 'rgba(0, 0, 0, 0.35)';
   g.lineWidth = 3;
   g.strokeRect(1.5, 1.5, px - 3, px - 3);
 
-  // 清楚的地圖編號與代號（讓半透明灰模透出時仍一目了然）
   g.fillStyle = 'rgba(255, 255, 255, 0.72)';
   g.font = 'bold 42px monospace';
   g.textAlign = 'center';
@@ -474,12 +518,11 @@ function makeTemplateTexture(tpl: RoadTemplate): THREE.CanvasTexture {
   g.font = 'bold 22px system-ui, sans-serif';
   g.fillText(tpl.name, px / 2, px / 2 + 28);
 
-  // 本地「北方」標記（跟著區塊旋轉）
   g.fillStyle = 'rgba(255, 255, 255, 0.55)';
   g.fillRect(px / 2 - 18, 10, 36, 8);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = anisotropy;
   return tex;
 }
