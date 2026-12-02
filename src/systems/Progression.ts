@@ -20,7 +20,8 @@ export class Progression {
 
   xpToNext(): number {
     const L = this.level;
-    return Math.floor(5 + L * 4 + Math.pow(L, 1.5));
+    // 殭屍變多後擊殺經驗也變多，所以升級門檻成長得比以前快一點，避免能力等級甩開難度
+    return Math.floor(5 + L * 5 + Math.pow(L, 1.6));
   }
 
   get xpFrac(): number {

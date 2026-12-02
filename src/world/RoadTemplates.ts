@@ -29,6 +29,7 @@ export interface RoadTemplate {
   id: number; // 0..5（地板印 01..06）
   code: string;
   name: string;
+  floorTextureUrl: string; // public/ 底下的正常遊玩地板貼圖路徑
   baseMask: number; // rot = 0 時的四邊出口遮罩
   boxes: LocalBox[];
 }
@@ -75,6 +76,7 @@ export const ROAD_TEMPLATES: readonly RoadTemplate[] = [
     id: 0,
     code: '01 STR',
     name: '直路',
+    floorTextureUrl: 'textures/roads/floor_01_str.jpg',
     baseMask: BIT_E | BIT_W,
     boxes: [
       ...roadStrips(BIT_E | BIT_W),
@@ -89,6 +91,7 @@ export const ROAD_TEMPLATES: readonly RoadTemplate[] = [
     id: 1,
     code: '02 CRS',
     name: '十字路口',
+    floorTextureUrl: 'textures/roads/floor_02_crs.jpg',
     baseMask: BIT_N | BIT_E | BIT_S | BIT_W,
     boxes: [
       ...roadStrips(BIT_N | BIT_E | BIT_S | BIT_W),
@@ -101,6 +104,7 @@ export const ROAD_TEMPLATES: readonly RoadTemplate[] = [
     id: 2,
     code: '03 TJN',
     name: 'T 字路口',
+    floorTextureUrl: 'textures/roads/floor_03_tjn.jpg',
     baseMask: BIT_E | BIT_S | BIT_W,
     boxes: [
       ...roadStrips(BIT_E | BIT_S | BIT_W),
@@ -115,6 +119,7 @@ export const ROAD_TEMPLATES: readonly RoadTemplate[] = [
     id: 3,
     code: '04 CRN',
     name: 'L 型轉角',
+    floorTextureUrl: 'textures/roads/floor_04_crn.jpg',
     baseMask: BIT_E | BIT_S,
     boxes: [
       ...roadStrips(BIT_E | BIT_S),
@@ -129,6 +134,7 @@ export const ROAD_TEMPLATES: readonly RoadTemplate[] = [
     id: 4,
     code: '05 DED',
     name: '死巷',
+    floorTextureUrl: 'textures/roads/floor_05_ded.jpg',
     baseMask: BIT_S,
     boxes: [
       ...roadStrips(BIT_S),
@@ -143,6 +149,7 @@ export const ROAD_TEMPLATES: readonly RoadTemplate[] = [
     id: 5,
     code: '06 PLZ',
     name: '街區廣場',
+    floorTextureUrl: 'textures/roads/floor_06_plz.jpg',
     baseMask: 0,
     boxes: [
       ...cornerBuildings(2.6),

@@ -14,8 +14,10 @@ export interface WorldBox {
 interface Chunk {
   group: THREE.Group;
   floor: THREE.Mesh;
-  /** 預建 6 種灰模子群組（切換模板只切 visible，全程零 GC） */
+  /** 預建 6 種道路子群組（切換模板只切 visible，全程零 GC） */
   variants: THREE.Group[];
+  /** 依角色分類的網格清單，方便在正常貼圖模式與 ?debug 半透明灰模之間即時切換 */
+  roleMeshes: Record<GreyRole, THREE.Mesh[]>;
   cx: number;
   cz: number;
   templateId: number;
@@ -46,11 +48,14 @@ const key = (cx: number, cz: number): string => `${cx},${cz}`;
 export class ChunkManager {
   private readonly active = new Map<string, Chunk>();
   private readonly pool: Chunk[] = [];
-  private readonly floorMaterials: THREE.MeshLambertMaterial[] = [];
+  private readonly debugFloorMaterials: THREE.MeshLambertMaterial[] = [];
+  private readonly texturedFloorMaterials: THREE.MeshLambertMaterial[] = [];
   private readonly floorGeo: THREE.PlaneGeometry;
   private readonly unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
-  private readonly greyMats: Record<GreyRole, THREE.MeshLambertMaterial>;
+  private readonly debugMats: Record<GreyRole, THREE.MeshLambertMaterial>;
+  private readonly normalMats: Record<GreyRole, THREE.MeshLambertMaterial>;
   private readonly listeners: ChunkActivatedListener[] = [];
+  private debugVisual: boolean;
   private playerCx = Number.NaN;
   private playerCz = Number.NaN;
 
@@ -58,18 +63,25 @@ export class ChunkManager {
   activations = 0;
   created = 0;
 
-  constructor(private readonly scene: THREE.Scene) {
+  constructor(private readonly scene: THREE.Scene, debugVisual = false) {
+    this.debugVisual = debugVisual;
     const w = CONFIG.world;
     this.floorGeo = new THREE.PlaneGeometry(w.chunkSize, w.chunkSize);
     this.floorGeo.rotateX(-Math.PI / 2);
 
-    // 地板編號貼圖（每個模板一張，印上「01 STR」～「06 PLZ」）
+    const texLoader = new THREE.TextureLoader();
     for (const tpl of ROAD_TEMPLATES) {
-      this.floorMaterials.push(new THREE.MeshLambertMaterial({ map: makeTemplateTexture(tpl) }));
+      // ?debug 地板編號貼圖
+      this.debugFloorMaterials.push(new THREE.MeshLambertMaterial({ map: makeTemplateTexture(tpl) }));
+      // 正常遊玩模式：1024×1024 暗夜混亂街景地板貼圖
+      const map = texLoader.load(import.meta.env.BASE_URL + tpl.floorTextureUrl);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = 4;
+      this.texturedFloorMaterials.push(new THREE.MeshLambertMaterial({ map }));
     }
 
-    // 半透明純灰模材質：讓地板編號透出，同時能直接看出 55° 鏡頭下的遮擋範圍
-    this.greyMats = {
+    // ?debug 模式：半透明純灰模，底下露出編號貼圖與遮擋範圍
+    this.debugMats = {
       road: new THREE.MeshLambertMaterial({
         color: 0x2c2c34,
         transparent: true,
@@ -90,7 +102,36 @@ export class ChunkManager {
       }),
     };
 
+    // 正常遊玩模式：馬路灰塊隱藏（直接顯示地板貼圖），建築與障礙改暗夜深灰不透明方塊
+    this.normalMats = {
+      road: this.debugMats.road,
+      building: new THREE.MeshLambertMaterial({ color: 0x221d2b }),
+      obstacle: new THREE.MeshLambertMaterial({ color: 0x4b4248 }),
+    };
+
     for (let i = 0; i < w.poolSize; i++) this.pool.push(this.createChunk());
+  }
+
+  /** 是否處於 ?debug 半透明灰模顯示模式 */
+  get isDebugVisual(): boolean {
+    return this.debugVisual;
+  }
+
+  /** 即時切換「正常貼圖模式 ↔ ?debug 半透明編號灰模」 */
+  setDebugVisual(on: boolean): void {
+    if (this.debugVisual === on) return;
+    this.debugVisual = on;
+    for (const c of this.active.values()) this.applyVisualMode(c);
+    for (const c of this.pool) this.applyVisualMode(c);
+  }
+
+  private applyVisualMode(c: Chunk): void {
+    const floorMats = this.debugVisual ? this.debugFloorMaterials : this.texturedFloorMaterials;
+    const boxMats = this.debugVisual ? this.debugMats : this.normalMats;
+    c.floor.material = floorMats[c.templateId];
+    for (const m of c.roleMeshes.road) m.visible = this.debugVisual;
+    for (const m of c.roleMeshes.building) m.material = boxMats.building;
+    for (const m of c.roleMeshes.obstacle) m.material = boxMats.obstacle;
   }
 
   onChunkActivated(fn: ChunkActivatedListener): void {
@@ -332,7 +373,7 @@ export class ChunkManager {
     c.cz = cz;
     c.templateId = choice.templateId;
     c.rotation = choice.rotation;
-    c.floor.material = this.floorMaterials[c.templateId];
+    this.applyVisualMode(c);
     for (let i = 0; i < c.variants.length; i++) c.variants[i].visible = i === c.templateId;
     c.group.position.set(wx, 0, wz);
     c.group.rotation.y = (c.rotation * Math.PI) / 2;
@@ -349,18 +390,22 @@ export class ChunkManager {
 
   private createChunk(): Chunk {
     const group = new THREE.Group();
-    const floor = new THREE.Mesh(this.floorGeo, this.floorMaterials[0]);
+    const floorMats = this.debugVisual ? this.debugFloorMaterials : this.texturedFloorMaterials;
+    const boxMats = this.debugVisual ? this.debugMats : this.normalMats;
+    const floor = new THREE.Mesh(this.floorGeo, floorMats[0]);
     group.add(floor);
 
+    const roleMeshes: Record<GreyRole, THREE.Mesh[]> = { road: [], building: [], obstacle: [] };
     const variants: THREE.Group[] = ROAD_TEMPLATES.map((tpl) => {
       const vg = new THREE.Group();
       vg.visible = false;
       for (const box of tpl.boxes) {
-        const m = new THREE.Mesh(this.unitBoxGeo, this.greyMats[box.role]);
+        const m = new THREE.Mesh(this.unitBoxGeo, boxMats[box.role]);
         m.scale.set(box.w, box.h, box.d);
         m.position.set(box.x, box.h * 0.5, box.z);
-        // 讓半透明建築排在馬路之後畫，確保地板編號能透出來
         m.renderOrder = box.role === 'road' ? 1 : box.role === 'obstacle' ? 2 : 3;
+        if (box.role === 'road') m.visible = this.debugVisual;
+        roleMeshes[box.role].push(m);
         vg.add(m);
       }
       group.add(vg);
@@ -370,7 +415,7 @@ export class ChunkManager {
     group.visible = false;
     this.scene.add(group);
     this.created++;
-    return { group, floor, variants, cx: 0, cz: 0, templateId: 0, rotation: 0, solids: [] };
+    return { group, floor, variants, roleMeshes, cx: 0, cz: 0, templateId: 0, rotation: 0, solids: [] };
   }
 }
 

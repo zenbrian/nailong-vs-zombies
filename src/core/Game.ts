@@ -127,8 +127,9 @@ export class Game {
     sun.position.set(6, 12, 4);
     this.scene.add(sun);
 
+    const isDebug = new URLSearchParams(location.search).has('debug');
     this.rig = new CameraRig(window.innerWidth / window.innerHeight);
-    this.chunks = new ChunkManager(this.scene);
+    this.chunks = new ChunkManager(this.scene, isDebug);
     this.player = new Player(this.scene, playerModel);
     this.particles = new ParticleSystem(this.scene);
     this.projectiles = new ProjectileSystem(this.scene);
@@ -497,7 +498,7 @@ export class Game {
         `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}\n` +
         `chunkMax ${this.diff.chunkMax.toFixed(1)}  perSec ${this.diff.perSec.toFixed(2)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}\n` +
         `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
-        `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [L] level up  [P] pickups`
+        `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [M] map ${c.isDebugVisual ? 'GREYBOX' : 'textured'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [L] level up  [P] pickups`
       );
     });
   };
@@ -515,6 +516,7 @@ export class Game {
 
     window.addEventListener('keydown', (e) => {
       if (e.code === 'KeyZ') this.setDebugZoom(!this.debugZoom);
+      if (e.code === 'KeyM') this.chunks.setDebugVisual(!this.chunks.isDebugVisual);
       if (e.code === 'KeyI') this.debugInvincible = !this.debugInvincible;
       if (e.code === 'KeyK') this.debugSpawnRing(50);
       if (e.code === 'KeyP') {

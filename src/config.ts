@@ -210,13 +210,15 @@ export const CONFIG = {
 
   // 難度時間表（兩點之間線性插值；最後一點之後依 perMinute 繼續成長）
   difficulty: {
+    // 前 45 秒熱身；1:00 起殭屍要兩槍才死、數量明顯變多；之後血量成長跟得上能力升級
     table: [
-      { t: 0, chunkMax: 3, perSec: 0.2, wave: 15, hpMul: 1.0 },
-      { t: 60, chunkMax: 5, perSec: 0.4, wave: 20, hpMul: 1.2 },
-      { t: 180, chunkMax: 8, perSec: 0.8, wave: 30, hpMul: 1.6 },
-      { t: 300, chunkMax: 12, perSec: 1.2, wave: 40, hpMul: 2.0 },
+      { t: 0, chunkMax: 3, perSec: 0.3, wave: 15, hpMul: 1.0 },
+      { t: 45, chunkMax: 5, perSec: 0.6, wave: 22, hpMul: 1.05 },
+      { t: 90, chunkMax: 8, perSec: 1.0, wave: 32, hpMul: 1.8 },
+      { t: 180, chunkMax: 12, perSec: 1.6, wave: 45, hpMul: 2.8 },
+      { t: 300, chunkMax: 16, perSec: 2.2, wave: 60, hpMul: 4.0 },
     ],
-    perMinute: { chunkMax: 2, perSec: 0.2, wave: 5, hpMul: 0.3 },
+    perMinute: { chunkMax: 2, perSec: 0.3, wave: 8, hpMul: 0.6 },
   },
 
   spatialHash: {
