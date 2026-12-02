@@ -1,3 +1,4 @@
+import { CONFIG } from '../config';
 import type { Player } from '../entities/Player';
 import { ICON_BOLT, ICON_HEART, ICON_SKULL } from './pixelIcons';
 
@@ -15,6 +16,19 @@ export class Hud {
 
   private readonly waveEl: HTMLElement;
   private waveShown = false;
+  private readonly hurtEl: HTMLElement;
+  private readonly lowHpEl: HTMLElement;
+  private lowHpShown = false;
+
+  /** 受傷：畫面四周閃一下暗紅色再淡出。strength 0~1（傷越重越紅） */
+  hurtFlash(strength: number): void {
+    const el = this.hurtEl;
+    el.style.setProperty('--hurt-strength', String(Math.min(1, Math.max(0.35, strength))));
+    // 重新觸發 CSS 動畫：先拿掉 class、強制重排、再加回去
+    el.classList.remove('active');
+    void el.offsetWidth;
+    el.classList.add('active');
+  }
 
   /** 屍潮警告：畫面邊緣紅光閃爍 + 中上方文字 */
   setWaveWarning(on: boolean): void {
@@ -55,8 +69,12 @@ export class Hud {
           <div class="hud-right px-box">${ICON_SKULL}<span class="kills">0</span></div>
         </div>
       </div>
-      <div id="wave-warning"><div class="wave-text px-title">!! 屍潮來襲 !!</div></div>`,
+      <div id="wave-warning"><div class="wave-text px-title">!! 屍潮來襲 !!</div></div>
+      <div id="lowhp-vignette"></div>
+      <div id="hurt-flash"></div>`,
     );
+    this.hurtEl = root.querySelector<HTMLElement>('#hurt-flash')!;
+    this.lowHpEl = root.querySelector<HTMLElement>('#lowhp-vignette')!;
     this.waveEl = root.querySelector<HTMLElement>('#wave-warning')!;
     const q = (sel: string) => root.querySelector<HTMLElement>(sel)!;
     this.hpFill = q('#hud .hp .fill');
@@ -78,6 +96,12 @@ export class Hud {
       L.maxHp = p.maxHp;
       this.hpFill.style.transform = `scaleX(${p.hp / p.maxHp})`;
       this.hpText.textContent = `${hp}/${p.maxHp}`;
+      // 低血量：畫面邊緣隨心跳持續泛紅
+      const low = p.hp > 0 && p.hp / p.maxHp < CONFIG.player.lowHpRatio;
+      if (low !== this.lowHpShown) {
+        this.lowHpShown = low;
+        this.lowHpEl.classList.toggle('visible', low);
+      }
     }
     // 能量條每 0.5 精度更新一次，看起來平順又不會每幀改 DOM
     const en = Math.round(p.energy * 2) / 2;

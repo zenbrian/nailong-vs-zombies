@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { clamp, damp, dampAngle } from '../core/math';
 import type { MoveIntent } from '../input/MoveIntent';
+import type { ChunkManager } from '../world/ChunkManager';
 import type { PlayerModel } from './PlayerModel';
 import { createPistol, MUZZLE_LOCAL, type Pistol } from '../world/pistol';
 
@@ -62,6 +63,7 @@ export class Player {
     regenWalkPerSec: CONFIG.energy.regenWalkPerSec as number,
     regenIdlePerSec: CONFIG.energy.regenIdlePerSec as number,
     pickupRange: CONFIG.gem.pickupRange as number,
+    xpMul: 1, // 擊殺經驗倍率（「大胃王」能力）
   };
 
   // ── 畫面 ──
@@ -85,8 +87,8 @@ export class Player {
   private readonly gripLocal = new THREE.Vector3(); // 握把在右前臂骨頭座標系的位置
   private aimBlend = 0; // 0 = 槍垂在身側，1 = 舉槍瞄準
   private recoil = 0; // 後座力（開槍時 = 1，很快衰減）
-  private flashTimer = 0;
   private readonly tmpV = new THREE.Vector3();
+  private readonly colPos = { x: 0, z: 0 };
   /** 槍口在奶蛙本地座標（朝 +Z）的位置；舉槍時每幀更新，給子彈當起點 */
   readonly muzzleLocal = new THREE.Vector3(-0.3, 0.85, 0.55);
 
@@ -159,7 +161,7 @@ export class Player {
     this.lean = 0;
     this.bobAmp = 0;
     this.gaitPhase = this.gaitWalk = this.gaitRun = 0;
-    this.aimBlend = this.recoil = this.flashTimer = 0;
+    this.aimBlend = this.recoil = 0;
   }
 
   /** 是否拿著槍（有模型時才有） */
@@ -167,10 +169,9 @@ export class Player {
     return this.pistol !== null;
   }
 
-  /** 開槍時呼叫：後座力＋槍口火光 */
+  /** 開槍時呼叫：後座力（槍口火光由粒子系統畫） */
   onShot(): void {
     this.recoil = 1;
-    this.flashTimer = 0.06;
   }
 
   /** 每步更新前設定；aiming=false 時改回面向移動方向 */
@@ -180,7 +181,7 @@ export class Player {
     this.aimZ = dirZ;
   }
 
-  update(dt: number, intent: MoveIntent): void {
+  update(dt: number, intent: MoveIntent, chunks?: ChunkManager): void {
     const e = CONFIG.energy;
     const s = this.stats;
     this.prevX = this.x;
@@ -222,6 +223,15 @@ export class Player {
       this.moveZ = 0;
     }
 
+    // 基礎障礙滑動碰撞（兩輪迭代避免牆角卡頓）
+    if (chunks) {
+      for (let pass = 0; pass < 2; pass++) {
+        if (!chunks.resolveCircle(this.x, this.z, CONFIG.player.radius, this.colPos)) break;
+        this.x = this.colPos.x;
+        this.z = this.colPos.z;
+      }
+    }
+
     // 朝向：射擊時面向瞄準方向（轉得快），否則面向移動方向
     if (this.aiming) {
       this.yaw = dampAngle(this.yaw, Math.atan2(this.aimX, this.aimZ), CONFIG.player.turnSharpness * 2, dt);
@@ -232,11 +242,15 @@ export class Player {
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
   }
 
-  /** 之後殭屍接觸時呼叫 */
+  /** 受傷時通知（Game 用來觸發鏡頭震動、紅色閃光等受傷特效） */
+  onHurt: ((amount: number) => void) | null = null;
+
+  /** 殭屍接觸時呼叫 */
   takeDamage(amount: number): void {
     if (this.godMode || this.invulnTimer > 0 || this.hp <= 0) return;
     this.hp = clamp(this.hp - amount, 0, this.maxHp);
     this.invulnTimer = CONFIG.player.invulnTime;
+    this.onHurt?.(amount);
   }
 
   render(alpha: number, frameDt: number): void {
@@ -275,7 +289,9 @@ export class Player {
     const speed = !this.moving ? 0 : this.running ? s.runSpeed : s.walkSpeed;
     this.gaitWalk = damp(this.gaitWalk, this.moving && !this.running ? 1 : 0, 10, frameDt);
     this.gaitRun = damp(this.gaitRun, this.running ? 1 : 0, 10, frameDt);
-    this.gaitPhase += ((speed * frameDt) / CONFIG.player.strideLength) * Math.PI * 2;
+    const stride =
+      CONFIG.player.strideLength + (CONFIG.player.runStrideLength - CONFIG.player.strideLength) * this.gaitRun;
+    this.gaitPhase += ((speed * frameDt) / stride) * Math.PI * 2;
     this.idleTime += frameDt;
 
     const w = this.gaitWalk;
@@ -352,16 +368,7 @@ export class Player {
     gun.group.rotation.set(1.15 * (1 - a) - this.lean - this.recoil * 0.45 * a, 0, 0);
     gun.group.position.z -= this.recoil * 0.05 * a;
 
-    // 槍口火光
-    if (this.flashTimer > 0) {
-      this.flashTimer -= frameDt;
-      gun.flash.visible = true;
-      const s = 0.8 + Math.random() * 0.6;
-      gun.flash.scale.set(s, s, s * 1.8);
-      gun.flash.rotation.z = Math.random() * Math.PI;
-    } else {
-      gun.flash.visible = false;
-    }
+    // 槍口火光改由 2D 粒子（ParticleSystem.muzzle）負責
 
     // 槍口在奶蛙本地座標的位置：舉槍時才更新（垂下時的位置不能拿來發射）
     if (a > 0.6) {

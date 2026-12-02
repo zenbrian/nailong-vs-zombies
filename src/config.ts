@@ -20,6 +20,11 @@ export const CONFIG = {
     followSharpness: 8, // 越大跟得越緊
     runLeadDist: 2.5, // 奔跑時鏡頭往前看的距離
     leadSharpness: 3,
+    // 受傷震動
+    shakeMaxOffset: 0.45, // 最大晃動距離（世界單位）
+    shakeMaxRoll: 0.035, // 最大歪斜角度（弧度，約 2 度）
+    shakeDecay: 2.4, // 震動強度每秒衰減多少（1 / 2.4 ≈ 0.4 秒內平息）
+    hurtTrauma: 0.55, // 一次受傷加多少震動（每點傷害按比例，10 傷害 = 0.55）
   },
 
   player: {
@@ -37,8 +42,10 @@ export const CONFIG = {
     modelHeight: 1.7, // 遊戲裡的身高（世界單位）
     outlineWidth: 0.025, // 描邊粗細（世界單位）
     outlineDepthPush: 0.12, // 描邊外殼往後推的距離：越大，凹摺處越不會冒出內部黑線（太大輪廓會斷）
-    strideLength: 1.3, // 走一步循環前進的距離：越大腳步越慢
-    armRestDown: 0.45, // 手臂往下放的角度（弧度）：模型原本兩手張開，放下來才自然；放太低會貼到肚子
+    strideLength: 1.3, // 走路一個循環前進的距離：越大腳步越慢
+    runStrideLength: 1.95, // 跑步一個循環前進的距離（比走路跨步大，避免奔跑時手腳狂甩）
+    lowHpRatio: 0.3, // 血量低於這個比例，畫面邊緣持續泛紅
+    armRestDown: 0.68, // 手臂往下放的角度（弧度）：模型原本兩手張開，放下來才自然；放太低會貼到肚子
   },
 
   energy: {
@@ -70,8 +77,9 @@ export const CONFIG = {
 
   projectile: {
     max: 300,
-    radius: 0.18,
-    color: 0xfff6d5,
+    radius: 0.18, // 命中判定半徑
+    spriteSize: 0.2, // 曳光彈圖片的高（世界單位）
+    spriteStretch: 5, // 沿飛行方向拉長的倍率（光尾長度）
     spreadRad: 0.18, // 散射時每顆子彈之間的夾角（約 10 度）
   },
 
@@ -91,7 +99,7 @@ export const CONFIG = {
   shockwave: {
     cooldown: 3, // 秒；之後每級 -10%
     radius: 3.5, // 之後每級 +15%
-    damage: 15,
+    damage: 8, // 殭屍基礎血量 10：前期要兩下才殺得死，偏控場
     knockback: 1.2,
     color: 0xffe082,
   },
@@ -113,13 +121,13 @@ export const CONFIG = {
     healAmount: 25,
     energyAmount: 40,
     // 隨機生成：每個新載入的區塊各擲一次
-    chunkHealChance: 0.2,
-    chunkEnergyChance: 0.25,
+    chunkHealChance: 0.24,
+    chunkEnergyChance: 0.29,
     chunkCooldown: 90, // 同一區塊多久內不會再生補給（秒）
-    // 殭屍掉落（低機率，讓站著打也偶爾有補給）
-    killHealChance: 0.015,
-    killEnergyChance: 0.02,
-    // 拾取：靠近時被吸過來（範圍跟寶石一樣受「大胃王」影響）
+    // 殭屍掉落（低機率，補給主要靠探索新區塊取得）：約 125 隻掉一顆愛心、90 隻掉一顆閃電
+    killHealChance: 0.008,
+    killEnergyChance: 0.011,
+    // 拾取：靠近時被吸過來（範圍受「大胃王」影響）
     collectDist: 0.9,
     magnetAccel: 30,
     magnetMaxSpeed: 14,
@@ -127,6 +135,8 @@ export const CONFIG = {
     // 外觀
     size: 1.15, // 模型高度
     floatHeight: 1.1,
+    spinSpeed: 2.6, // 旋轉速度（弧度 / 秒，約 2.4 秒轉一圈）
+    spinTilt: 0.35, // 往後仰的角度（弧度），俯瞰時多看到一點正面
     outlineScale: 1.13, // 外框描邊的放大倍率
     healColor: 0xff4f8b,
     energyColor: 0xffd23f,
@@ -169,6 +179,15 @@ export const CONFIG = {
     // 清除
     despawnDist: 70, // 超過這個距離直接移除
     cullMinDist: 28, // 滿額時，只會清掉這個距離外、畫面外的殭屍
+    // 殭屍模型（public/models/zombie_1~3.glb，由 tools/rig-zombie.mjs 產生）；載入失敗時退回綠色方塊
+    modelUrls: ['models/zombie_1.glb', 'models/zombie_2.glb', 'models/zombie_3.glb'] as readonly string[],
+    modelHeight: 1.78, // 遊戲裡的身高（世界單位；奶蛙 1.7）
+    outlineWidth: 0.024, // 描邊粗細（世界單位）
+    outlineDepthPush: 0.11, // 描邊外殼往後推的距離
+    strideLength: 1.45, // 走一個步態循環前進的距離
+    outlineDist: 5, // 離奶蛙這個距離內才畫描邊（殭屍圍成一圈時，後排大多被前排擋住）
+    animFrameLerp: false, // 動畫格與格之間內插：開了更滑順，但殭屍的頂點運算加倍
+    lodFarDist: 11, // 離奶蛙超過這個距離，改用低面數、無描邊的遠處模型（畫面邊緣附近）
   },
 
   spawner: {

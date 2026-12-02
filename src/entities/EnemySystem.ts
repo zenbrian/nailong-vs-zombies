@@ -2,15 +2,57 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { dampAngle } from '../core/math';
 import type { SpatialHash } from '../systems/SpatialHash';
+import type { ChunkManager } from '../world/ChunkManager';
 import type { Player } from './Player';
+import { ZOMBIE_CHASE_BASE, ZOMBIE_WANDER_BASE, type ZombieLodAsset, type ZombieModelSet } from './ZombieModels';
 
 export const WANDER = 0;
 export const CHASE = 1;
 
 const WHITE = new THREE.Color(0xffffff);
 
+/** 一個細節層級的繪製批次：本體（＋描邊，遠處版本沒有） */
+interface LodBatch {
+  body: THREE.InstancedMesh;
+  outline: THREE.InstancedMesh | null;
+  animAttr: THREE.InstancedBufferAttribute;
+  animData: Float32Array;
+  count: number;
+  outlined: number; // 前幾隻要畫描邊（近處批次用）
+}
+
+interface VariantBatch {
+  near: LodBatch;
+  far: LodBatch | null; // 沒有遠處模型時，遠近都用 near
+}
+
+function createLodBatch(scene: THREE.Scene, asset: ZombieLodAsset, max: number): LodBatch {
+  const body = new THREE.InstancedMesh(asset.geometry, asset.bodyMaterial, max);
+  body.count = 0;
+  body.frustumCulled = false;
+  scene.add(body);
+  let outline: THREE.InstancedMesh | null = null;
+  if (asset.outlineMaterial) {
+    outline = new THREE.InstancedMesh(asset.geometry, asset.outlineMaterial, max);
+    // 本體與描邊共用同一份 instanceMatrix 緩衝，每幀只需寫入與上傳一次
+    outline.instanceMatrix = body.instanceMatrix;
+    outline.count = 0;
+    outline.frustumCulled = false;
+    scene.add(outline);
+  }
+  return {
+    body,
+    outline,
+    animAttr: asset.animAttr,
+    animData: asset.animAttr.array as Float32Array,
+    count: 0,
+    outlined: 0,
+  };
+}
+
 /**
- * 殭屍：SoA 陣列 + 1 個 InstancedMesh。
+ * 殭屍：SoA 陣列 + GPU 骨架動畫實例化渲染。
+ * 每種款式兩個細節層級：離奶蛙近的用約 1500 三角形＋描邊，遠的用約 500 三角形、不畫描邊。
  * 活著的殭屍永遠在 0..count-1；刪除時把最後一隻搬到空位。
  * 編號只在「一個邏輯步之內」穩定：刪除統一在 Game 的死亡 / 清除階段做。
  */
@@ -35,6 +77,8 @@ export class EnemySystem {
   private readonly loseTimer: Float32Array;
   private readonly flash: Float32Array;
   private readonly phase: Float32Array; // 律動相位，讓每隻不同步
+  private readonly variant: Uint8Array; // 外觀款式索引（0..variants-1）
+  private readonly gaitPhase: Float32Array; // 0..1 骨架步態相位，隨移動距離推進避免滑步
   /** 每隻殭屍的唯一編號（陣列位置會因刪除而變動，這個不會）；給子彈穿透時避免重複命中 */
   readonly id: Uint32Array;
   private nextId = 1;
@@ -44,12 +88,16 @@ export class EnemySystem {
   private readonly neighbors = new Int32Array(128);
   private readonly alertQueue: number[] = [];
 
-  private readonly mesh: THREE.InstancedMesh;
+  private readonly variantBatches: VariantBatch[] | null = null;
+  private readonly boxMesh: THREE.InstancedMesh | null = null;
+  /** 除錯統計：這一幀各層級畫了幾隻（有描邊 / 近處無描邊 / 遠處） */
+  readonly lodStats = { outlined: 0, near: 0, far: 0 };
   private readonly baseColor: THREE.Color;
   private readonly dummy = new THREE.Object3D();
+  private readonly colPos = { x: 0, z: 0 };
   private animTime = 0;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, models: ZombieModelSet | null = null) {
     const n = this.max;
     this.x = new Float32Array(n);
     this.z = new Float32Array(n);
@@ -68,23 +116,43 @@ export class EnemySystem {
     this.loseTimer = new Float32Array(n);
     this.flash = new Float32Array(n);
     this.phase = new Float32Array(n);
+    this.variant = new Uint8Array(n);
+    this.gaitPhase = new Float32Array(n);
     this.id = new Uint32Array(n);
     this.orbCooldown = new Float32Array(n);
 
     const e = CONFIG.enemy;
-    const geo = new THREE.BoxGeometry(e.size, e.size, e.size);
-    geo.translate(0, e.size / 2, 0); // 原點在腳底，律動以腳為支點
     this.baseColor = new THREE.Color(e.color);
-    this.mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0xffffff }), n);
-    for (let i = 0; i < n; i++) this.mesh.setColorAt(i, this.baseColor);
-    this.mesh.count = 0;
-    this.mesh.frustumCulled = false;
-    scene.add(this.mesh);
+
+    if (models && models.variants.length > 0) {
+      this.variantBatches = models.variants.map((v) => ({
+        near: createLodBatch(scene, v.near, n),
+        far: v.far ? createLodBatch(scene, v.far, n) : null,
+      }));
+    } else {
+      const geo = new THREE.BoxGeometry(e.size, e.size, e.size);
+      geo.translate(0, e.size / 2, 0); // 原點在腳底，律動以腳為支點
+      const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0xffffff }), n);
+      for (let i = 0; i < n; i++) mesh.setColorAt(i, this.baseColor);
+      mesh.count = 0;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      this.boxMesh = mesh;
+    }
   }
 
   reset(): void {
     this.count = 0;
-    this.mesh.count = 0;
+    if (this.variantBatches) {
+      for (const v of this.variantBatches) {
+        for (const b of [v.near, v.far]) {
+          if (!b) continue;
+          b.count = b.outlined = b.body.count = 0;
+          if (b.outline) b.outline.count = 0;
+        }
+      }
+    }
+    if (this.boxMesh) this.boxMesh.count = 0;
   }
 
   countByState(s: number): number {
@@ -107,6 +175,8 @@ export class EnemySystem {
     this.loseTimer[i] = 0;
     this.flash[i] = 0;
     this.phase[i] = Math.random() * Math.PI * 2;
+    this.variant[i] = this.variantBatches ? Math.floor(Math.random() * this.variantBatches.length) : 0;
+    this.gaitPhase[i] = Math.random();
     this.id[i] = this.nextId++;
     this.orbCooldown[i] = 0;
     return true;
@@ -130,6 +200,8 @@ export class EnemySystem {
     this.loseTimer[i] = this.loseTimer[l];
     this.flash[i] = this.flash[l];
     this.phase[i] = this.phase[l];
+    this.variant[i] = this.variant[l];
+    this.gaitPhase[i] = this.gaitPhase[l];
     this.id[i] = this.id[l];
     this.orbCooldown[i] = this.orbCooldown[l];
   }
@@ -148,7 +220,7 @@ export class EnemySystem {
    * 一個邏輯步：狀態切換 → 想走的速度 → 分離力 → 套用位移 → 推開奶蛙 / 接觸傷害。
    * hash 必須是這一步開頭用目前位置建好的。
    */
-  update(dt: number, p: Player, hash: SpatialHash): void {
+  update(dt: number, p: Player, hash: SpatialHash, chunks?: ChunkManager): void {
     const e = CONFIG.enemy;
     const n = this.count;
     const detect2 = e.detectRadius * e.detectRadius;
@@ -259,6 +331,11 @@ export class EnemySystem {
       this.x[i] += this.vx[i] * dt + this.sx[i];
       this.z[i] += this.vz[i] * dt + this.sz[i];
 
+      if (chunks && chunks.resolveCircle(this.x[i], this.z[i], e.radius, this.colPos)) {
+        this.x[i] = this.colPos.x;
+        this.z[i] = this.colPos.z;
+      }
+
       const ox = this.x[i] - p.x;
       const oz = this.z[i] - p.z;
       const od2 = ox * ox + oz * oz;
@@ -310,10 +387,91 @@ export class EnemySystem {
     }
   }
 
-  render(alpha: number, frameDt: number): void {
+  /**
+   * refX / refZ：細節層級的參考點（奶蛙的位置；鏡頭跟著奶蛙，所以等同離鏡頭的遠近）。
+   *
+   * 三個層級：
+   *   距離 ≤ outlineDist ：近處模型＋描邊（最前排，看得最清楚）
+   *   距離 ≤ lodFarDist  ：近處模型、不畫描邊（殭屍圍成一圈時，後排大多被前排擋住）
+   *   更遠                ：遠處低面數模型、不畫描邊
+   * 不多開 draw call：近處批次裡「有描邊的」先寫進前段，描邊網格只畫前段那幾隻。
+   */
+  render(alpha: number, frameDt: number, refX: number, refZ: number): void {
+    const d = this.dummy;
+    if (this.variantBatches) {
+      const batches = this.variantBatches;
+      const e = CONFIG.enemy;
+      const stride = e.strideLength;
+      const lodDist2 = e.lodFarDist * e.lodFarDist;
+      const outline2 = e.outlineDist * e.outlineDist;
+      for (const v of batches) {
+        v.near.count = v.near.outlined = 0;
+        if (v.far) v.far.count = 0;
+      }
+      const stats = this.lodStats;
+      stats.outlined = stats.near = stats.far = 0;
+
+      // 第 0 輪：有描邊的近處＋遠處；第 1 輪：沒描邊的近處（接在有描邊的後面）
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < this.count; i++) {
+          const rx = this.px[i] + (this.x[i] - this.px[i]) * alpha;
+          const rz = this.pz[i] + (this.z[i] - this.pz[i]) * alpha;
+          const dx = rx - refX;
+          const dz = rz - refZ;
+          const d2 = dx * dx + dz * dz;
+          const vb = batches[this.variant[i]];
+          const tier = d2 <= outline2 ? 0 : vb.far !== null && d2 > lodDist2 ? 2 : 1;
+          if ((pass === 0) === (tier === 1)) continue;
+
+          const chase = this.state[i] === CHASE;
+          const sp = Math.hypot(this.vx[i], this.vz[i]);
+          // 腳步循環相位跟實際移動速度連動（原地停著時極慢微晃）
+          const dPhase = sp > 0.05 ? (sp * frameDt) / stride : frameDt * 0.16;
+          let ph = this.gaitPhase[i] + dPhase;
+          if (ph >= 1) ph -= Math.floor(ph);
+          this.gaitPhase[i] = ph;
+
+          d.position.set(rx, 0, rz);
+          d.rotation.set(0, this.yaw[i], 0);
+          d.updateMatrix();
+
+          const b = tier === 2 ? vb.far! : vb.near;
+          if (tier === 0) stats.outlined++;
+          else if (tier === 1) stats.near++;
+          else stats.far++;
+          const slot = b.count++;
+          b.body.setMatrixAt(slot, d.matrix);
+          const o = slot * 3;
+          b.animData[o] = chase ? ZOMBIE_CHASE_BASE : ZOMBIE_WANDER_BASE;
+          b.animData[o + 1] = ph;
+          b.animData[o + 2] = this.flash[i] > 0 ? 1 : 0;
+        }
+        if (pass === 0) for (const v of batches) v.near.outlined = v.near.count;
+      }
+
+      for (const v of batches) {
+        for (const b of [v.near, v.far]) {
+          if (!b) continue;
+          b.body.count = b.count;
+          if (b.outline) b.outline.count = b.outlined;
+          if (b.count === 0) continue;
+          // 只上傳這一幀用到的部分
+          const im = b.body.instanceMatrix;
+          im.clearUpdateRanges();
+          im.addUpdateRange(0, b.count * 16);
+          im.needsUpdate = true;
+          b.animAttr.clearUpdateRanges();
+          b.animAttr.addUpdateRange(0, b.count * 3);
+          b.animAttr.needsUpdate = true;
+        }
+      }
+      return;
+    }
+
+    // 備案：綠色方塊
+    if (!this.boxMesh) return;
     this.animTime += frameDt;
     const t = this.animTime;
-    const d = this.dummy;
     for (let i = 0; i < this.count; i++) {
       const chase = this.state[i] === CHASE;
       const moving = chase || this.wanderX[i] !== 0 || this.wanderZ[i] !== 0;
@@ -327,11 +485,11 @@ export class EnemySystem {
       );
       d.rotation.set(0, this.yaw[i], Math.sin(ph) * amp * 0.9);
       d.updateMatrix();
-      this.mesh.setMatrixAt(i, d.matrix);
-      this.mesh.setColorAt(i, this.flash[i] > 0 ? WHITE : this.baseColor);
+      this.boxMesh.setMatrixAt(i, d.matrix);
+      this.boxMesh.setColorAt(i, this.flash[i] > 0 ? WHITE : this.baseColor);
     }
-    this.mesh.count = this.count;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    this.boxMesh.count = this.count;
+    this.boxMesh.instanceMatrix.needsUpdate = true;
+    if (this.boxMesh.instanceColor) this.boxMesh.instanceColor.needsUpdate = true;
   }
 }

@@ -20,6 +20,9 @@ export type AbilityId =
 
 export type AbilityLevels = Record<AbilityId, number>;
 
+/** 「大胃王」每級增加的擊殺經驗比例 */
+const XP_BONUS_PER_LEVEL = 0.15;
+
 export interface StatTargets {
   player: Player;
   milkShot: MilkShot;
@@ -80,7 +83,13 @@ export const ABILITIES: readonly AbilityDef[] = [
   { id: 'regen', name: '喘口氣', category: '能量', icon: '🌬️', describe: () => '能量回復速度 +20%' },
   { id: 'runCost', name: '省力跑法', category: '能量', icon: '👟', describe: () => '奔跑消耗 -12%' },
   { id: 'speed', name: '奶蛙飛毛腿', category: '移動', icon: '💨', describe: () => '走路和奔跑速度 +8%' },
-  { id: 'pickup', name: '大胃王', category: '經驗', icon: '🧲', describe: () => '拾取範圍 +30%' },
+  {
+    id: 'pickup',
+    name: '大胃王',
+    category: '經驗',
+    icon: '🧲',
+    describe: () => `擊殺經驗 +${Math.round(XP_BONUS_PER_LEVEL * 100)}%、補給品拾取範圍 +30%`,
+  },
 ];
 
 export function createLevels(): AbilityLevels {
@@ -124,4 +133,5 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets): void {
   p.stats.walkSpeed = pc.walkSpeed * (1 + 0.08 * L.speed);
   p.stats.runSpeed = pc.runSpeed * (1 + 0.08 * L.speed);
   p.stats.pickupRange = CONFIG.gem.pickupRange * (1 + 0.3 * L.pickup);
+  p.stats.xpMul = 1 + XP_BONUS_PER_LEVEL * L.pickup;
 }

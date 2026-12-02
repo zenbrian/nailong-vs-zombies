@@ -14,6 +14,12 @@ export class CameraRig {
   private leadX = 0;
   private leadZ = 0;
   private readonly tmp = new THREE.Vector3();
+  /**
+   * 震動強度 0~1（「創傷值」做法）：受傷時加上去、隨時間衰減。
+   * 實際晃動幅度用平方，小傷輕輕一抖、重傷或連續挨打才會猛晃。
+   */
+  private trauma = 0;
+  private shakeTime = 0;
 
   constructor(aspect: number) {
     const c = CONFIG.camera;
@@ -42,7 +48,13 @@ export class CameraRig {
     this.tz = z;
     this.leadX = 0;
     this.leadZ = 0;
+    this.trauma = 0;
     this.apply();
+  }
+
+  /** 加一點震動（0~1，會累加，上限 1） */
+  addTrauma(amount: number): void {
+    this.trauma = Math.min(1, this.trauma + amount);
   }
 
   update(px: number, pz: number, moveX: number, moveZ: number, running: boolean, frameDt: number): void {
@@ -52,6 +64,8 @@ export class CameraRig {
     this.leadZ = damp(this.leadZ, moveZ * lead, c.leadSharpness, frameDt);
     this.tx = damp(this.tx, px + this.leadX, c.followSharpness, frameDt);
     this.tz = damp(this.tz, pz + this.leadZ, c.followSharpness, frameDt);
+    this.trauma = Math.max(0, this.trauma - c.shakeDecay * frameDt);
+    this.shakeTime += frameDt;
     this.apply();
   }
 
@@ -73,6 +87,18 @@ export class CameraRig {
   private apply(): void {
     this.camera.position.set(this.tx, this.offY, this.tz + this.offZ);
     this.camera.lookAt(this.tx, 0, this.tz);
+    if (this.trauma > 0) {
+      // 震動：位置左右上下晃＋鏡頭微微歪斜。用幾個不同頻率的正弦疊出不規則的抖動（不用亂數，畫面才不會一格一格跳）
+      const c = CONFIG.camera;
+      const s = this.trauma * this.trauma;
+      const t = this.shakeTime;
+      const nx = Math.sin(t * 47) * 0.6 + Math.sin(t * 89 + 1.3) * 0.4;
+      const ny = Math.sin(t * 53 + 2.1) * 0.6 + Math.sin(t * 97 + 0.4) * 0.4;
+      const nr = Math.sin(t * 61 + 3.7) * 0.7 + Math.sin(t * 113) * 0.3;
+      this.camera.translateX(nx * s * c.shakeMaxOffset);
+      this.camera.translateY(ny * s * c.shakeMaxOffset);
+      this.camera.rotateZ(nr * s * c.shakeMaxRoll);
+    }
     this.camera.updateMatrixWorld(); // 讓 isOnScreen 在第一次渲染前就能用
   }
 }

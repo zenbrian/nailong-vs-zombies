@@ -35,7 +35,7 @@ export class Spawner {
   readonly stats = { chunkSpawned: 0, timedSpawned: 0, waveSpawned: 0, culled: 0, skippedFull: 0, despawned: 0 };
 
   constructor(
-    chunks: ChunkManager,
+    private readonly chunks: ChunkManager,
     private readonly enemies: EnemySystem,
     private readonly rig: CameraRig,
   ) {
@@ -83,6 +83,7 @@ export class Spawner {
       const x = p.x + Math.sin(a) * r;
       const z = p.z + Math.cos(a) * r;
       if (this.rig.isOnScreen(x, z, s.offscreenMarginNdc)) continue;
+      if (this.chunks.isBlocked(x, z, CONFIG.enemy.radius + 0.2)) continue;
       this.enemies.spawn(x, z, CHASE, diff.hpMul);
       this.stats.timedSpawned++;
       return;
@@ -94,17 +95,24 @@ export class Spawner {
     const n = Math.round(diff.wave);
     const offset = Math.random() * Math.PI * 2;
     this.wavesSpawned++;
+    const step = (Math.PI * 2) / Math.max(1, n);
     for (let k = 0; k < n; k++) {
-      const a = offset + (k / n) * Math.PI * 2;
-      // 從包圍圈半徑開始，若在畫面內就往外推，直到畫面外
-      let r = s.waveRadius;
-      let x = p.x + Math.sin(a) * r;
-      let z = p.z + Math.cos(a) * r;
-      while (this.rig.isOnScreen(x, z, s.offscreenMarginNdc) && r < s.waveRadius + 20) {
-        r += 1.5;
-        x = p.x + Math.sin(a) * r;
-        z = p.z + Math.cos(a) * r;
+      // 從包圍圈半徑開始，若在畫面內或在建築裡就往外推；整條射線都被擋住時，在相鄰間隔內換幾個角度再試
+      let x = 0;
+      let z = 0;
+      let ok = false;
+      for (let j = 0; j < 4 && !ok; j++) {
+        const a = offset + k * step + (j === 0 ? 0 : (Math.random() - 0.5) * step);
+        for (let r = s.waveRadius; r <= s.waveRadius + 24; r += 1.5) {
+          x = p.x + Math.sin(a) * r;
+          z = p.z + Math.cos(a) * r;
+          if (this.rig.isOnScreen(x, z, s.offscreenMarginNdc)) continue;
+          if (this.chunks.isBlocked(x, z, CONFIG.enemy.radius + 0.2)) continue;
+          ok = true;
+          break;
+        }
       }
+      if (!ok) continue;
       if (!this.makeRoom(p)) {
         this.stats.skippedFull++;
         return;
@@ -233,6 +241,7 @@ export class Spawner {
     const dx = x - p.x;
     const dz = z - p.z;
     if (dx * dx + dz * dz < s.minPlayerDist ** 2) return false;
+    if (this.chunks.isBlocked(x, z, CONFIG.enemy.radius + 0.2)) return false;
     return !this.rig.isOnScreen(x, z, s.offscreenMarginNdc);
   }
 

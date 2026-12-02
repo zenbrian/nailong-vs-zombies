@@ -15,13 +15,14 @@
     <div id="info">載入中…</div>
     <div id="views">
       <button data-v="front">正面</button><button data-v="side">側面</button><button data-v="top">上面</button><button data-v="game">遊戲視角</button>
-      <button id="skel">骨架</button><button id="walk">走路測試</button>
+      <button id="skel">骨架</button><button id="walk">走路測試</button><button id="run">跑步測試</button><button id="reset">重設</button>
     </div>
     <script type="module">
-      // 開發用：檢查模型的朝向、大小、骨架。網址 /tools/model-preview.html?file=/3d_models/naiwa.glb
+      // 開發用：檢查模型的朝向、大小、骨架。網址 /tools/model-preview.html?file=/models/naiwa.glb
       import * as THREE from 'three';
       import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
       import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+      import { CONFIG } from '/src/config.ts';
 
       const params = new URLSearchParams(location.search);
       const file = params.get('file') || '/3d_models/naiwa.glb';
@@ -91,25 +92,95 @@
       if (mixer) mixer.clipAction(gltf.animations[0]).play();
       const clock = new THREE.Clock();
 
-      // 走路測試：直接轉骨頭，檢查蒙皮權重會不會拉壞模型
+      // 動作測試：同步遊戲內 Player.ts / ZombieModels.ts 的動作參數與步頻
+      const isZombie = /zombie/i.test(file);
       const bone = (nm) => root.getObjectByName(nm);
-      let walking = params.get('walk') === '1';
-      let walkT = 0;
-      const posePhase = (t) => {
-        const s = Math.sin(t);
-        const b = { 'thigh_L': [-s * 0.6, 0, 0], 'thigh_R': [s * 0.6, 0, 0],
-          'shin_L': [Math.max(0, s) * 0.7, 0, 0], 'shin_R': [Math.max(0, -s) * 0.7, 0, 0],
-          'upperArm_L': [s * 0.7, 0, 0], 'upperArm_R': [-s * 0.7, 0, 0],
-          'lowerArm_L': [-0.2, 0, 0], 'lowerArm_R': [-0.2, 0, 0],
-          spine: [0, s * 0.15, 0], head: [0, -s * 0.1, 0] };
-        for (const [nm, r] of Object.entries(b)) bone(nm)?.rotation.set(r[0], r[1], r[2]);
+      const rot = (nm, x, y = 0, z = 0) => bone(nm)?.rotation.set(x, y, z);
+      const hipsBone = bone('hips');
+      const hipsBaseY = hipsBone ? hipsBone.position.y : 0;
+
+      const SHOULDER_SWING_MAX = 0.3;
+      const NAIWA_GAIT = {
+        walk: { thigh: 0.85, shin: 1.0, foot: 0.45, arm: SHOULDER_SWING_MAX, forearm: 0.25, forearmSwing: 0.2, spineTwist: 0.12, waddle: 0.13, bounce: 0.07 },
+        run: { thigh: 1.15, shin: 1.4, foot: 0.6, arm: SHOULDER_SWING_MAX, forearm: 0.75, forearmSwing: 0.5, spineTwist: 0.18, waddle: 0.09, bounce: 0.14 },
       };
-      const resetPose = () => root.traverse((o) => o.isBone && o.rotation.set(0, 0, 0));
-      document.getElementById('walk').addEventListener('click', () => { walking = !walking; if (!walking) resetPose(); });
+
+      let animMode = params.get('run') === '1' ? 'run' : params.get('walk') === '1' ? 'walk' : 'idle';
+      let walkT = 0;
+
+      const posePhase = (t, mode = animMode === 'run' ? 'run' : 'walk') => {
+        const sn = Math.sin(t);
+        const cs = Math.cos(t);
+        if (isZombie) {
+          if (mode === 'run') {
+            rot('thigh_L', -sn * 0.72); rot('thigh_R', sn * 0.72);
+            rot('shin_L', Math.max(0, sn) * 0.9); rot('shin_R', Math.max(0, -sn) * 0.9);
+            rot('foot_L', -Math.max(0, sn) * 0.35); rot('foot_R', -Math.max(0, -sn) * 0.35);
+            rot('upperArm_L', -1.08 + sn * 0.22, 0, -0.34); rot('upperArm_R', -1.02 - sn * 0.22, 0, 0.34);
+            rot('lowerArm_L', -0.28 + sn * 0.14); rot('lowerArm_R', -0.34 - sn * 0.14);
+            rot('hips', 0, sn * 0.1, cs * 0.08);
+            rot('spine', 0.24 + Math.abs(cs) * 0.05, -sn * 0.16, -cs * 0.06);
+            rot('head', -0.16 + cs * 0.06, sn * 0.1, 0.1 - cs * 0.08);
+            if (hipsBone) hipsBone.position.y = hipsBaseY + Math.abs(cs) * 0.065;
+          } else {
+            rot('thigh_L', -sn * 0.38); rot('thigh_R', sn * 0.38);
+            rot('shin_L', Math.max(0, sn) * 0.48); rot('shin_R', Math.max(0, -sn) * 0.48);
+            rot('foot_L', -Math.max(0, sn) * 0.2); rot('foot_R', -Math.max(0, -sn) * 0.2);
+            rot('upperArm_L', -0.45 + sn * 0.16, 0, -0.38); rot('upperArm_R', -0.38 - sn * 0.16, 0, 0.38);
+            rot('lowerArm_L', -0.35 + sn * 0.08); rot('lowerArm_R', -0.3 - sn * 0.08);
+            rot('hips', 0, sn * 0.05, cs * 0.05);
+            rot('spine', 0.14, -sn * 0.08, cs * 0.05);
+            rot('head', -0.08 + cs * 0.04, sn * 0.06, 0.14 + sn * 0.06);
+            if (hipsBone) hipsBone.position.y = hipsBaseY + Math.abs(cs) * 0.025;
+          }
+          return;
+        }
+        const g = NAIWA_GAIT[mode];
+        const down = CONFIG.player.armRestDown;
+        const shoulder = Math.min(g.arm, SHOULDER_SWING_MAX) * sn;
+        rot('thigh_L', -sn * g.thigh); rot('thigh_R', sn * g.thigh);
+        rot('shin_L', Math.max(0, sn) * g.shin); rot('shin_R', Math.max(0, -sn) * g.shin);
+        rot('foot_L', -Math.max(0, sn) * g.foot); rot('foot_R', -Math.max(0, -sn) * g.foot);
+        rot('upperArm_L', shoulder, 0, -down);
+        rot('upperArm_R', -shoulder, 0, down);
+        rot('lowerArm_L', -g.forearm - 0.15 + sn * g.forearmSwing);
+        rot('lowerArm_R', -g.forearm - 0.15 - sn * g.forearmSwing);
+        rot('hips', 0, sn * g.spineTwist * 0.4, cs * g.waddle);
+        rot('spine', 0, -sn * g.spineTwist, -cs * g.waddle * 0.4);
+        rot('head', 0, sn * g.spineTwist * 0.5, -cs * g.waddle * 0.4);
+        if (hipsBone) hipsBone.position.y = hipsBaseY + Math.abs(cs) * g.bounce;
+      };
+
+      const resetPose = () => {
+        root.traverse((o) => o.isBone && o.rotation.set(0, 0, 0));
+        if (hipsBone) hipsBone.position.y = hipsBaseY;
+      };
+      if (isZombie) document.getElementById('run').textContent = '追擊測試';
+      document.getElementById('walk').addEventListener('click', () => {
+        animMode = animMode === 'walk' ? 'idle' : 'walk';
+        if (animMode === 'idle') resetPose();
+      });
+      document.getElementById('run').addEventListener('click', () => {
+        animMode = animMode === 'run' ? 'idle' : 'run';
+        if (animMode === 'idle') resetPose();
+      });
+      document.getElementById('reset').addEventListener('click', () => {
+        animMode = 'idle';
+        resetPose();
+      });
       window.preview = { scene, camera, root, setView, gltf, posePhase, resetPose };
       renderer.setAnimationLoop(() => {
         const dt = clock.getDelta();
-        if (walking) { walkT += dt * 6; posePhase(walkT); }
+        if (animMode !== 'idle') {
+          const speed = isZombie
+            ? animMode === 'run' ? CONFIG.enemy.speed : CONFIG.enemy.speed * CONFIG.enemy.wanderSpeedMul
+            : animMode === 'run' ? CONFIG.player.runSpeed : CONFIG.player.walkSpeed;
+          const stride = isZombie
+            ? CONFIG.enemy.strideLength
+            : animMode === 'run' ? CONFIG.player.runStrideLength : CONFIG.player.strideLength;
+          walkT += ((speed * dt) / stride) * Math.PI * 2;
+          posePhase(walkT, animMode);
+        }
         mixer?.update(dt);
         controls.update();
         renderer.render(scene, camera);

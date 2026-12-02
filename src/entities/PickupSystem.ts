@@ -40,10 +40,10 @@ export class PickupSystem {
   private readonly rings: THREE.InstancedMesh[] = [];
   private readonly dummy = new THREE.Object3D();
   private animTime = 0;
-  /** 往後仰的角度 = 鏡頭俯角，讓正面對著鏡頭 */
-  private readonly faceTilt = THREE.MathUtils.degToRad(CONFIG.camera.pitchDeg);
+  /** 稍微往後仰：俯瞰鏡頭能多看到一點正面 */
+  private readonly spinTilt = CONFIG.pickup.spinTilt;
 
-  constructor(scene: THREE.Scene, chunks: ChunkManager) {
+  constructor(scene: THREE.Scene, private readonly chunks: ChunkManager) {
     const n = this.max;
     this.x = new Float32Array(n);
     this.z = new Float32Array(n);
@@ -178,12 +178,17 @@ export class PickupSystem {
         const oldest = this.lastSpawnAt.keys().next().value;
         if (oldest !== undefined) this.lastSpawnAt.delete(oldest);
       }
-      // 每種各擲一次；位置避開區塊邊緣，比較不會剛好卡在兩塊交界
+      // 每種各擲一次；位置避開區塊邊緣與建築障礙
       const tryOne = (t: PickupType, chance: number): void => {
         if (Math.random() >= chance) return;
-        const x = (cx + (Math.random() - 0.5) * 0.8) * size;
-        const z = (cz + (Math.random() - 0.5) * 0.8) * size;
-        this.spawn(t, x, z);
+        for (let r = 0; r < 6; r++) {
+          const x = (cx + (Math.random() - 0.5) * 0.8) * size;
+          const z = (cz + (Math.random() - 0.5) * 0.8) * size;
+          if (!this.chunks.isBlocked(x, z, 0.8)) {
+            this.spawn(t, x, z);
+            return;
+          }
+        }
       };
       tryOne(HEAL, c.chunkHealChance);
       tryOne(ENERGY, c.chunkEnergyChance);
@@ -217,13 +222,12 @@ export class PickupSystem {
       const x = this.px[i] + (this.x[i] - this.px[i]) * alpha;
       const z = this.pz[i] + (this.z[i] - this.pz[i]) * alpha;
       const y = c.floatHeight + Math.sin(time * 3 + ph) * 0.12;
-      // 2D 感：正面大致朝向鏡頭（往後仰到跟鏡頭俯角一致），只左右搖擺，不整圈旋轉。
-      // 搖擺用「頓頓的」格數（8 格一個來回），像手繪動畫的抽格
-      const frame = Math.floor((time * 2 + ph) * 4) / 4;
-      const swing = Math.sin(frame * 2) * 0.55;
+      // 繞垂直軸整圈旋轉（先往後仰，再繞世界的 Y 軸轉；模型有厚度，轉到側面也看得出形狀）
+      const spin = time * c.spinSpeed + ph;
 
       d.position.set(x, y, z);
-      d.rotation.set(-this.faceTilt, swing, 0);
+      d.rotation.order = 'YXZ';
+      d.rotation.set(-this.spinTilt, spin, 0);
       d.scale.setScalar(1);
       d.updateMatrix();
       this.bodies[t].setMatrixAt(k, d.matrix);

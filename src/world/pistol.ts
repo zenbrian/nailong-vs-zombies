@@ -7,15 +7,15 @@ import { toonGradient } from './toon';
  *
  * 座標：原點在握把（手握住的位置），槍管朝 +Z，上方 +Y。
  * 全部零件合併成 2 個網格：本體（頂點色 + 卡通材質）和描邊（只畫背面的深色外殼），共 2 個 draw call。
- * 配色：槍身深灰鐵色，搭配 UI 的霓虹粉做點綴。
+ * 配色：只用槍枝本身的鐵灰色系，準星綠色。
  */
 
 const C = {
   frame: 0x34374a, // 槍身
   slide: 0x4a4e66, // 滑套（稍亮）
-  dark: 0x1f2130, // 握把、槍口
-  neon: 0xff4fd8, // 霓虹粉點綴
-  sight: 0x3ff2e0, // 準星（青色）
+  trim: 0x5d6178, // 滑套側面飾條（比滑套再亮一點，讓造型有層次）
+  dark: 0x1f2130, // 握把、槍口、扳機
+  sight: 0x4cd964, // 準星（綠色）
 };
 
 const OUTLINE = 0.014; // 描邊厚度
@@ -30,14 +30,14 @@ interface Part {
 // 零件表：尺寸 [寬, 高, 長]、位置、繞 X 傾斜
 const PARTS: Part[] = [
   { size: [0.1, 0.21, 0.11], pos: [0, -0.075, -0.015], rotX: -0.28, color: C.dark }, // 握把（往後傾）
-  { size: [0.09, 0.03, 0.115], pos: [0, -0.12, -0.04], rotX: -0.28, color: C.neon }, // 握把底部霓虹墊片
+  { size: [0.09, 0.03, 0.115], pos: [0, -0.12, -0.04], rotX: -0.28, color: C.frame }, // 握把底部墊片
   { size: [0.1, 0.07, 0.3], pos: [0, 0.045, 0.085], color: C.frame }, // 槍身下半
   { size: [0.108, 0.075, 0.33], pos: [0, 0.11, 0.075], color: C.slide }, // 滑套
-  { size: [0.11, 0.018, 0.25], pos: [0, 0.085, 0.09], color: C.neon }, // 滑套側面霓虹條
+  { size: [0.11, 0.018, 0.25], pos: [0, 0.085, 0.09], color: C.trim }, // 滑套側面飾條
   { size: [0.065, 0.065, 0.06], pos: [0, 0.1, 0.26], color: C.dark }, // 槍口
   { size: [0.05, 0.018, 0.1], pos: [0, -0.025, 0.085], color: C.dark }, // 扳機護弓（下）
   { size: [0.05, 0.06, 0.018], pos: [0, 0.0, 0.13], color: C.dark }, // 扳機護弓（前）
-  { size: [0.02, 0.045, 0.022], pos: [0, -0.005, 0.07], color: C.neon }, // 扳機
+  { size: [0.02, 0.045, 0.022], pos: [0, -0.005, 0.07], color: C.dark }, // 扳機
   { size: [0.028, 0.03, 0.02], pos: [0, 0.16, 0.225], color: C.sight }, // 準星（前）
   { size: [0.07, 0.03, 0.025], pos: [0, 0.16, -0.075], color: C.dark }, // 照門（後）
 ];
@@ -64,7 +64,6 @@ function partGeometry(p: Part, grow: number, withColor: boolean): THREE.BufferGe
 
 export interface Pistol {
   group: THREE.Group;
-  flash: THREE.Mesh;
 }
 
 export function createPistol(outlineColor: number): Pistol {
@@ -75,15 +74,6 @@ export function createPistol(outlineColor: number): Pistol {
     new THREE.Mesh(body, new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toonGradient() })),
     new THREE.Mesh(shell, new THREE.MeshBasicMaterial({ color: outlineColor, side: THREE.BackSide })),
   );
-
-  // 槍口火光：卡通風格的星形（兩個交叉的八面體），平常隱藏
-  const flash = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.09, 0),
-    new THREE.MeshBasicMaterial({ color: 0xfff3a0, transparent: true, opacity: 0.95, depthWrite: false }),
-  );
-  flash.position.copy(MUZZLE_LOCAL).add(new THREE.Vector3(0, 0, 0.06));
-  flash.scale.set(1, 1, 1.8);
-  flash.visible = false;
-  group.add(flash);
-  return { group, flash };
+  // 槍口火光改由 2D 粒子（ParticleSystem.muzzle）畫
+  return { group };
 }

@@ -1,14 +1,26 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import { pickChunkRoad, ROAD_TEMPLATES, rotateLocalXZ, type GreyRole, type RoadTemplate } from './RoadTemplates';
 
-/** 一個區塊實例。從池裡借出、搬到新座標、換上模板，用完歸還；全程不 dispose。 */
+/** 世界空間 AABB 障礙物（90 度旋轉後仍嚴格軸對齊） */
+export interface WorldBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/** 一個區塊實例。從池裡借出、搬到新座標、切換灰模與碰撞清單，用完歸還；全程不 dispose。 */
 interface Chunk {
-  group: THREE.Group; // 原點在區塊中心；之後 Blender 場景掛在這裡
+  group: THREE.Group;
   floor: THREE.Mesh;
+  /** 預建 6 種灰模子群組（切換模板只切 visible，全程零 GC） */
+  variants: THREE.Group[];
   cx: number;
   cz: number;
   templateId: number;
   rotation: number; // 0~3，代表 0/90/180/270 度
+  solids: WorldBox[];
 }
 
 export type ChunkActivatedListener = (cx: number, cz: number, templateId: number) => void;
@@ -16,7 +28,6 @@ export type ChunkActivatedListener = (cx: number, cz: number, templateId: number
 /** 決定性雜湊：同一個區塊座標永遠得到同一個值 */
 export function chunkHash(cx: number, cz: number): number {
   let h = (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) >>> 0;
-  // murmur3 fmix32：把位元打散，避免相鄰區塊出現規律
   h ^= h >>> 16;
   h = Math.imul(h, 0x85ebca6b);
   h ^= h >>> 13;
@@ -28,14 +39,17 @@ export function chunkHash(cx: number, cz: number): number {
 const key = (cx: number, cz: number): string => `${cx},${cz}`;
 
 /**
- * 無限地圖：維持玩家周圍 3×3 區塊；離開超過 2 格的區塊收回物件池。
- * 只有玩家換到新的區塊時才做事，平常每幀幾乎零成本。
+ * 無限地圖（6 種道路灰模＋Wang Tile 拼接＋基礎障礙碰撞）：
+ * - 維持玩家周圍 3×3 區塊；離開超過 2 格收回物件池
+ * - 所有灰模建築／障礙皆採半透明材質，底部直接透出地圖模板編號方便除錯觀察
  */
 export class ChunkManager {
   private readonly active = new Map<string, Chunk>();
   private readonly pool: Chunk[] = [];
-  private readonly materials: THREE.MeshLambertMaterial[] = [];
+  private readonly floorMaterials: THREE.MeshLambertMaterial[] = [];
   private readonly floorGeo: THREE.PlaneGeometry;
+  private readonly unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+  private readonly greyMats: Record<GreyRole, THREE.MeshLambertMaterial>;
   private readonly listeners: ChunkActivatedListener[] = [];
   private playerCx = Number.NaN;
   private playerCz = Number.NaN;
@@ -48,9 +62,34 @@ export class ChunkManager {
     const w = CONFIG.world;
     this.floorGeo = new THREE.PlaneGeometry(w.chunkSize, w.chunkSize);
     this.floorGeo.rotateX(-Math.PI / 2);
-    for (let id = 0; id < w.templateCount; id++) {
-      this.materials.push(new THREE.MeshLambertMaterial({ map: makeTemplateTexture(id) }));
+
+    // 地板編號貼圖（每個模板一張，印上「01 STR」～「06 PLZ」）
+    for (const tpl of ROAD_TEMPLATES) {
+      this.floorMaterials.push(new THREE.MeshLambertMaterial({ map: makeTemplateTexture(tpl) }));
     }
+
+    // 半透明純灰模材質：讓地板編號透出，同時能直接看出 55° 鏡頭下的遮擋範圍
+    this.greyMats = {
+      road: new THREE.MeshLambertMaterial({
+        color: 0x2c2c34,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false,
+      }),
+      building: new THREE.MeshLambertMaterial({
+        color: 0x9aa0ad,
+        transparent: true,
+        opacity: 0.38,
+        depthWrite: false,
+      }),
+      obstacle: new THREE.MeshLambertMaterial({
+        color: 0xd0a875,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      }),
+    };
+
     for (let i = 0; i < w.poolSize; i++) this.pool.push(this.createChunk());
   }
 
@@ -71,7 +110,14 @@ export class ChunkManager {
     return this.playerCz;
   }
 
-  /** 重來一局：所有區塊收回池裡，下次 update 會重新載入並發出事件（觸發開局刷怪） */
+  /** 目前玩家腳下區塊的道路資訊（供除錯面板顯示） */
+  get currentRoadLabel(): string {
+    const c = this.active.get(key(this.playerCx, this.playerCz));
+    if (!c) return '-';
+    const tpl = ROAD_TEMPLATES[c.templateId];
+    return `${tpl.code} (${tpl.name}) rot=${c.rotation * 90}°`;
+  }
+
   reset(): void {
     for (const c of this.active.values()) {
       c.group.visible = false;
@@ -85,14 +131,12 @@ export class ChunkManager {
   /** 每幀呼叫；只有跨區塊時才真正載入 / 回收 */
   update(px: number, pz: number): void {
     const size = CONFIG.world.chunkSize;
-    // 區塊 (cx, cz) 覆蓋 [cx*size - size/2, cx*size + size/2)，中心在 cx*size
     const cx = Math.floor(px / size + 0.5);
     const cz = Math.floor(pz / size + 0.5);
     if (cx === this.playerCx && cz === this.playerCz) return;
     this.playerCx = cx;
     this.playerCz = cz;
 
-    // 回收：超過 unloadRadius 的區塊
     const ur = CONFIG.world.unloadRadius;
     for (const [k, c] of this.active) {
       if (Math.abs(c.cx - cx) > ur || Math.abs(c.cz - cz) > ur) {
@@ -102,7 +146,6 @@ export class ChunkManager {
       }
     }
 
-    // 載入：loadRadius 內缺的區塊（由內往外，玩家腳下最先）
     const lr = CONFIG.world.loadRadius;
     for (let ring = 0; ring <= lr; ring++) {
       for (let dz = -ring; dz <= ring; dz++) {
@@ -114,11 +157,165 @@ export class ChunkManager {
     }
   }
 
-  /** 世界座標落在哪個區塊（給之後的刷怪用） */
+  /** 世界座標落在哪個區塊 */
   static chunkOf(x: number, z: number): [number, number] {
     const size = CONFIG.world.chunkSize;
     return [Math.floor(x / size + 0.5), Math.floor(z / size + 0.5)];
   }
+
+  /**
+   * 圓形與周圍區塊 AABB 障礙的滑動推開碰撞（零配置、直接寫入 out）。
+   * 回傳是否有發生碰撞。
+   */
+  resolveCircle(x: number, z: number, radius: number, out: { x: number; z: number }): boolean {
+    const size = CONFIG.world.chunkSize;
+    const half = size * 0.5;
+    const cx = Math.floor(x / size + 0.5);
+    const cz = Math.floor(z / size + 0.5);
+    const relX = x - cx * size;
+    const relZ = z - cz * size;
+    const margin = radius + 0.5;
+
+    const minDx = relX < -half + margin ? -1 : 0;
+    const maxDx = relX > half - margin ? 1 : 0;
+    const minDz = relZ < -half + margin ? -1 : 0;
+    const maxDz = relZ > half - margin ? 1 : 0;
+
+    let rx = x;
+    let rz = z;
+    let hit = false;
+    const r2 = radius * radius;
+
+    for (let dz = minDz; dz <= maxDz; dz++) {
+      for (let dx = minDx; dx <= maxDx; dx++) {
+        // 未載入的區塊也照地圖規則算出障礙，避免遠處殭屍穿進建築
+        const solids = this.solidsOf(cx + dx, cz + dz);
+        for (let i = 0; i < solids.length; i++) {
+          const b = solids[i];
+          const clX = rx < b.minX ? b.minX : rx > b.maxX ? b.maxX : rx;
+          const clZ = rz < b.minZ ? b.minZ : rz > b.maxZ ? b.maxZ : rz;
+          const ox = rx - clX;
+          const oz = rz - clZ;
+          const d2 = ox * ox + oz * oz;
+          if (d2 >= r2) continue;
+          hit = true;
+          if (d2 > 1e-8) {
+            const d = Math.sqrt(d2);
+            const push = radius - d;
+            rx += (ox / d) * push;
+            rz += (oz / d) * push;
+          } else {
+            // 圓心落在方塊內：往「推出去後不會又落進別的方塊」的最近一邊推出。
+            // 只看單一方塊的最近邊，遇到相鄰（含跨區塊）的建築會被兩邊來回推、永遠卡在裡面。
+            this.escapeBox(b, rx, rz, radius, out);
+            rx = out.x;
+            rz = out.z;
+          }
+        }
+      }
+    }
+    out.x = rx;
+    out.z = rz;
+    return hit;
+  }
+
+  /** 檢查圓形 (x, z, radius) 是否與任何障礙重疊（含相鄰與未載入的區塊；給刷怪／補給避開建築用） */
+  isBlocked(x: number, z: number, radius: number): boolean {
+    const size = CONFIG.world.chunkSize;
+    const cx0 = Math.floor((x - radius) / size + 0.5);
+    const cx1 = Math.floor((x + radius) / size + 0.5);
+    const cz0 = Math.floor((z - radius) / size + 0.5);
+    const cz1 = Math.floor((z + radius) / size + 0.5);
+    const r2 = radius * radius;
+    for (let cz = cz0; cz <= cz1; cz++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const solids = this.solidsOf(cx, cz);
+        for (let i = 0; i < solids.length; i++) {
+          const b = solids[i];
+          const clX = x < b.minX ? b.minX : x > b.maxX ? b.maxX : x;
+          const clZ = z < b.minZ ? b.minZ : z > b.maxZ ? b.maxZ : z;
+          const ox = x - clX;
+          const oz = z - clZ;
+          if (ox * ox + oz * oz < r2) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** 圓心在方塊 b 裡：依距離由近到遠試四個邊，選第一個推出去後是空地的；都不行就退回最近邊 */
+  private escapeBox(b: WorldBox, x: number, z: number, radius: number, out: { x: number; z: number }): void {
+    const c = this.escapeCand;
+    c[0].d = x - b.minX;
+    c[0].x = b.minX - radius;
+    c[0].z = z;
+    c[1].d = b.maxX - x;
+    c[1].x = b.maxX + radius;
+    c[1].z = z;
+    c[2].d = z - b.minZ;
+    c[2].x = x;
+    c[2].z = b.minZ - radius;
+    c[3].d = b.maxZ - z;
+    c[3].x = x;
+    c[3].z = b.maxZ + radius;
+    c.sort((p, q) => p.d - q.d);
+    for (let i = 0; i < 4; i++) {
+      if (!this.isBlocked(c[i].x, c[i].z, radius * 0.9)) {
+        out.x = c[i].x;
+        out.z = c[i].z;
+        return;
+      }
+    }
+    // 四邊外面都緊貼著別的建築（例如 L 型轉角、跨區塊連在一起的大樓）：
+    // 沿四個方向繼續往外走，取最短能走到空地的那一個（很少發生，成本可忽略）
+    let bestDist = Infinity;
+    let bx = c[0].x;
+    let bz = c[0].z;
+    for (let i = 0; i < 4; i++) {
+      const dirX = Math.sign(c[i].x - x);
+      const dirZ = Math.sign(c[i].z - z);
+      for (let s = 0.5; s <= 48; s += 0.5) {
+        const tx = c[i].x + dirX * s;
+        const tz = c[i].z + dirZ * s;
+        const dist = c[i].d + s;
+        if (dist >= bestDist) break;
+        if (!this.isBlocked(tx, tz, radius * 0.9)) {
+          bestDist = dist;
+          bx = tx;
+          bz = tz;
+          break;
+        }
+      }
+    }
+    out.x = bx;
+    out.z = bz;
+  }
+  private readonly escapeCand = [
+    { d: 0, x: 0, z: 0 },
+    { d: 0, x: 0, z: 0 },
+    { d: 0, x: 0, z: 0 },
+    { d: 0, x: 0, z: 0 },
+  ];
+
+  /** 取得任一區塊的障礙清單：已載入就用現成的，否則依決定性規則算出並快取 */
+  private solidsOf(cx: number, cz: number): WorldBox[] {
+    const k = key(cx, cz);
+    const c = this.active.get(k);
+    if (c) return c.solids;
+    let s = this.solidsCache.get(k);
+    if (!s) {
+      const choice = pickChunkRoad(cx, cz, chunkHash(cx, cz));
+      s = [];
+      buildSolids(cx, cz, choice.templateId, choice.rotation, s);
+      if (this.solidsCache.size >= 256) {
+        const oldest = this.solidsCache.keys().next().value;
+        if (oldest !== undefined) this.solidsCache.delete(oldest);
+      }
+      this.solidsCache.set(k, s);
+    }
+    return s;
+  }
+  private readonly solidsCache = new Map<string, WorldBox[]>();
 
   private activate(cx: number, cz: number): void {
     const k = key(cx, cz);
@@ -126,37 +323,74 @@ export class ChunkManager {
 
     const c = this.pool.pop() ?? this.createChunk();
     const h = chunkHash(cx, cz);
+    const choice = pickChunkRoad(cx, cz, h);
     const size = CONFIG.world.chunkSize;
+    const wx = cx * size;
+    const wz = cz * size;
+
     c.cx = cx;
     c.cz = cz;
-    c.templateId = h % CONFIG.world.templateCount;
-    c.rotation = (h >>> 8) % 4;
-    c.floor.material = this.materials[c.templateId];
-    c.group.position.set(cx * size, 0, cz * size);
+    c.templateId = choice.templateId;
+    c.rotation = choice.rotation;
+    c.floor.material = this.floorMaterials[c.templateId];
+    for (let i = 0; i < c.variants.length; i++) c.variants[i].visible = i === c.templateId;
+    c.group.position.set(wx, 0, wz);
     c.group.rotation.y = (c.rotation * Math.PI) / 2;
     c.group.visible = true;
-    this.active.set(k, c);
 
+    // 預先將本地實心長方體轉為世界空間 AABB（90° 旋轉只需對調寬深）
+    c.solids.length = 0;
+    buildSolids(cx, cz, c.templateId, c.rotation, c.solids);
+
+    this.active.set(k, c);
     this.activations++;
     for (const fn of this.listeners) fn(cx, cz, c.templateId);
   }
 
   private createChunk(): Chunk {
     const group = new THREE.Group();
-    const floor = new THREE.Mesh(this.floorGeo, this.materials[0]);
+    const floor = new THREE.Mesh(this.floorGeo, this.floorMaterials[0]);
     group.add(floor);
+
+    const variants: THREE.Group[] = ROAD_TEMPLATES.map((tpl) => {
+      const vg = new THREE.Group();
+      vg.visible = false;
+      for (const box of tpl.boxes) {
+        const m = new THREE.Mesh(this.unitBoxGeo, this.greyMats[box.role]);
+        m.scale.set(box.w, box.h, box.d);
+        m.position.set(box.x, box.h * 0.5, box.z);
+        // 讓半透明建築排在馬路之後畫，確保地板編號能透出來
+        m.renderOrder = box.role === 'road' ? 1 : box.role === 'obstacle' ? 2 : 3;
+        vg.add(m);
+      }
+      group.add(vg);
+      return vg;
+    });
+
     group.visible = false;
     this.scene.add(group);
     this.created++;
-    return { group, floor, cx: 0, cz: 0, templateId: 0, rotation: 0 };
+    return { group, floor, variants, cx: 0, cz: 0, templateId: 0, rotation: 0, solids: [] };
   }
 }
 
-/**
- * MVP 的「場景模板」：每個模板一張帶格線的貼圖，用不同的淡色灰階和編號區分，
- * 方便肉眼確認拼接、旋轉與回收是否正確。之後換成 Blender 匯出的場景。
- */
-function makeTemplateTexture(id: number): THREE.CanvasTexture {
+/** 把模板的本地實心長方體轉為世界空間 AABB（90° 旋轉只需對調寬深） */
+function buildSolids(cx: number, cz: number, templateId: number, rotation: number, out: WorldBox[]): void {
+  const size = CONFIG.world.chunkSize;
+  const wx = cx * size;
+  const wz = cz * size;
+  const swap = (rotation & 1) === 1;
+  for (const box of ROAD_TEMPLATES[templateId].boxes) {
+    if (!box.solid) continue;
+    const [rx, rz] = rotateLocalXZ(box.x, box.z, rotation);
+    const hw = (swap ? box.d : box.w) * 0.5;
+    const hd = (swap ? box.w : box.d) * 0.5;
+    out.push({ minX: wx + rx - hw, maxX: wx + rx + hw, minZ: wz + rz - hd, maxZ: wz + rz + hd });
+  }
+}
+
+/** 地板模板編號貼圖（印出 01 STR ～ 06 PLZ 與北向標記，會透過半透明灰模清楚露出） */
+function makeTemplateTexture(tpl: RoadTemplate): THREE.CanvasTexture {
   const w = CONFIG.world;
   const px = 256;
   const canvas = document.createElement('canvas');
@@ -164,15 +398,13 @@ function makeTemplateTexture(id: number): THREE.CanvasTexture {
   canvas.height = px;
   const g = canvas.getContext('2d')!;
 
-  // 20 種略帶色相的灰：相鄰編號的色相差很大，肉眼容易分辨
-  const hue = (id * 137) % 360;
-  const light = 52 + (id % 4) * 4;
-  g.fillStyle = `hsl(${hue}, 10%, ${light}%)`;
+  const hue = (tpl.id * 55 + 200) % 360;
+  g.fillStyle = `hsl(${hue}, 12%, 52%)`;
   g.fillRect(0, 0, px, px);
 
   const cells = w.chunkSize / w.gridCell;
   const step = px / cells;
-  g.strokeStyle = 'rgba(0, 0, 0, 0.10)';
+  g.strokeStyle = 'rgba(0, 0, 0, 0.12)';
   g.lineWidth = 1;
   g.beginPath();
   for (let i = 1; i < cells; i++) {
@@ -184,18 +416,22 @@ function makeTemplateTexture(id: number): THREE.CanvasTexture {
   g.stroke();
 
   // 區塊邊界
-  g.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+  g.strokeStyle = 'rgba(0, 0, 0, 0.35)';
   g.lineWidth = 3;
   g.strokeRect(1.5, 1.5, px - 3, px - 3);
 
-  // 模板編號（會跟著區塊旋轉，可以看出旋轉是否生效）
-  g.fillStyle = 'rgba(0, 0, 0, 0.16)';
-  g.font = 'bold 72px system-ui, sans-serif';
+  // 清楚的地圖編號與代號（讓半透明灰模透出時仍一目了然）
+  g.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  g.font = 'bold 42px monospace';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(String(id), px / 2, px / 2);
-  // 「上方」標記
-  g.fillRect(px / 2 - 14, 14, 28, 8);
+  g.fillText(tpl.code, px / 2, px / 2 - 14);
+  g.font = 'bold 22px system-ui, sans-serif';
+  g.fillText(tpl.name, px / 2, px / 2 + 28);
+
+  // 本地「北方」標記（跟著區塊旋轉）
+  g.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  g.fillRect(px / 2 - 18, 10, 36, 8);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

@@ -515,6 +515,62 @@ body::after {
   }
 }
 
+/* ── 受傷特效 ── */
+/* 受傷：四周暗紅一閃，0.45 秒淡出。
+   用內陰影沿著四邊畫：紅色是貼著畫面邊緣、粗細一致的一圈細框，角落不會特別厚 */
+#hurt-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow:
+    inset 0 0 10px 3px rgba(90, 0, 0, 0.9),
+    inset 0 0 38px 6px rgba(150, 0, 0, 0.6);
+}
+#hurt-flash.active {
+  animation: hurt-fade 0.45s ease-out forwards;
+}
+@keyframes hurt-fade {
+  from {
+    opacity: var(--hurt-strength, 1);
+  }
+  to {
+    opacity: 0;
+  }
+}
+/* 低血量：邊緣隨心跳節奏泛紅（一快一慢的兩下） */
+#lowhp-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(120, 0, 0, 0.45) 85%, rgba(70, 0, 0, 0.75) 100%);
+  transition: opacity 0.4s;
+}
+#lowhp-vignette.visible {
+  animation: heartbeat 1.1s ease-in-out infinite;
+}
+@keyframes heartbeat {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  12% {
+    opacity: 0.85;
+  }
+  24% {
+    opacity: 0.45;
+  }
+  36% {
+    opacity: 0.75;
+  }
+  60% {
+    opacity: 0.35;
+  }
+}
+
 /* ── 結算畫面 ── */
 .go-best-new {
   font-family: var(--font-num), var(--font-text);

@@ -1,8 +1,10 @@
-import * as THREE from 'three';
+import type * as THREE from 'three';
 import { CONFIG } from '../config';
+import { SPRITE, SpriteBatch } from '../world/sprites';
 
 /**
- * 子彈池：SoA 陣列 + 1 個 InstancedMesh。
+ * 子彈池：SoA 陣列 + 2D 看板（2 渲 3）。
+ * 每顆子彈是一道沿飛行方向的曳光（白熱彈頭＋橘色光尾），1 個 draw call。
  * 刪除時把最後一顆搬到空位（swap-remove），活著的子彈永遠在 0..count-1。
  */
 export class ProjectileSystem {
@@ -22,8 +24,7 @@ export class ProjectileSystem {
   /** 上一次打中的殭屍 id（穿透時避免連續幾步打中同一隻） */
   readonly lastHit: Uint32Array;
 
-  private readonly mesh: THREE.InstancedMesh;
-  private readonly m = new THREE.Matrix4();
+  private readonly sprites: SpriteBatch;
   /** 子彈飛行高度（拿槍時改成槍口高度） */
   y: number = CONFIG.milkShot.height;
 
@@ -40,20 +41,12 @@ export class ProjectileSystem {
     this.pierce = new Int16Array(n);
     this.lastHit = new Uint32Array(n);
 
-    const c = CONFIG.projectile;
-    this.mesh = new THREE.InstancedMesh(
-      new THREE.IcosahedronGeometry(c.radius, 0),
-      new THREE.MeshBasicMaterial({ color: c.color }),
-      n,
-    );
-    this.mesh.count = 0;
-    this.mesh.frustumCulled = false;
-    scene.add(this.mesh);
+    this.sprites = new SpriteBatch(scene, n, 15, true); // 曳光彈：發光疊加
   }
 
   reset(): void {
     this.count = 0;
-    this.mesh.count = 0;
+    this.sprites.commit(0);
   }
 
   spawn(
@@ -109,13 +102,15 @@ export class ProjectileSystem {
   }
 
   render(alpha: number): void {
+    const c = CONFIG.projectile;
+    const h = c.spriteSize;
+    const w = h * c.spriteStretch;
     for (let i = 0; i < this.count; i++) {
       const rx = this.px[i] + (this.x[i] - this.px[i]) * alpha;
       const rz = this.pz[i] + (this.z[i] - this.pz[i]) * alpha;
-      this.m.makeTranslation(rx, this.y, rz);
-      this.mesh.setMatrixAt(i, this.m);
+      // 曳光彈：沿速度方向轉、拉出光尾
+      this.sprites.set(i, rx, this.y, rz, w, h, 0, SPRITE.TRACER, true, this.vx[i], 0, this.vz[i], 1, 1, 1, 1);
     }
-    this.mesh.count = this.count;
-    this.mesh.instanceMatrix.needsUpdate = true;
+    this.sprites.commit(this.count);
   }
 }

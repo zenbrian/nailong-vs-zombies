@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { Loop } from './Loop';
 import { Player } from '../entities/Player';
-import { RunTrail } from '../entities/RunTrail';
+import { ParticleSystem } from '../entities/ParticleSystem';
 import { ProjectileSystem } from '../entities/ProjectileSystem';
 import { CHASE, EnemySystem, WANDER } from '../entities/EnemySystem';
-import { GemSystem } from '../entities/GemSystem';
 import { ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
 import type { PlayerModel } from '../entities/PlayerModel';
+import type { ZombieModelSet } from '../entities/ZombieModels';
 import { MilkShot } from '../weapons/MilkShot';
 import { OrbitShield } from '../weapons/OrbitShield';
 import { Shockwave } from '../weapons/Shockwave';
@@ -62,7 +62,8 @@ export class Game {
   private readonly rig: CameraRig;
   private readonly chunks: ChunkManager;
   private readonly player: Player;
-  private readonly trail: RunTrail;
+  private readonly particles: ParticleSystem; // 2D 卡通特效（命中、死亡、槍口火光、揚塵、閃光）
+  private dustTimer = 0;
   private readonly projectiles: ProjectileSystem;
   private readonly enemies: EnemySystem;
   private readonly hash: SpatialHash;
@@ -70,7 +71,6 @@ export class Game {
   private readonly milkShot = new MilkShot();
   private readonly orbit: OrbitShield;
   private readonly shockwave: Shockwave;
-  private readonly gems: GemSystem;
   private readonly pickups: PickupSystem;
   private readonly screenPt = { x: 0, y: 0 };
   private readonly progression = new Progression();
@@ -109,6 +109,7 @@ export class Game {
   constructor(
     private readonly root: HTMLElement,
     playerModel: PlayerModel | null = null,
+    zombieModels: ZombieModelSet | null = null,
   ) {
     // ── 渲染器 ──
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
@@ -129,10 +130,9 @@ export class Game {
     this.rig = new CameraRig(window.innerWidth / window.innerHeight);
     this.chunks = new ChunkManager(this.scene);
     this.player = new Player(this.scene, playerModel);
-    this.trail = new RunTrail(this.scene);
+    this.particles = new ParticleSystem(this.scene);
     this.projectiles = new ProjectileSystem(this.scene);
-    this.enemies = new EnemySystem(this.scene);
-    this.gems = new GemSystem(this.scene);
+    this.enemies = new EnemySystem(this.scene, zombieModels);
     this.pickups = new PickupSystem(this.scene, this.chunks); // 要在第一次 chunks.update 之前建立
     this.orbit = new OrbitShield(this.scene);
     this.shockwave = new Shockwave(this.scene);
@@ -153,6 +153,11 @@ export class Game {
     this.setupTouchHint(touchLayer);
 
     this.hud = new Hud(root);
+    // 受傷特效：鏡頭震動（傷害越大晃越大，連續挨打會疊加）＋畫面四周暗紅一閃
+    this.player.onHurt = (amount) => {
+      this.rig.addTrauma((CONFIG.camera.hurtTrauma * amount) / 10);
+      this.hud.hurtFlash(0.4 + amount / 20);
+    };
     this.levelUpModal = new LevelUpModal(root);
     this.debug = new DebugPanel(root);
     if (this.debug.enabled) this.setupDebug();
@@ -245,10 +250,10 @@ export class Game {
 
     // 3. 移動
     p.godMode = this.debugInvincible;
-    p.update(dt, this.intent);
+    p.update(dt, this.intent, this.chunks);
     // 區塊載入屬於遊戲邏輯（會觸發刷怪），放在邏輯步裡，不依賴畫面是否有在畫
     this.chunks.update(p.x, p.z);
-    en.update(dt, p, this.hash);
+    en.update(dt, p, this.hash, this.chunks);
     this.orbit.update(dt, p, en, this.hash);
     this.shockwave.update(dt, p, en, this.hash);
 
@@ -272,24 +277,25 @@ export class Game {
       // 子彈高度跟槍口一樣，但不高於殭屍身體，看起來才像打中
       this.projectiles.y = Math.min(m.y, CONFIG.milkShot.maxBulletHeight);
     }
-    if (this.milkShot.update(dt, firing, fromX, fromZ, aimX, aimZ, this.projectiles, offset)) p.onShot();
+    if (this.milkShot.update(dt, firing, fromX, fromZ, aimX, aimZ, this.projectiles, offset)) {
+      p.onShot();
+      const off = offset ?? CONFIG.milkShot.spawnOffset;
+      this.particles.muzzle(fromX + aimX * off, this.projectiles.y, fromZ + aimZ * off, aimX, aimZ);
+    }
 
     // 6. 死亡與清除（統一在這裡刪除，前面的編號才穩定）
     for (let i = en.count - 1; i >= 0; i--) {
       if (en.hp[i] <= 0) {
         this.kills++;
-        this.gems.spawn(en.x[i], en.z[i], CONFIG.enemy.xp);
+        this.progression.addXp(CONFIG.enemy.xp * p.stats.xpMul); // 殺死直接拿經驗（「大胃王」有加成）
+        this.particles.death(en.x[i], en.z[i]);
         this.pickups.onKill(en.x[i], en.z[i]);
         en.remove(i);
       }
     }
     this.spawner.despawnFar(p);
 
-    // 7. 撿寶石 → 經驗 → 升級
-    const gained = this.gems.update(dt, p);
-    if (gained > 0) this.progression.addXp(gained);
-
-    // 8. 補給品（隨機生成 + 拾取）
+    // 7. 補給品（隨機生成 + 拾取）
     this.pickups.update(dt, this.time, p, this.onPickup);
 
     this.time += dt;
@@ -319,6 +325,7 @@ export class Game {
         if (dx * dx + dz * dz > hitR2) continue;
         const sp = Math.hypot(pr.vx[b], pr.vz[b]) || 1;
         en.hit(i, pr.damage[b], pr.vx[b] / sp, pr.vz[b] / sp);
+        this.particles.hit(bx, pr.y, bz, pr.vx[b] / sp, pr.vz[b] / sp);
         if (pr.pierce[b] > 0) {
           pr.pierce[b]--;
           pr.lastHit[b] = en.id[i];
@@ -361,6 +368,7 @@ export class Game {
       p.energy += gained;
     }
     if (gained <= 0) return false;
+    this.particles.sparkle(p.x, 1.0, p.z, t === HEAL ? c.healColor : c.energyColor);
     this.rig.toScreen(p.x, 2.2, p.z, this.screenPt);
     this.hud.floatText(
       t === HEAL ? `+${Math.round(gained)} HP` : `+${Math.round(gained)} EN`,
@@ -427,8 +435,8 @@ export class Game {
     this.player.reset();
     this.enemies.reset();
     this.projectiles.reset();
-    this.gems.reset();
     this.pickups.reset();
+    this.particles.reset();
     this.milkShot.reset();
     this.shockwave.reset();
     this.progression.reset();
@@ -452,13 +460,20 @@ export class Game {
     const dt = playing ? frameDt : 0;
 
     p.render(a, dt);
-    this.enemies.render(a, dt);
-    this.gems.render(a, dt);
+    this.enemies.render(a, dt, p.viewX, p.viewZ);
     this.pickups.render(a, dt);
     this.projectiles.render(a);
     this.orbit.render(a, p.viewX, p.viewZ);
     this.shockwave.render(p.viewX, p.viewZ, dt);
-    this.trail.update(dt, p.running && playing, p.viewX, p.viewZ);
+    // 奔跑時腳後方揚起一團團塵土
+    if (p.running && playing) {
+      this.dustTimer -= dt;
+      if (this.dustTimer <= 0) {
+        this.dustTimer = 0.07;
+        this.particles.dust(p.viewX - p.moveX * 0.35, p.viewZ - p.moveZ * 0.35);
+      }
+    }
+    this.particles.update(dt);
     this.rig.update(p.viewX, p.viewZ, p.moveX, p.moveZ, p.running, frameDt);
     this.moveStick.setVisual(p.running, p.exhausted);
     this.aimStick.setFiring(this.firingNow && playing);
@@ -478,10 +493,10 @@ export class Game {
         `zombies ${en.count}/${en.max}  wander ${en.countByState(WANDER)}  chase ${en.countByState(CHASE)}\n` +
         `spawn chunk ${s.chunkSpawned} timed ${s.timedSpawned} wave ${s.waveSpawned}  next wave ${this.spawner.secondsToWave.toFixed(0)}s\n` +
         `culled ${s.culled}  despawned ${s.despawned}  full-skip ${s.skippedFull}\n` +
-        `bullets ${this.projectiles.count}  gems ${this.gems.count}  xp ${this.progression.xp}/${this.progression.xpToNext()}\n` +
+        `bullets ${this.projectiles.count}  xp ${this.progression.xp.toFixed(1)}/${this.progression.xpToNext()} (×${p.stats.xpMul.toFixed(2)})\n` +
         `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}\n` +
         `chunkMax ${this.diff.chunkMax.toFixed(1)}  perSec ${this.diff.perSec.toFixed(2)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}\n` +
-        `chunk (${c.currentCx}, ${c.currentCz})  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
+        `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
         `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [L] level up  [P] pickups`
       );
     });
@@ -518,8 +533,17 @@ export class Game {
     const p = this.player;
     for (let k = 0; k < n; k++) {
       const a = (k / n) * Math.PI * 2 + Math.random() * 0.1;
-      const d = 22 + Math.random() * 6;
-      this.enemies.spawn(p.x + Math.sin(a) * d, p.z + Math.cos(a) * d, CHASE, this.diff.hpMul);
+      let d = 22 + Math.random() * 6;
+      let x = p.x + Math.sin(a) * d;
+      let z = p.z + Math.cos(a) * d;
+      for (let t = 0; t < 6 && this.chunks.isBlocked(x, z, CONFIG.enemy.radius + 0.2); t++) {
+        d += 1.5;
+        x = p.x + Math.sin(a) * d;
+        z = p.z + Math.cos(a) * d;
+      }
+      if (!this.chunks.isBlocked(x, z, CONFIG.enemy.radius + 0.2)) {
+        this.enemies.spawn(x, z, CHASE, this.diff.hpMul);
+      }
     }
   }
 

@@ -144,8 +144,9 @@ meshNode.getMesh().setName('naiwa');
 const pos = prim.getAttribute('POSITION').getArray();
 const idx = prim.getIndices().getArray();
 const n = pos.length / 3;
+const groupOf = new Int32Array(n);
+let numGroups = 0;
 {
-  const groupOf = new Int32Array(n);
   const groups = new Map();
   for (let i = 0; i < n; i++) {
     const k = `${Math.round(pos[i * 3] * 1e4)},${Math.round(pos[i * 3 + 1] * 1e4)},${Math.round(pos[i * 3 + 2] * 1e4)}`;
@@ -153,7 +154,8 @@ const n = pos.length / 3;
     if (g === undefined) groups.set(k, (g = groups.size));
     groupOf[i] = g;
   }
-  const acc = new Float32Array(groups.size * 3);
+  numGroups = groups.size;
+  const acc = new Float32Array(numGroups * 3);
   for (let t = 0; t < idx.length; t += 3) {
     const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
     const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2];
@@ -174,30 +176,41 @@ const n = pos.length / 3;
 }
 
 // ══ 5. 骨頭（全部在模型空間，沒有旋轉） ══
+// 腿部依實際腿長（crotchY - yMin）切分膝蓋與腳踝，避免小腿過短壓在腳踝上
+const legLen = crotchY - yMin;
+const ankleY = yMin + legLen * 0.24;
+const kneeY = yMin + legLen * 0.58;
+const ankleVerts = inBand(ankleY - band, ankleY + band, (i) => X(i) > 0);
+const ankleX = ankleVerts.length ? mean(ankleVerts.map(X)) : (legX + footX) / 2;
+const kneeVerts = inBand(kneeY - band, kneeY + band, (i) => X(i) > 0);
+const kneeX = kneeVerts.length ? mean(kneeVerts.map(X)) : legX;
+
+// 軀幹：spine 從腰部中段出發一路涵蓋腋下與胸腔，避免腋下直接撞到 hips
+const spineY = crotchY + (armpitY - crotchY) * 0.48;
+const neckY = armpitY + (yMax - armpitY) * 0.38;
 // 肩關節：腋下往上一段、往身體內縮一點（A 字站姿下，手臂上緣接身體的位置比腋下高不少）
-const shoulder = [torsoEdgeX - H * 0.035, armpitY + H * 0.16, armZ];
+const shoulder = [torsoEdgeX - H * 0.035, armpitY + H * 0.14, armZ];
 const wrist = shoulder.map((v, k) => v + (handTip[k] - v) * 0.8);
 const elbow = shoulder.map((v, k) => (v + wrist[k]) / 2);
-const kneeY = yMin + (crotchY - yMin) * 0.5;
-const neckY = armpitY + (yMax - armpitY) * 0.35;
 
 const B = {}; // name → { pos:[x,y,z], parent, tail:[x,y,z] }
 const bone = (name, p, parent, tail) => (B[name] = { name, pos: p, parent, tail });
-bone('hips', [0, crotchY + H * 0.05, torsoZ], null, [0, armpitY, torsoZ]);
-bone('spine', [0, armpitY, torsoZ], 'hips', [0, neckY, torsoZ]);
+bone('hips', [0, crotchY + H * 0.04, torsoZ], null, [0, spineY, torsoZ]);
+bone('spine', [0, spineY, torsoZ], 'hips', [0, neckY, torsoZ]);
 bone('head', [0, neckY, torsoZ], 'spine', [0, yMax, torsoZ]);
 for (const [side, sx] of [['L', 1], ['R', -1]]) {
   const m = (p) => [p[0] * sx, p[1], p[2]];
   bone(`upperArm_${side}`, m(shoulder), 'spine', m(elbow));
   bone(`lowerArm_${side}`, m(elbow), `upperArm_${side}`, m(handTip));
-  bone(`thigh_${side}`, [legX * sx, crotchY + H * 0.02, legZ], 'hips', [legX * sx, kneeY, legZ]);
-  bone(`shin_${side}`, [legX * sx, kneeY, legZ], `thigh_${side}`, [footX * sx, yMin + H * 0.07, legZ]);
-  bone(`foot_${side}`, [footX * sx, yMin + H * 0.07, legZ], `shin_${side}`, [footX * sx, yMin + H * 0.02, toeZ]);
+  bone(`thigh_${side}`, [legX * sx, crotchY + H * 0.015, legZ], 'hips', [kneeX * sx, kneeY, legZ]);
+  bone(`shin_${side}`, [kneeX * sx, kneeY, legZ], `thigh_${side}`, [ankleX * sx, ankleY, legZ]);
+  bone(`foot_${side}`, [ankleX * sx, ankleY, legZ], `shin_${side}`, [footX * sx, yMin + legLen * 0.08, toeZ]);
 }
 const names = Object.keys(B);
 const J = Object.fromEntries(names.map((nm, k) => [nm, k]));
+const numBones = names.length;
 
-// ══ 6. 蒙皮權重 ══
+// ══ 6. 蒙皮權重（柔順距離衰減 + 拓撲 Laplacian 平滑，消除關節斷層與描邊黑線） ══
 const segDist2 = (p, a, b) => {
   const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
@@ -206,43 +219,106 @@ const segDist2 = (p, a, b) => {
   const d = [ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t];
   return d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
 };
-const joints = new Uint16Array(n * 4);
-const weights = new Float32Array(n * 4);
-const primaryCount = Object.fromEntries(names.map((nm) => [nm, 0]));
+
+const softEps = (H * 0.032) ** 2;
+const rawW = new Float32Array(numGroups * numBones);
+const groupSeen = new Uint8Array(numGroups);
+const groupX = new Float32Array(numGroups);
+
 for (let i = 0; i < n; i++) {
+  const g = groupOf[i];
+  if (groupSeen[g]) continue;
+  groupSeen[g] = 1;
   const p = [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]];
+  groupX[g] = p[0];
   const side = p[0] >= 0 ? 'L' : 'R';
   const ax = Math.abs(p[0]);
   let cand;
   if (p[1] < crotchY) {
-    // 腿部（靠近跨下時也受臀部影響）
-    cand = [`thigh_${side}`, `shin_${side}`, `foot_${side}`];
-    if (p[1] > crotchY - H * 0.06) cand.push('hips');
-  } else {
-    const shoulderCap = p[1] >= armpitY - band && p[1] < shoulder[1] + H * 0.04 && ax > torsoEdgeX;
-    if (isArm(p[0], p[1]) || shoulderCap) {
-      // 手臂（靠近肩膀時也受胸部影響）
-      cand = [`upperArm_${side}`, `lowerArm_${side}`];
-      if (ax < torsoEdgeX + H * 0.05) cand.push('spine');
+    // 腿部：腳掌以下不給大腿權重，膝蓋以上不給腳掌權重
+    if (p[1] < ankleY) {
+      cand = [`shin_${side}`, `foot_${side}`];
+    } else if (p[1] < kneeY) {
+      cand = [`thigh_${side}`, `shin_${side}`, `foot_${side}`];
     } else {
-      // 身體（靠近跨下時也受大腿影響，靠近肩膀時也受上臂影響）
+      cand = [`thigh_${side}`, `shin_${side}`, 'hips'];
+    }
+  } else {
+    const shoulderCap = p[1] >= armpitY - band && p[1] < shoulder[1] + H * 0.06 && ax > torsoEdgeX * 0.92;
+    if (isArm(p[0], p[1]) || shoulderCap) {
+      cand = [`upperArm_${side}`, `lowerArm_${side}`];
+      if (ax < torsoEdgeX + H * 0.08 && p[1] >= armpitY - band) cand.push('spine');
+    } else {
       cand = ['hips', 'spine', 'head'];
-      if (p[1] < crotchY + H * 0.06) cand.push(`thigh_${side}`);
-      if (p[1] > armpitY - H * 0.02 && ax > torsoEdgeX - H * 0.05) cand.push(`upperArm_${side}`);
+      if (p[1] < crotchY + H * 0.08) cand.push(`thigh_${side}`);
+      if (p[1] > armpitY - H * 0.04 && ax > torsoEdgeX - H * 0.08) cand.push(`upperArm_${side}`);
     }
   }
-  let ws = cand.map((nm) => [J[nm], 1 / (segDist2(p, B[nm].pos, B[nm].tail) + 1e-4) ** 2]);
-  // 肩膀漸變區：腋下以上、身體外緣附近，胸部 → 上臂的權重沿 x 平滑過渡。
-  // 只靠距離算的話，權重在肩膀處會突然切換，手臂一擺皮膚就摺出一道縫，描邊會從縫裡露出黑線。
-  const shLo = torsoEdgeX - H * 0.12, shHi = torsoEdgeX + H * 0.08;
-  if (p[1] > armpitY + H * 0.02 && p[1] < shoulder[1] + H * 0.12 && ax > shLo && ax < shHi) {
-    let t = (ax - shLo) / (shHi - shLo);
-    t = t * t * (3 - 2 * t);
-    ws = [[J[`upperArm_${side}`], t], [J.spine, 1 - t]];
+  let sum = 0;
+  const base = g * numBones;
+  for (const nm of cand) {
+    const w = 1 / (segDist2(p, B[nm].pos, B[nm].tail) + softEps) ** 1.5;
+    rawW[base + J[nm]] = w;
+    sum += w;
+  }
+  for (let b = 0; b < numBones; b++) rawW[base + b] /= sum || 1;
+}
+
+// 建立焊接頂點群組的鄰接表並做多輪 Laplacian 平滑（跨 UV 接縫保持一致、不跨左右側）
+const adj = Array.from({ length: numGroups }, () => new Set());
+for (let t = 0; t < idx.length; t += 3) {
+  const ga = groupOf[idx[t]], gb = groupOf[idx[t + 1]], gc = groupOf[idx[t + 2]];
+  if (ga !== gb) { adj[ga].add(gb); adj[gb].add(ga); }
+  if (gb !== gc) { adj[gb].add(gc); adj[gc].add(gb); }
+  if (gc !== ga) { adj[gc].add(ga); adj[ga].add(gc); }
+}
+const sideOfBone = names.map((nm) => (nm.endsWith('_L') ? 1 : nm.endsWith('_R') ? -1 : 0));
+
+let curW = rawW;
+let nextW = new Float32Array(numGroups * numBones);
+const SMOOTH_ITERS = 10;
+for (let iter = 0; iter < SMOOTH_ITERS; iter++) {
+  for (let g = 0; g < numGroups; g++) {
+    const base = g * numBones;
+    const nbrs = adj[g];
+    if (nbrs.size === 0) {
+      for (let b = 0; b < numBones; b++) nextW[base + b] = curW[base + b];
+      continue;
+    }
+    const gx = groupX[g];
+    const invN = 1 / nbrs.size;
+    let sum = 0;
+    for (let b = 0; b < numBones; b++) {
+      // 防止左骨滲到右側或右骨滲到左側（中線 0.015 內仍允許平順過渡）
+      const sb = sideOfBone[b];
+      if ((sb === 1 && gx < -0.015) || (sb === -1 && gx > 0.015)) {
+        nextW[base + b] = 0;
+        continue;
+      }
+      let acc = 0;
+      for (const nb of nbrs) acc += curW[nb * numBones + b];
+      const v = curW[base + b] * 0.5 + acc * invN * 0.5;
+      nextW[base + b] = v;
+      sum += v;
+    }
+    if (sum > 0) for (let b = 0; b < numBones; b++) nextW[base + b] /= sum;
+  }
+  const tmp = curW; curW = nextW; nextW = tmp;
+}
+
+const joints = new Uint16Array(n * 4);
+const weights = new Float32Array(n * 4);
+const primaryCount = Object.fromEntries(names.map((nm) => [nm, 0]));
+for (let i = 0; i < n; i++) {
+  const base = groupOf[i] * numBones;
+  const ws = [];
+  for (let b = 0; b < numBones; b++) {
+    const w = curW[base + b];
+    if (w > 1e-4) ws.push([b, w]);
   }
   ws.sort((a, b) => b[1] - a[1]);
   const top = ws.slice(0, 4);
-  const sum = top.reduce((a, w) => a + w[1], 0);
+  const sum = top.reduce((a, w) => a + w[1], 0) || 1;
   top.forEach(([j, w], k) => {
     joints[i * 4 + k] = j;
     weights[i * 4 + k] = w / sum;

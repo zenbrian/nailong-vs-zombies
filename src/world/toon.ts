@@ -38,10 +38,11 @@ export function outlineMaterial(color: number): THREE.MeshBasicMaterial {
 
 function extrude(shape: THREE.Shape, height: number, curveSegments: number): THREE.ExtrudeGeometry {
   const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.24,
+    // 厚度：補給品會整圈旋轉，太薄的話轉到側面時只剩一條線
+    depth: 0.4,
     bevelEnabled: true,
-    bevelThickness: 0.05,
-    bevelSize: 0.04,
+    bevelThickness: 0.07,
+    bevelSize: 0.05,
     bevelSegments: 1, // 倒角只切一刀：卡通風格要硬邊，不要圓滑
     curveSegments,
   });
