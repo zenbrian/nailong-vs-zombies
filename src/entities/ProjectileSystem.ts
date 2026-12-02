@@ -24,7 +24,8 @@ export class ProjectileSystem {
 
   private readonly mesh: THREE.InstancedMesh;
   private readonly m = new THREE.Matrix4();
-  private readonly y = CONFIG.milkShot.height;
+  /** 子彈飛行高度（拿槍時改成槍口高度） */
+  y: number = CONFIG.milkShot.height;
 
   constructor(scene: THREE.Scene) {
     const n = this.max;

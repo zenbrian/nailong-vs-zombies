@@ -27,11 +27,12 @@ export class MilkShot {
     dirX: number,
     dirZ: number,
     projectiles: ProjectileSystem,
-  ): void {
+    /** 起點沿射擊方向再往前推多少；從槍口發射時為 0 */
+    off: number = CONFIG.milkShot.spawnOffset,
+  ): boolean {
     if (this.cooldown > 0) this.cooldown -= dt;
-    if (!firing || this.cooldown > 0) return;
+    if (!firing || this.cooldown > 0) return false;
 
-    const off = CONFIG.milkShot.spawnOffset;
     const s = this.stats;
     // 散射：以瞄準方向為中心，左右對稱展開
     const spread = CONFIG.projectile.spreadRad;
@@ -43,5 +44,6 @@ export class MilkShot {
       projectiles.spawn(fromX + dx * off, fromZ + dz * off, dx, dz, s.speed, s.life, s.damage, s.pierce);
     }
     this.cooldown += s.interval;
+    return true;
   }
 }

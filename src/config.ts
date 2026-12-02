@@ -16,7 +16,7 @@ export const CONFIG = {
   camera: {
     fov: 40,
     pitchDeg: 55, // 俯角
-    distance: 22, // 與追蹤點的距離
+    distance: 18, // 與追蹤點的距離（越小越近，但畫面看得到的範圍也越小）
     followSharpness: 8, // 越大跟得越緊
     runLeadDist: 2.5, // 奔跑時鏡頭往前看的距離
     leadSharpness: 3,
@@ -32,6 +32,13 @@ export const CONFIG = {
     runSpeed: 5.0, // 奔跑甩得掉
     turnSharpness: 14,
     invulnTime: 0.5,
+    // 奶蛙模型（public/models/naiwa.glb，由 tools/rig-naiwa.mjs 產生）；載入失敗時退回黃色方塊
+    modelUrl: 'models/naiwa.glb',
+    modelHeight: 1.7, // 遊戲裡的身高（世界單位）
+    outlineWidth: 0.025, // 描邊粗細（世界單位）
+    outlineDepthPush: 0.12, // 描邊外殼往後推的距離：越大，凹摺處越不會冒出內部黑線（太大輪廓會斷）
+    strideLength: 1.3, // 走一步循環前進的距離：越大腳步越慢
+    armRestDown: 0.45, // 手臂往下放的角度（弧度）：模型原本兩手張開，放下來才自然；放太低會貼到肚子
   },
 
   energy: {
@@ -56,8 +63,9 @@ export const CONFIG = {
     speed: 20,
     life: 1.2, // 飛行多久後回收
     damage: 10,
-    spawnOffset: 0.7, // 從奶蛙身前多遠射出
-    height: 0.6,
+    spawnOffset: 0.7, // 從奶蛙身前多遠射出（沒有槍時）
+    height: 0.6, // 子彈高度（沒有槍時）；拿槍時改用槍口高度
+    maxBulletHeight: 1.0, // 子彈最高高度：目前殭屍方塊高 0.9，太高看起來會從頭上飛過；換成殭屍模型後可依身高調高
   },
 
   projectile: {

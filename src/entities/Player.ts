@@ -2,6 +2,27 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { clamp, damp, dampAngle } from '../core/math';
 import type { MoveIntent } from '../input/MoveIntent';
+import type { PlayerModel } from './PlayerModel';
+import { createPistol, MUZZLE_LOCAL, type Pistol } from '../world/pistol';
+
+/** 舉槍瞄準時右手的姿勢：肩膀只往前一點（不超過擺動上限，避免破圖），主要靠手肘把前臂抬到前方 */
+// forearmIn：前臂往身體中線內轉，讓槍在身體前方而不是伸到旁邊
+const AIM_POSE = { forearm: -0.95, forearmIn: 1.05, armInward: 0.6 };
+/** 握把在前臂上的位置（從手肘往手尖的比例） */
+const GRIP_ALONG_FOREARM = 0.82;
+
+/**
+ * 走路 / 奔跑時各骨頭的擺動幅度（弧度）。
+ * 奶蛙腿短、肚子大，從俯瞰鏡頭看腳常被肚子擋住，所以幅度刻意誇張，
+ * 再加上左右搖擺（waddle），遠遠看也知道在走路。
+ */
+// 手臂：肩膀擺動角度超過走路的幅度就會破圖（肩膀皮膚摺起來），
+// 所以跑步時肩膀最多只擺到走路的角度（SHOULDER_SWING_MAX），力道改由手肘（forearmSwing）表現
+const SHOULDER_SWING_MAX = 0.3;
+const GAIT = {
+  walk: { thigh: 0.85, shin: 1.0, foot: 0.45, arm: SHOULDER_SWING_MAX, forearm: 0.25, forearmSwing: 0.2, spineTwist: 0.12, waddle: 0.13, bounce: 0.07 },
+  run: { thigh: 1.15, shin: 1.4, foot: 0.6, arm: SHOULDER_SWING_MAX, forearm: 0.75, forearmSwing: 0.5, spineTwist: 0.18, waddle: 0.09, bounce: 0.14 },
+};
 
 /**
  * 奶蛙：血量 / 能量 / 經驗，走路與奔跑。
@@ -46,32 +67,65 @@ export class Player {
   // ── 畫面 ──
   readonly root = new THREE.Group(); // 位置 + 朝向
   private readonly body = new THREE.Group(); // 前傾 + 彈跳（以腳底為支點）
-  private readonly bodyMat: THREE.MeshLambertMaterial;
   private renderX = 0;
   private renderZ = 0;
   private lean = 0;
   private bobPhase = 0;
   private bobAmp = 0;
 
-  constructor(scene: THREE.Scene) {
+  // 骨架動畫（有模型時）
+  private readonly bones: Map<string, THREE.Bone> | null;
+  private gaitPhase = 0; // 走路循環的相位，依實際移動距離前進
+  private gaitWalk = 0; // 0~1：走路動作的混合比例
+  private gaitRun = 0; // 0~1：奔跑動作的混合比例
+  private idleTime = 0;
+
+  // 手槍（有模型時）
+  private readonly pistol: Pistol | null = null;
+  private readonly gripLocal = new THREE.Vector3(); // 握把在右前臂骨頭座標系的位置
+  private aimBlend = 0; // 0 = 槍垂在身側，1 = 舉槍瞄準
+  private recoil = 0; // 後座力（開槍時 = 1，很快衰減）
+  private flashTimer = 0;
+  private readonly tmpV = new THREE.Vector3();
+  /** 槍口在奶蛙本地座標（朝 +Z）的位置；舉槍時每幀更新，給子彈當起點 */
+  readonly muzzleLocal = new THREE.Vector3(-0.3, 0.85, 0.55);
+
+  constructor(scene: THREE.Scene, model: PlayerModel | null = null) {
     const c = CONFIG.player;
     this.maxHp = c.maxHp;
     this.hp = c.maxHp;
     this.maxEnergy = c.maxEnergy;
     this.energy = c.maxEnergy;
 
-    this.bodyMat = new THREE.MeshLambertMaterial({ color: c.color });
-    const box = new THREE.Mesh(new THREE.BoxGeometry(c.size, c.size, c.size), this.bodyMat);
-    box.position.y = c.size / 2;
-    this.body.add(box);
-
-    // 臉的方向標記：讓方塊看得出朝向
-    const nose = new THREE.Mesh(
-      new THREE.BoxGeometry(c.size * 0.5, c.size * 0.18, c.size * 0.12),
-      new THREE.MeshLambertMaterial({ color: 0xff8c42 }),
-    );
-    nose.position.set(0, c.size * 0.62, c.size / 2 + 0.06);
-    this.body.add(nose);
+    if (model) {
+      this.body.add(model.root);
+      this.bones = model.bones;
+      // 右手拿手槍：位置每幀跟著右前臂骨頭算，朝向依「舉槍 / 垂下」另外決定
+      const forearm = model.bones.get('lowerArm_R');
+      const tail = forearm?.userData.tail as number[] | undefined;
+      if (forearm && tail) {
+        this.gripLocal.set(tail[0], tail[1], tail[2]).multiplyScalar(GRIP_ALONG_FOREARM);
+        // 先彎手肘（X）再往內轉（Y），前臂才會轉到身體前方
+        forearm.rotation.order = 'YXZ';
+        this.pistol = createPistol(CONFIG.pickup.outlineColor);
+        this.root.add(this.pistol.group);
+      }
+    } else {
+      // 模型載入失敗時的備案：黃色方塊＋表示臉朝向的鼻子
+      this.bones = null;
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(c.size, c.size, c.size),
+        new THREE.MeshLambertMaterial({ color: c.color }),
+      );
+      box.position.y = c.size / 2;
+      this.body.add(box);
+      const nose = new THREE.Mesh(
+        new THREE.BoxGeometry(c.size * 0.5, c.size * 0.18, c.size * 0.12),
+        new THREE.MeshLambertMaterial({ color: 0xff8c42 }),
+      );
+      nose.position.set(0, c.size * 0.62, c.size / 2 + 0.06);
+      this.body.add(nose);
+    }
 
     // 腳下的圓形陰影
     const shadow = new THREE.Mesh(
@@ -104,6 +158,19 @@ export class Player {
     this.invulnTimer = 0;
     this.lean = 0;
     this.bobAmp = 0;
+    this.gaitPhase = this.gaitWalk = this.gaitRun = 0;
+    this.aimBlend = this.recoil = this.flashTimer = 0;
+  }
+
+  /** 是否拿著槍（有模型時才有） */
+  get hasGun(): boolean {
+    return this.pistol !== null;
+  }
+
+  /** 開槍時呼叫：後座力＋槍口火光 */
+  onShot(): void {
+    this.recoil = 1;
+    this.flashTimer = 0.06;
   }
 
   /** 每步更新前設定；aiming=false 時改回面向移動方向 */
@@ -179,18 +246,130 @@ export class Player {
     this.root.rotation.y = this.yaw;
 
     // 奔跑前傾、走路微傾
-    const targetLean = this.running ? 0.32 : this.moving ? 0.08 : 0;
+    const targetLean = this.running ? 0.28 : this.moving ? 0.06 : 0;
     this.lean = damp(this.lean, targetLean, 10, frameDt);
     this.body.rotation.x = this.lean;
 
-    // 程式化彈跳
-    const targetAmp = this.running ? 0.18 : this.moving ? 0.1 : 0;
-    this.bobAmp = damp(this.bobAmp, targetAmp, 10, frameDt);
-    this.bobPhase += frameDt * (this.running ? 15 : 10);
-    this.body.position.y = Math.abs(Math.sin(this.bobPhase)) * this.bobAmp;
+    if (this.bones) {
+      this.animateBones(frameDt);
+      this.updatePistol(frameDt);
+    } else {
+      // 方塊：程式化彈跳
+      const targetAmp = this.running ? 0.18 : this.moving ? 0.1 : 0;
+      this.bobAmp = damp(this.bobAmp, targetAmp, 10, frameDt);
+      this.bobPhase += frameDt * (this.running ? 15 : 10);
+      this.body.position.y = Math.abs(Math.sin(this.bobPhase)) * this.bobAmp;
+    }
 
     // 無敵時閃爍
     this.body.visible = this.invulnTimer <= 0 || Math.floor(this.invulnTimer * 20) % 2 === 0;
+  }
+
+  /**
+   * 骨架動畫：走路 / 奔跑 / 待機三種動作用權重混合，切換時不會跳。
+   * 腳步的快慢跟著實際移動速度走（相位依移動距離前進），所以不會有「滑步」感。
+   */
+  private animateBones(frameDt: number): void {
+    const b = this.bones!;
+    const s = this.stats;
+    const speed = !this.moving ? 0 : this.running ? s.runSpeed : s.walkSpeed;
+    this.gaitWalk = damp(this.gaitWalk, this.moving && !this.running ? 1 : 0, 10, frameDt);
+    this.gaitRun = damp(this.gaitRun, this.running ? 1 : 0, 10, frameDt);
+    this.gaitPhase += ((speed * frameDt) / CONFIG.player.strideLength) * Math.PI * 2;
+    this.idleTime += frameDt;
+
+    const w = this.gaitWalk;
+    const r = this.gaitRun;
+    const amp = (k: keyof typeof GAIT.walk): number => GAIT.walk[k] * w + GAIT.run[k] * r;
+    const sn = Math.sin(this.gaitPhase);
+    const moveMix = Math.min(1, w + r);
+    const idle = 1 - moveMix;
+    const breath = Math.sin(this.idleTime * 2.2);
+
+    const rot = (name: string, x: number, y = 0, z = 0): void => {
+      b.get(name)?.rotation.set(x, y, z);
+    };
+    const cs = Math.cos(this.gaitPhase);
+    // 腿：大腿前後擺（負值 = 往前）；往前擺時膝蓋彎、抬腳，腳掌跟著翹起
+    rot('thigh_L', -sn * amp('thigh'));
+    rot('thigh_R', sn * amp('thigh'));
+    rot('shin_L', Math.max(0, sn) * amp('shin'));
+    rot('shin_R', Math.max(0, -sn) * amp('shin'));
+    rot('foot_L', -Math.max(0, sn) * amp('foot'));
+    rot('foot_R', -Math.max(0, -sn) * amp('foot'));
+    // 手：先放下來（模型原本兩手張開），再和同側的腳反方向擺；待機時微微呼吸
+    const down = CONFIG.player.armRestDown;
+    // 走路和奔跑混合時權重相加可能略超過 1，最後再夾一次，確保肩膀絕不超過走路的角度
+    const shoulder = Math.min(amp('arm'), SHOULDER_SWING_MAX) * sn;
+    rot('upperArm_L', shoulder + idle * breath * 0.04, 0, -down + idle * breath * 0.04);
+    // 手肘：基本彎曲＋跟著擺動（手往前擺時彎多一點，往後時伸直一點）
+    rot('lowerArm_L', -amp('forearm') - 0.15 + sn * amp('forearmSwing'));
+
+    // 右手：平常和左手對稱地擺；射擊時混合到舉槍姿勢（肩膀往前到上限、手肘把前臂抬到前方）
+    this.aimBlend = damp(this.aimBlend, this.aiming && this.pistol ? 1 : 0, 16, frameDt);
+    const a = this.aimBlend;
+    const lerp = (from: number, to: number): number => from + (to - from) * a;
+    rot(
+      'upperArm_R',
+      lerp(-shoulder + idle * breath * 0.04, -SHOULDER_SWING_MAX),
+      0,
+      lerp(down - idle * breath * 0.04, down * AIM_POSE.armInward),
+    );
+    rot(
+      'lowerArm_R',
+      lerp(-amp('forearm') - 0.15 - sn * amp('forearmSwing'), AIM_POSE.forearm) - this.recoil * 0.22 * a,
+      AIM_POSE.forearmIn * a,
+    );
+    // 屁股：左右搖擺（重心移到踩地的那隻腳），胖胖角色走路的關鍵
+    rot('hips', 0, sn * amp('spineTwist') * 0.4, cs * amp('waddle'));
+    // 身體：上半身反向扭轉；頭部抵銷大部分搖擺，保持看前方；待機時呼吸起伏
+    rot('spine', idle * breath * 0.03, -sn * amp('spineTwist'), -cs * amp('waddle') * 0.4);
+    rot('head', -idle * breath * 0.02, sn * amp('spineTwist') * 0.5, -cs * amp('waddle') * 0.4);
+
+    // 每踏一步上下彈一次（一個循環兩步）
+    this.body.position.y = Math.abs(cs) * amp('bounce');
+  }
+
+  /**
+   * 手槍：放到右手握把位置；舉槍時槍管朝正前方，平常槍口朝下垂在身側。
+   * 也順便更新槍口位置（給子彈當起點）、後座力與槍口火光。
+   */
+  private updatePistol(frameDt: number): void {
+    const gun = this.pistol;
+    const forearm = this.bones?.get('lowerArm_R');
+    if (!gun || !forearm) return;
+
+    this.recoil = damp(this.recoil, 0, 18, frameDt);
+    this.root.updateMatrixWorld(true);
+    // 握把位置：前臂骨頭座標 → 世界 → 奶蛙本地（root 只有位置和朝向，沒有前傾）
+    const p = this.tmpV.copy(this.gripLocal);
+    forearm.localToWorld(p);
+    this.root.worldToLocal(p);
+    gun.group.position.copy(p);
+
+    // 朝向：垂下時槍口朝下偏前（約 65 度），舉槍時水平朝前；後座力讓槍口往上跳
+    const a = this.aimBlend;
+    gun.group.rotation.set(1.15 * (1 - a) - this.lean - this.recoil * 0.45 * a, 0, 0);
+    gun.group.position.z -= this.recoil * 0.05 * a;
+
+    // 槍口火光
+    if (this.flashTimer > 0) {
+      this.flashTimer -= frameDt;
+      gun.flash.visible = true;
+      const s = 0.8 + Math.random() * 0.6;
+      gun.flash.scale.set(s, s, s * 1.8);
+      gun.flash.rotation.z = Math.random() * Math.PI;
+    } else {
+      gun.flash.visible = false;
+    }
+
+    // 槍口在奶蛙本地座標的位置：舉槍時才更新（垂下時的位置不能拿來發射）
+    if (a > 0.6) {
+      const m = this.tmpV.copy(MUZZLE_LOCAL);
+      gun.group.localToWorld(m);
+      this.root.worldToLocal(m);
+      this.muzzleLocal.copy(m);
+    }
   }
 
   get viewX(): number {

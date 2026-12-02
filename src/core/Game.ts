@@ -7,6 +7,7 @@ import { ProjectileSystem } from '../entities/ProjectileSystem';
 import { CHASE, EnemySystem, WANDER } from '../entities/EnemySystem';
 import { GemSystem } from '../entities/GemSystem';
 import { ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
+import type { PlayerModel } from '../entities/PlayerModel';
 import { MilkShot } from '../weapons/MilkShot';
 import { OrbitShield } from '../weapons/OrbitShield';
 import { Shockwave } from '../weapons/Shockwave';
@@ -105,7 +106,10 @@ export class Game {
 
   private readonly loop: Loop;
 
-  constructor(private readonly root: HTMLElement) {
+  constructor(
+    private readonly root: HTMLElement,
+    playerModel: PlayerModel | null = null,
+  ) {
     // ── 渲染器 ──
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, CONFIG.render.maxPixelRatio));
@@ -124,7 +128,7 @@ export class Game {
 
     this.rig = new CameraRig(window.innerWidth / window.innerHeight);
     this.chunks = new ChunkManager(this.scene);
-    this.player = new Player(this.scene);
+    this.player = new Player(this.scene, playerModel);
     this.trail = new RunTrail(this.scene);
     this.projectiles = new ProjectileSystem(this.scene);
     this.enemies = new EnemySystem(this.scene);
@@ -254,7 +258,21 @@ export class Game {
     // 5. 子彈：移動 → 判定 → 發射新的
     this.projectiles.update(dt);
     this.resolveBulletHits();
-    this.milkShot.update(dt, firing, p.x, p.z, aimX, aimZ, this.projectiles);
+    let fromX = p.x;
+    let fromZ = p.z;
+    let offset: number | undefined;
+    if (p.hasGun && firing) {
+      // 從槍口發射：槍口位置（奶蛙本地座標）依瞄準方向轉到世界座標
+      const m = p.muzzleLocal;
+      const c = aimZ; // cos(yaw)，yaw = atan2(aimX, aimZ)
+      const s = aimX; // sin(yaw)
+      fromX = p.x + m.x * c + m.z * s;
+      fromZ = p.z - m.x * s + m.z * c;
+      offset = 0;
+      // 子彈高度跟槍口一樣，但不高於殭屍身體，看起來才像打中
+      this.projectiles.y = Math.min(m.y, CONFIG.milkShot.maxBulletHeight);
+    }
+    if (this.milkShot.update(dt, firing, fromX, fromZ, aimX, aimZ, this.projectiles, offset)) p.onShot();
 
     // 6. 死亡與清除（統一在這裡刪除，前面的編號才穩定）
     for (let i = en.count - 1; i >= 0; i--) {

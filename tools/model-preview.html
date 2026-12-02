@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>模型預覽</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #2a1438; color: #f3e8ff; font: 13px/1.5 system-ui, sans-serif; overflow: hidden; }
+      #info { position: fixed; left: 8px; top: 8px; background: rgba(26,5,38,.8); padding: 6px 10px; white-space: pre; pointer-events: none; }
+      #views { position: fixed; right: 8px; top: 8px; display: flex; gap: 6px; }
+      button { font: inherit; padding: 4px 10px; background: #ff4fd8; border: 0; color: #1a0526; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <div id="info">載入中…</div>
+    <div id="views">
+      <button data-v="front">正面</button><button data-v="side">側面</button><button data-v="top">上面</button><button data-v="game">遊戲視角</button>
+      <button id="skel">骨架</button><button id="walk">走路測試</button>
+    </div>
+    <script type="module">
+      // 開發用：檢查模型的朝向、大小、骨架。網址 /tools/model-preview.html?file=/3d_models/naiwa.glb
+      import * as THREE from 'three';
+      import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+      import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+
+      const params = new URLSearchParams(location.search);
+      const file = params.get('file') || '/3d_models/naiwa.glb';
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      renderer.setSize(innerWidth, innerHeight);
+      document.body.appendChild(renderer.domElement);
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x2a1438);
+      scene.add(new THREE.HemisphereLight(0xffffff, 0x555566, 1.6));
+      const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+      sun.position.set(3, 6, 4);
+      scene.add(sun);
+      scene.add(new THREE.GridHelper(4, 8, 0x8888aa, 0x444466));
+      scene.add(new THREE.AxesHelper(1.5)); // 紅 = X、綠 = Y（上）、藍 = Z（朝鏡頭）
+
+      const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.01, 100);
+      camera.position.set(0, 1, 5);
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.target.set(0, 0, 0);
+
+      let skelHelper = null;
+      const gltf = await new GLTFLoader().loadAsync(file);
+      const root = gltf.scene;
+      scene.add(root);
+      let tris = 0;
+      root.traverse((o) => {
+        if (o.isMesh) {
+          if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+          tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+        }
+      });
+      const box = new THREE.Box3().setFromObject(root);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      controls.target.copy(center);
+      const skinned = [];
+      root.traverse((o) => o.isSkinnedMesh && skinned.push(o));
+      if (skinned.length) {
+        skelHelper = new THREE.SkeletonHelper(root);
+        skelHelper.visible = false;
+        scene.add(skelHelper);
+      }
+      document.getElementById('info').textContent =
+        `${file}\n三角形 ${tris}\n尺寸 X ${size.x.toFixed(2)}  Y ${size.y.toFixed(2)}  Z ${size.z.toFixed(2)}\n` +
+        `中心 ${center.x.toFixed(2)}, ${center.y.toFixed(2)}, ${center.z.toFixed(2)}\n` +
+        `骨架 ${skinned.length ? skinned[0].skeleton.bones.length + ' 根骨頭' : '無'}  動畫 ${gltf.animations.length}`;
+
+      const d = Math.max(size.x, size.y, size.z) * 2.4;
+      const views = {
+        front: [0, 0, d],
+        side: [d, 0, 0],
+        top: [0, d, 0.001],
+        game: [0, Math.sin(THREE.MathUtils.degToRad(55)) * d, Math.cos(THREE.MathUtils.degToRad(55)) * d],
+      };
+      const setView = (v) => {
+        const p = views[v];
+        camera.position.set(center.x + p[0], center.y + p[1], center.z + p[2]);
+        controls.update();
+      };
+      document.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.v)));
+      document.getElementById('skel').addEventListener('click', () => skelHelper && (skelHelper.visible = !skelHelper.visible));
+      setView(params.get('view') || 'front');
+
+      const mixer = gltf.animations.length ? new THREE.AnimationMixer(root) : null;
+      if (mixer) mixer.clipAction(gltf.animations[0]).play();
+      const clock = new THREE.Clock();
+
+      // 走路測試：直接轉骨頭，檢查蒙皮權重會不會拉壞模型
+      const bone = (nm) => root.getObjectByName(nm);
+      let walking = params.get('walk') === '1';
+      let walkT = 0;
+      const posePhase = (t) => {
+        const s = Math.sin(t);
+        const b = { 'thigh_L': [-s * 0.6, 0, 0], 'thigh_R': [s * 0.6, 0, 0],
+          'shin_L': [Math.max(0, s) * 0.7, 0, 0], 'shin_R': [Math.max(0, -s) * 0.7, 0, 0],
+          'upperArm_L': [s * 0.7, 0, 0], 'upperArm_R': [-s * 0.7, 0, 0],
+          'lowerArm_L': [-0.2, 0, 0], 'lowerArm_R': [-0.2, 0, 0],
+          spine: [0, s * 0.15, 0], head: [0, -s * 0.1, 0] };
+        for (const [nm, r] of Object.entries(b)) bone(nm)?.rotation.set(r[0], r[1], r[2]);
+      };
+      const resetPose = () => root.traverse((o) => o.isBone && o.rotation.set(0, 0, 0));
+      document.getElementById('walk').addEventListener('click', () => { walking = !walking; if (!walking) resetPose(); });
+      window.preview = { scene, camera, root, setView, gltf, posePhase, resetPose };
+      renderer.setAnimationLoop(() => {
+        const dt = clock.getDelta();
+        if (walking) { walkT += dt * 6; posePhase(walkT); }
+        mixer?.update(dt);
+        controls.update();
+        renderer.render(scene, camera);
+      });
+      addEventListener('resize', () => {
+        camera.aspect = innerWidth / innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(innerWidth, innerHeight);
+      });
+    </script>
+  </body>
+</html>
