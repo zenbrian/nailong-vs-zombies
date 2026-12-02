@@ -13,8 +13,8 @@ export class ProjectileSystem {
 
   readonly x: Float32Array;
   readonly z: Float32Array;
-  private readonly px: Float32Array; // 上一步位置（插值用）
-  private readonly pz: Float32Array;
+  readonly px: Float32Array; // 上一步位置（插值用；撞牆時也用來找撞擊點）
+  readonly pz: Float32Array;
   readonly vx: Float32Array;
   readonly vz: Float32Array;
   readonly life: Float32Array;

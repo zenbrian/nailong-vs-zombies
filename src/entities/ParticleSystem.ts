@@ -151,6 +151,26 @@ export class ParticleSystem {
     }
   }
 
+  /** 子彈打到牆／障礙：一閃火花＋往回彈的火星＋一小團灰塵（沒有血） */
+  ricochet(x: number, y: number, z: number, dirX: number, dirZ: number): void {
+    this.spawn(SPRITE.SPARK, x, y, z, 0, 0, 0, 0.07, 0.5, 0.3, COLOR.fire, { glow: true, hold: true });
+    const base = Math.atan2(dirX, dirZ);
+    for (let k = 0; k < 3; k++) {
+      const a = base + Math.PI + (Math.random() - 0.5) * 2.4;
+      const sp = 4 + Math.random() * 4;
+      this.spawn(SPRITE.TRACER, x, y, z, Math.sin(a) * sp, 0.5 + Math.random() * 2, Math.cos(a) * sp, 0.1, 0.06, 0.03, COLOR.spark, {
+        glow: true,
+        align: true,
+        stretch: 4,
+        drag: 4,
+      });
+    }
+    this.spawn(SPRITE.DUST, x - dirX * 0.1, y, z - dirZ * 0.1, -dirX * 0.6, 0.3, -dirZ * 0.6, 0.4, 0.15, 0.45, COLOR.dust, {
+      drag: 3,
+      alpha: 0.6,
+    });
+  }
+
   /** 殭屍倒下：一團往上飄的深色煙＋大量血滴四濺 */
   death(x: number, z: number): void {
     for (let k = 0; k < 3; k++) {

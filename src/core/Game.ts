@@ -263,6 +263,7 @@ export class Game {
 
     // 5. 子彈：移動 → 判定 → 發射新的
     this.projectiles.update(dt);
+    this.resolveBulletWalls();
     this.resolveBulletHits();
     let fromX = p.x;
     let fromZ = p.z;
@@ -305,6 +306,33 @@ export class Game {
 
     if (this.debug.enabled) this.debug.addStepTime(performance.now() - t0);
   };
+
+  /** 子彈打到建築／障礙就消失，並在牆面上冒火花（不會穿牆打到後面的殭屍） */
+  private resolveBulletWalls(): void {
+    const pr = this.projectiles;
+    for (let b = pr.count - 1; b >= 0; b--) {
+      let x = pr.x[b];
+      let z = pr.z[b];
+      if (!this.chunks.isBlocked(x, z, 0.02)) continue;
+      // 在上一步與這一步之間二分搜尋，找到貼近牆面的撞擊點
+      let ox = pr.px[b];
+      let oz = pr.pz[b];
+      for (let k = 0; k < 5; k++) {
+        const mx = (ox + x) * 0.5;
+        const mz = (oz + z) * 0.5;
+        if (this.chunks.isBlocked(mx, mz, 0.02)) {
+          x = mx;
+          z = mz;
+        } else {
+          ox = mx;
+          oz = mz;
+        }
+      }
+      const sp = Math.hypot(pr.vx[b], pr.vz[b]) || 1;
+      this.particles.ricochet(ox, pr.y, oz, pr.vx[b] / sp, pr.vz[b] / sp);
+      pr.remove(b);
+    }
+  }
 
   private resolveBulletHits(): void {
     const pr = this.projectiles;
