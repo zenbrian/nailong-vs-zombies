@@ -62,7 +62,7 @@ export class Player {
     runCostPerSec: CONFIG.energy.runCostPerSec as number,
     regenWalkPerSec: CONFIG.energy.regenWalkPerSec as number,
     regenIdlePerSec: CONFIG.energy.regenIdlePerSec as number,
-    pickupRange: CONFIG.gem.pickupRange as number,
+    pickupRange: CONFIG.pickup.pickupRange as number,
     xpMul: 1, // 擊殺經驗倍率（「大胃王」能力）
   };
 

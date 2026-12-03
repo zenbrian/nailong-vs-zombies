@@ -132,6 +132,6 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets): void {
   p.stats.runCostPerSec = ec.runCostPerSec * (1 - 0.12 * L.runCost);
   p.stats.walkSpeed = pc.walkSpeed * (1 + 0.08 * L.speed);
   p.stats.runSpeed = pc.runSpeed * (1 + 0.08 * L.speed);
-  p.stats.pickupRange = CONFIG.gem.pickupRange * (1 + 0.3 * L.pickup);
+  p.stats.pickupRange = CONFIG.pickup.pickupRange * (1 + 0.3 * L.pickup);
   p.stats.xpMul = 1 + XP_BONUS_PER_LEVEL * L.pickup;
 }

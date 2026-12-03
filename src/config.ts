@@ -105,20 +105,10 @@ export const CONFIG = {
     color: 0xffe082,
   },
 
-  gem: {
-    max: 500,
-    size: 0.22,
-    color: 0x4fc3ff,
-    pickupRange: 2.5, // 初始拾取範圍（「大胃王」每級 +30%）
-    collectDist: 0.7, // 距離小於這個就算撿到
-    magnetAccel: 45, // 被吸過來時的加速度
-    magnetMaxSpeed: 20,
-    despawnDist: 70,
-  },
-
   // 補給品：血量（愛心）與能量（閃電），卡通渲染（3 渲 2）
   pickup: {
-    max: 32, // 場上上限（區塊生成機率提高後，從 24 調高，避免被上限擋掉）
+    max: 32, // 愛心＋閃電的場上上限（奶糖另外算，見 candy.max）
+    pickupRange: 2.5, // 初始拾取範圍：進入這個距離就被吸過來（「大胃王」每級 +30%）
     healAmount: 25,
     energyAmount: 40,
     // 隨機生成：每個新載入的區塊各擲一次
@@ -142,6 +132,29 @@ export const CONFIG = {
     healColor: 0xff4f8b,
     energyColor: 0xffd23f,
     outlineColor: 0x1a0526,
+  },
+
+  // 奶糖：撿到加經驗，同時是遊戲貨幣（每局結束時存進瀏覽器，之後給商店用）
+  candy: {
+    max: 64, // 場上上限（跟愛心／閃電分開算，不會擠掉補給）
+    xp: 4, // 每顆給多少經驗（再乘「大胃王」加成）
+    size: 0.95, // 模型寬度（像素風輪廓較方，稍微放大比較好認）
+    floatHeight: 0.8,
+    ringScale: 0.75, // 地面光圈比補給小一點
+    scatter: 1.3, // 一次掉多顆時散開的半徑
+    // 掉落：主要靠跑圖撿（鼓勵探索），殺殭屍是次要來源
+    chunkChance: 0.36, // 每個新區塊有機率出現 1 顆（跟愛心一樣）
+    killChance: 0.03, // 一般／快速殭屍：約 33 隻掉一顆
+    tankMin: 3, // 坦克必掉 3～5 顆
+    tankMax: 5,
+    // 外觀：像素方塊堆成的奶糖（圖案見 toon.ts 的 CANDY_PIXELS）。
+    // 奶白糖身，兩端糖紙一粉一青（不用黃色，避免跟閃電、奶蛙混在一起）
+    bodyColor: 0xfff1d6,
+    highlightColor: 0xffffff,
+    wrapColorA: 0xff4fd8,
+    wrapColorB: 0x3ff2e0,
+    wrapEdgeColorA: 0xb5179e, // 糖紙外緣深一階
+    wrapEdgeColorB: 0x17a89b,
   },
 
   progression: {
@@ -256,4 +269,5 @@ export const CONFIG = {
     unloadRadius: 2, // 相距超過 2 格才回收（緩衝，防止邊界抖動）
     poolSize: 25, // (2*unloadRadius+1)^2：同時存在的區塊上限
   },
+
 } as const;

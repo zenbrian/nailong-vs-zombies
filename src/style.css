@@ -388,6 +388,29 @@ body::after {
   color: var(--px-orange);
   text-shadow: 2px 2px 0 var(--px-ink);
 }
+.hud-right .candies {
+  font-family: var(--font-num);
+  font-size: 12px;
+  color: #ff9cf0;
+  text-shadow: 2px 2px 0 var(--px-ink);
+  display: inline-block;
+}
+.hud-right .px-icon.candy {
+  width: 22px;
+  height: auto;
+  margin-left: 6px;
+}
+.hud-right .candies.bump {
+  animation: candy-bump 0.25s steps(3);
+}
+@keyframes candy-bump {
+  0% {
+    transform: scale(1.5);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
 
 /* 撿到補給時的浮動文字 */
 .float-text {
@@ -601,6 +624,12 @@ body::after {
   font-weight: normal;
   font-size: 16px;
   color: var(--px-orange);
+  text-shadow: 2px 2px 0 var(--px-ink);
+}
+.go-candy {
+  font-family: var(--font-num), var(--font-text);
+  font-size: 11px;
+  color: #ff9cf0;
   text-shadow: 2px 2px 0 var(--px-ink);
 }
 .go-best {

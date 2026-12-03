@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import type { Player } from '../entities/Player';
-import { ICON_BOLT, ICON_HEART, ICON_SKULL } from './pixelIcons';
+import { ICON_BOLT, ICON_CANDY, ICON_HEART, ICON_SKULL } from './pixelIcons';
 
 /** HTML 疊加層 HUD。只在數值變化時更新 DOM，避免每幀重排。 */
 export class Hud {
@@ -13,6 +13,7 @@ export class Hud {
   private readonly timeText: HTMLElement;
   private readonly levelText: HTMLElement;
   private readonly killText: HTMLElement;
+  private readonly candyText: HTMLElement;
 
   private readonly waveEl: HTMLElement;
   private waveShown = false;
@@ -48,7 +49,7 @@ export class Hud {
     el.addEventListener('animationend', () => el.remove(), { once: true });
   }
 
-  private last = { hp: -1, maxHp: -1, en: -1, maxEn: -1, exhausted: false, sec: -1, level: -1, kills: -1, xp: -1 };
+  private last = { hp: -1, maxHp: -1, en: -1, maxEn: -1, exhausted: false, sec: -1, level: -1, kills: -1, candies: -1, xp: -1 };
 
   constructor(root: HTMLElement) {
     root.insertAdjacentHTML(
@@ -66,7 +67,7 @@ export class Hud {
               <div class="xp-bar"><div class="xp-fill"></div></div>
             </div>
           </div>
-          <div class="hud-right px-box">${ICON_SKULL}<span class="kills">0</span></div>
+          <div class="hud-right px-box">${ICON_SKULL}<span class="kills">0</span>${ICON_CANDY}<span class="candies">0</span></div>
         </div>
       </div>
       <div id="wave-warning"><div class="wave-text px-title">!! 屍潮來襲 !!</div></div>
@@ -86,9 +87,10 @@ export class Hud {
     this.timeText = q('#hud .time');
     this.levelText = q('#hud .level');
     this.killText = q('#hud .kills');
+    this.candyText = q('#hud .candies');
   }
 
-  update(p: Player, timeSec: number, kills: number, level: number, xpFrac: number): void {
+  update(p: Player, timeSec: number, kills: number, candies: number, level: number, xpFrac: number): void {
     const L = this.last;
     const hp = Math.ceil(p.hp);
     if (hp !== L.hp || p.maxHp !== L.maxHp) {
@@ -129,6 +131,17 @@ export class Hud {
     if (kills !== L.kills) {
       L.kills = kills;
       this.killText.textContent = String(kills);
+    }
+    if (candies !== L.candies) {
+      // 數字變多時跳一下（重新觸發 CSS 動畫）
+      const bump = candies > L.candies && L.candies >= 0;
+      L.candies = candies;
+      this.candyText.textContent = String(candies);
+      if (bump) {
+        this.candyText.classList.remove('bump');
+        void this.candyText.offsetWidth;
+        this.candyText.classList.add('bump');
+      }
     }
     const xp = Math.round(xpFrac * 200) / 200;
     if (xp !== L.xp) {

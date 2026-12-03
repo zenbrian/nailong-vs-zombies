@@ -4,8 +4,8 @@ import { Loop } from './Loop';
 import { Player } from '../entities/Player';
 import { ParticleSystem } from '../entities/ParticleSystem';
 import { ProjectileSystem } from '../entities/ProjectileSystem';
-import { CHASE, EnemySystem, WANDER } from '../entities/EnemySystem';
-import { ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
+import { CHASE, EnemySystem, TANK, WANDER } from '../entities/EnemySystem';
+import { CANDY, ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
 import type { PlayerModel } from '../entities/PlayerModel';
 import type { ZombieModelSet } from '../entities/ZombieModels';
 import { MilkShot } from '../weapons/MilkShot';
@@ -29,6 +29,8 @@ import { DebugPanel } from '../ui/DebugPanel';
 export type GameState = 'playing' | 'paused' | 'levelup' | 'gameover';
 
 const BEST_KEY = 'nailong-vs-zombies.bestTime';
+/** 奶糖存款（遊戲貨幣，之後給商店用） */
+const CANDY_KEY = 'nailong-vs-zombies.candyBank';
 
 /** 最佳紀錄存在瀏覽器裡；無痕模式等情況存取失敗就當作沒有紀錄 */
 function loadBest(): number {
@@ -47,6 +49,22 @@ function saveBest(sec: number): void {
   }
 }
 
+function loadCandyBank(): number {
+  try {
+    return Math.max(0, Math.floor(Number(localStorage.getItem(CANDY_KEY)) || 0));
+  } catch {
+    return 0;
+  }
+}
+
+function saveCandyBank(n: number): void {
+  try {
+    localStorage.setItem(CANDY_KEY, String(n));
+  } catch {
+    // 存不了就算了
+  }
+}
+
 function fmtTime(sec: number): string {
   const s = Math.floor(sec);
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -56,6 +74,8 @@ export class Game {
   state: GameState = 'playing';
   private time = 0;
   private kills = 0;
+  /** 這一局撿到的奶糖 */
+  private candies = 0;
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -294,7 +314,7 @@ export class Game {
         // 殺死直接拿經驗（坦克給比較多；「大胃王」有加成）
         this.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[en.kind[i]].xp * p.stats.xpMul);
         this.particles.death(en.x[i], en.z[i]);
-        this.pickups.onKill(en.x[i], en.z[i]);
+        this.pickups.onKill(en.x[i], en.z[i], en.kind[i] === TANK);
         en.remove(i);
       }
     }
@@ -392,6 +412,13 @@ export class Game {
   private onPickup = (t: PickupType): boolean => {
     const p = this.player;
     const c = CONFIG.pickup;
+    if (t === CANDY) {
+      // 奶糖：一律撿；加經驗（吃「大胃王」加成）＋存一顆貨幣
+      this.candies++;
+      this.progression.addXp(CONFIG.candy.xp * p.stats.xpMul);
+      this.particles.sparkle(p.x, 0.9, p.z, CONFIG.candy.wrapColorA);
+      return true;
+    }
     let gained: number;
     if (t === HEAL) {
       gained = Math.min(c.healAmount, p.maxHp - p.hp);
@@ -445,6 +472,8 @@ export class Game {
     const best = loadBest();
     const isNewBest = this.time > best;
     if (isNewBest) saveBest(this.time);
+    const bank = loadCandyBank() + this.candies;
+    saveCandyBank(bank);
 
     const lv = this.progression.level;
     this.gameOverOverlay.innerHTML =
@@ -455,7 +484,9 @@ export class Game {
       `<div><span>存活</span><b>${fmtTime(this.time)}</b></div>` +
       `<div><span>等級</span><b>${lv}</b></div>` +
       `<div><span>擊殺</span><b>${this.kills}</b></div>` +
+      `<div><span>奶糖</span><b>+${this.candies}</b></div>` +
       `</div>` +
+      `<div class="go-candy">奶糖存款 ${bank}</div>` +
       `<div class="go-best">BEST ${fmtTime(Math.max(best, this.time))}</div>` +
       `<button type="button" class="go-restart px-btn">▶ 再來一局</button>`;
     this.gameOverOverlay.classList.add('visible');
@@ -465,6 +496,7 @@ export class Game {
   restart(): void {
     this.time = 0;
     this.kills = 0;
+    this.candies = 0;
     this.player.reset();
     this.enemies.reset();
     this.projectiles.reset();
@@ -514,7 +546,7 @@ export class Game {
 
     this.renderer.render(this.scene, this.rig.camera);
 
-    this.hud.update(p, this.time, this.kills, this.progression.level, this.progression.xpFrac);
+    this.hud.update(p, this.time, this.kills, this.candies, this.progression.level, this.progression.xpFrac);
     this.hud.setWaveWarning(this.state === 'playing' && this.spawner.waveIncoming);
     this.debug.update(frameDt, this.renderer, () => {
       const c = this.chunks;
@@ -527,7 +559,7 @@ export class Game {
         `spawn chunk ${s.chunkSpawned} timed ${s.timedSpawned} wave ${s.waveSpawned}  next wave ${this.spawner.secondsToWave.toFixed(0)}s\n` +
         `culled ${s.culled}  despawned ${s.despawned}  full-skip ${s.skippedFull}\n` +
         `bullets ${this.projectiles.count}  xp ${this.progression.xp.toFixed(1)}/${this.progression.xpToNext()} (×${p.stats.xpMul.toFixed(2)})\n` +
-        `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}\n` +
+        `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}  candy ${this.pickups.countOf(CANDY)}  (run ${this.candies})\n` +
         `chunkMax ${this.diff.chunkMax.toFixed(1)}  perSec ${this.diff.perSec.toFixed(2)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}  runner ${Math.round(this.diff.runner * 100)}%  tanks ${Math.floor(this.diff.tanks)}\n` +
         `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
         `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [M] map ${c.isDebugVisual ? 'GREYBOX' : 'textured'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [L] level up  [P] pickups`
@@ -552,9 +584,10 @@ export class Game {
       if (e.code === 'KeyI') this.debugInvincible = !this.debugInvincible;
       if (e.code === 'KeyK') this.debugSpawnRing(50);
       if (e.code === 'KeyP') {
-        // 在奶蛙前方放一顆愛心、一顆閃電
+        // 在奶蛙前方放一顆愛心、一顆閃電、一撮奶糖
         this.pickups.spawn(HEAL, this.player.x - 2.5, this.player.z - 3);
         this.pickups.spawn(ENERGY, this.player.x + 2.5, this.player.z - 3);
+        this.pickups.spawnCandies(5, this.player.x, this.player.z - 4.5, 1.2);
       }
       if (e.code === 'KeyL' && this.state === 'playing') {
         this.progression.addXp(this.progression.xpToNext() - this.progression.xp);

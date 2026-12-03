@@ -1,26 +1,37 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import type { ChunkManager } from '../world/ChunkManager';
-import { boltGeometry, heartGeometry, outlineMaterial, toonMaterial } from '../world/toon';
+import {
+  boltGeometry,
+  candyGeometry,
+  heartGeometry,
+  outlineMaterial,
+  toonMaterial,
+  toonVertexColorMaterial,
+} from '../world/toon';
 import type { Player } from './Player';
 
 export const HEAL = 0;
 export const ENERGY = 1;
-export type PickupType = typeof HEAL | typeof ENERGY;
+export const CANDY = 2;
+export type PickupType = typeof HEAL | typeof ENERGY | typeof CANDY;
+const TYPES = 3;
 
 /**
- * 補給品：愛心（補血）與閃電（補能量），用卡通渲染（3 渲 2）呈現。
+ * 掉落物：愛心（補血）、閃電（補能量）、奶糖（經驗＋貨幣），用卡通渲染（3 渲 2）呈現。
  *
  * 生成：
- * - 新載入的區塊各擲一次骰子，有機率在區塊內放一個（同一區塊有冷卻）
- * - 殭屍死亡時有低機率掉落
+ * - 新載入的區塊各擲一次骰子，有機率在區塊內放愛心 / 閃電 / 奶糖各一個（同一區塊有冷卻）
+ * - 殭屍死亡時有低機率掉落；坦克必掉奶糖
  *
- * 拾取：進入拾取範圍就被吸過來。已經滿血 / 滿能量時不會撿，留在地上等需要時再撿。
+ * 拾取：進入拾取範圍就被吸過來。愛心、閃電在滿血 / 滿能量時不會撿，留在地上等需要時再撿；奶糖一律撿。
  *
- * 渲染：每種補給 3 個 InstancedMesh（本體、描邊、地面光圈），全部共 6 個 draw call。
+ * 上限：愛心＋閃電共用 pickup.max，奶糖另有 candy.max，奶糖再多也不會擠掉補給。
+ *
+ * 渲染：每種 3 個 InstancedMesh（本體、描邊、地面光圈），全部共 9 個 draw call。
  */
 export class PickupSystem {
-  readonly max = CONFIG.pickup.max;
+  readonly max = CONFIG.pickup.max + CONFIG.candy.max;
   count = 0;
 
   private readonly x: Float32Array;
@@ -31,6 +42,8 @@ export class PickupSystem {
   private readonly speed: Float32Array;
   private readonly magnet: Uint8Array;
   private readonly phase: Float32Array;
+  /** 各種類目前的數量 */
+  private readonly counts = [0, 0, 0];
 
   private readonly pending: number[] = [];
   private readonly lastSpawnAt = new Map<string, number>();
@@ -55,17 +68,31 @@ export class PickupSystem {
     this.phase = new Float32Array(n);
 
     const c = CONFIG.pickup;
-    const geos = [heartGeometry(c.size), boltGeometry(c.size)];
-    const colors = [c.healColor, c.energyColor];
+    const cd = CONFIG.candy;
+    const geos = [
+      heartGeometry(c.size),
+      boltGeometry(c.size),
+      candyGeometry(cd.size, {
+        X: cd.bodyColor,
+        H: cd.highlightColor,
+        A: cd.wrapColorA,
+        B: cd.wrapColorB,
+        a: cd.wrapEdgeColorA,
+        b: cd.wrapEdgeColorB,
+      }),
+    ];
+    const bodyMats = [toonMaterial(c.healColor), toonMaterial(c.energyColor), toonVertexColorMaterial()];
+    const ringColors = [c.healColor, c.energyColor, cd.wrapColorA];
+    const caps = [c.max, c.max, cd.max];
     const ringGeo = new THREE.RingGeometry(0.42, 0.62, 24).rotateX(-Math.PI / 2);
     const outlineMat = outlineMaterial(c.outlineColor);
-    for (let t = 0; t < 2; t++) {
-      const body = new THREE.InstancedMesh(geos[t], toonMaterial(colors[t]), n);
-      const outline = new THREE.InstancedMesh(geos[t], outlineMat, n);
+    for (let t = 0; t < TYPES; t++) {
+      const body = new THREE.InstancedMesh(geos[t], bodyMats[t], caps[t]);
+      const outline = new THREE.InstancedMesh(geos[t], outlineMat, caps[t]);
       const ring = new THREE.InstancedMesh(
         ringGeo,
-        new THREE.MeshBasicMaterial({ color: colors[t], transparent: true, opacity: 0.55, depthWrite: false }),
-        n,
+        new THREE.MeshBasicMaterial({ color: ringColors[t], transparent: true, opacity: 0.55, depthWrite: false }),
+        caps[t],
       );
       for (const m of [body, outline, ring]) {
         m.count = 0;
@@ -82,22 +109,26 @@ export class PickupSystem {
 
   reset(): void {
     this.count = 0;
+    this.counts.fill(0);
     this.pending.length = 0;
     this.lastSpawnAt.clear();
-    for (let t = 0; t < 2; t++) {
+    for (let t = 0; t < TYPES; t++) {
       this.bodies[t].count = this.outlines[t].count = this.rings[t].count = 0;
     }
   }
 
   countOf(t: PickupType): number {
-    let c = 0;
-    for (let i = 0; i < this.count; i++) if (this.type[i] === t) c++;
-    return c;
+    return this.counts[t];
   }
 
   spawn(t: PickupType, x: number, z: number): boolean {
-    if (this.count >= this.max) return false;
+    if (t === CANDY) {
+      if (this.counts[CANDY] >= CONFIG.candy.max) return false;
+    } else if (this.counts[HEAL] + this.counts[ENERGY] >= CONFIG.pickup.max) {
+      return false;
+    }
     const i = this.count++;
+    this.counts[t]++;
     this.x[i] = this.px[i] = x;
     this.z[i] = this.pz[i] = z;
     this.type[i] = t;
@@ -107,12 +138,41 @@ export class PickupSystem {
     return true;
   }
 
-  /** 殭屍死亡時呼叫：低機率掉落 */
-  onKill(x: number, z: number): void {
+  /** 在 (x, z) 周圍散開放 n 顆奶糖（避開建築）；回傳實際放了幾顆 */
+  spawnCandies(n: number, x: number, z: number, radius: number = CONFIG.candy.scatter): number {
+    let placed = 0;
+    for (let k = 0; k < n; k++) {
+      let cx = x;
+      let cz = z;
+      for (let r = 0; r < 4; r++) {
+        // 平均分在一圈上，再加一點亂數，看起來像噴出來的
+        const a = (k / n) * Math.PI * 2 + Math.random() * 0.8;
+        const d = radius * (0.45 + Math.random() * 0.55);
+        const tx = x + Math.sin(a) * d;
+        const tz = z + Math.cos(a) * d;
+        if (!this.chunks.isBlocked(tx, tz, 0.4)) {
+          cx = tx;
+          cz = tz;
+          break;
+        }
+      }
+      if (this.spawn(CANDY, cx, cz)) placed++;
+    }
+    return placed;
+  }
+
+  /** 殭屍死亡時呼叫：低機率掉補給；坦克必掉幾顆奶糖，其他殭屍低機率掉一顆 */
+  onKill(x: number, z: number, isTank: boolean): void {
     const c = CONFIG.pickup;
+    const cd = CONFIG.candy;
     const r = Math.random();
     if (r < c.killHealChance) this.spawn(HEAL, x, z);
     else if (r < c.killHealChance + c.killEnergyChance) this.spawn(ENERGY, x, z);
+    if (isTank) {
+      this.spawnCandies(cd.tankMin + Math.floor(Math.random() * (cd.tankMax - cd.tankMin + 1)), x, z);
+    } else if (Math.random() < cd.killChance) {
+      this.spawnCandies(1, x, z, 0.5);
+    }
   }
 
   /**
@@ -130,7 +190,7 @@ export class PickupSystem {
       this.px[i] = this.x[i];
       this.pz[i] = this.z[i];
       const t = this.type[i] as PickupType;
-      const useful = t === HEAL ? p.hp < p.maxHp : p.energy < p.maxEnergy;
+      const useful = t === HEAL ? p.hp < p.maxHp : t === ENERGY ? p.energy < p.maxEnergy : true;
       const dx = p.x - this.x[i];
       const dz = p.z - this.z[i];
       const d2 = dx * dx + dz * dz;
@@ -165,6 +225,7 @@ export class PickupSystem {
   private processChunks(time: number): void {
     if (this.pending.length === 0) return;
     const c = CONFIG.pickup;
+    const cd = CONFIG.candy;
     const size = CONFIG.world.chunkSize;
     for (let k = 0; k < this.pending.length; k += 2) {
       const cx = this.pending[k];
@@ -192,11 +253,13 @@ export class PickupSystem {
       };
       tryOne(HEAL, c.chunkHealChance);
       tryOne(ENERGY, c.chunkEnergyChance);
+      tryOne(CANDY, cd.chunkChance);
     }
     this.pending.length = 0;
   }
 
   private remove(i: number): void {
+    this.counts[this.type[i]]--;
     const l = --this.count;
     if (i === l) return;
     this.x[i] = this.x[l];
@@ -213,15 +276,17 @@ export class PickupSystem {
     this.animTime += frameDt;
     const time = this.animTime;
     const c = CONFIG.pickup;
+    const cd = CONFIG.candy;
     const d = this.dummy;
-    const idx = [0, 0];
+    const idx = [0, 0, 0];
     for (let i = 0; i < this.count; i++) {
       const t = this.type[i];
       const k = idx[t]++;
       const ph = this.phase[i];
+      const candy = t === CANDY;
       const x = this.px[i] + (this.x[i] - this.px[i]) * alpha;
       const z = this.pz[i] + (this.z[i] - this.pz[i]) * alpha;
-      const y = c.floatHeight + Math.sin(time * 3 + ph) * 0.12;
+      const y = (candy ? cd.floatHeight : c.floatHeight) + Math.sin(time * 3 + ph) * 0.12;
       // 繞垂直軸整圈旋轉（先往後仰，再繞世界的 Y 軸轉；模型有厚度，轉到側面也看得出形狀）
       const spin = time * c.spinSpeed + ph;
 
@@ -236,14 +301,14 @@ export class PickupSystem {
       d.updateMatrix();
       this.outlines[t].setMatrixAt(k, d.matrix);
 
-      const pulse = 1 + Math.sin(time * 4 + ph) * 0.12;
+      const pulse = (1 + Math.sin(time * 4 + ph) * 0.12) * (candy ? cd.ringScale : 1);
       d.position.set(x, 0.04, z);
       d.rotation.set(0, 0, 0);
       d.scale.setScalar(pulse);
       d.updateMatrix();
       this.rings[t].setMatrixAt(k, d.matrix);
     }
-    for (let t = 0; t < 2; t++) {
+    for (let t = 0; t < TYPES; t++) {
       for (const m of [this.bodies[t], this.outlines[t], this.rings[t]]) {
         m.count = idx[t];
         m.instanceMatrix.needsUpdate = true;
