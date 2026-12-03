@@ -176,6 +176,24 @@ export const CONFIG = {
     pickDelay: 0.35, // 卡片出現後多久才能點，避免搖桿手指誤觸
   },
 
+  /** 特殊升級：金卡（永久、每種一局只出現一次）與紅卡（限時） */
+  specialUpgrades: {
+    // 每次升級出現金卡的機率，依等級分段（取符合的最高一段；未到第一段不會出現）
+    goldChanceByLevel: [
+      { level: 5, chance: 0.01 },
+      { level: 10, chance: 0.05 },
+    ],
+    redChance: 0.3, // 沒出金卡時，出現紅卡的機率
+    redMinLevel: 2,
+    redDuration: 30, // 紅卡效果秒數
+    redBlinkAt: 5, // 剩幾秒時 HUD 圖示開始閃
+    // 吸血：每殺一隻回最大血量的比例；每秒最多回 maxPctPerSec（殺再快也不會無敵）
+    lifesteal: { healPct: 0.005, tankHealPct: 0.03, maxPctPerSec: 0.02 },
+    sniper: { intervalMul: 1 / 0.6, damageMul: 2.5, tracerLen: 1.8 }, // 狙擊：攻速 -40%、傷害 ×2.5
+    adrenaline: { damageTakenMul: 0.5 }, // 腎上腺素：奔跑不耗能量、受傷 -50%
+    berserk: { damageMul: 1.3, intervalMul: 1 / 1.8 }, // 狂暴：傷害 +30%、攻速 +80%
+  },
+
   enemy: {
     max: 400, // 場上數量上限
     size: 0.9,

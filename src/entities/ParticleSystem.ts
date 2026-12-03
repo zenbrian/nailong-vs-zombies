@@ -212,9 +212,9 @@ export class ParticleSystem {
   }
 
   /** 開槍：沿射擊方向的橘紅火焰（一閃即逝）＋一縷槍煙 */
-  muzzle(x: number, y: number, z: number, dirX: number, dirZ: number): void {
+  muzzle(x: number, y: number, z: number, dirX: number, dirZ: number, color: number = COLOR.fire): void {
     // 圖片中心往前推一點，讓火焰根部剛好接在槍口上
-    this.spawn(SPRITE.MUZZLE, x + dirX * 0.1, y, z + dirZ * 0.1, dirX * 0.01, 0, dirZ * 0.01, 0.055, 0.34, 0.42, COLOR.fire, {
+    this.spawn(SPRITE.MUZZLE, x + dirX * 0.1, y, z + dirZ * 0.1, dirX * 0.01, 0, dirZ * 0.01, 0.055, 0.34, 0.42, color, {
       align: true,
       glow: true,
       stretch: 1.9,

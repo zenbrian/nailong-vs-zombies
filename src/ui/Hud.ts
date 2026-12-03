@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import type { Player } from '../entities/Player';
 import { ICON_BOLT, ICON_CANDY, ICON_HEART, ICON_SKULL } from './pixelIcons';
+import { ALL_SPECIALS, type RedId, type Specials } from '../systems/Specials';
 
 /** HTML 疊加層 HUD。只在數值變化時更新 DOM，避免每幀重排。 */
 export class Hud {
@@ -39,7 +40,7 @@ export class Hud {
   }
 
   /** 浮動文字（例如撿到補給的 +25 HP），飄上去後自己消失 */
-  floatText(text: string, kind: 'hp' | 'en', screenX: number, screenY: number): void {
+  floatText(text: string, kind: 'hp' | 'en' | 'red', screenX: number, screenY: number): void {
     const el = document.createElement('div');
     el.className = `float-text ${kind}`;
     el.textContent = text;
@@ -48,6 +49,59 @@ export class Hud {
     document.body.appendChild(el);
     el.addEventListener('animationend', () => el.remove(), { once: true });
   }
+
+  /** 吸血回血：血條閃一下綠光（殺很快時最多每 0.15 秒觸發一次，不每隻都重排） */
+  private lastStealFlash = 0;
+  lifestealFlash(): void {
+    const now = performance.now();
+    if (now - this.lastStealFlash < 150) return;
+    this.lastStealFlash = now;
+    this.hpStat.classList.remove('steal');
+    void this.hpStat.offsetWidth;
+    this.hpStat.classList.add('steal');
+  }
+
+  /** 特殊卡效果列：金卡一直顯示，紅卡顯示倒數條 */
+  private readonly buffsEl: HTMLElement;
+  private readonly buffEls = new Map<string, { el: HTMLElement; fill: HTMLElement | null }>();
+  private buffKey = '';
+  private lastRunFree = false;
+
+  updateSpecials(fx: Specials): void {
+    const su = CONFIG.specialUpgrades;
+    // 有哪些圖示：只在組合改變時重建 DOM
+    const key = ALL_SPECIALS.filter((d) => fx.has(d.id)).map((d) => d.id).join(',');
+    if (key !== this.buffKey) {
+      this.buffKey = key;
+      this.buffsEl.innerHTML = '';
+      this.buffEls.clear();
+      for (const d of ALL_SPECIALS) {
+        if (!fx.has(d.id)) continue;
+        const el = document.createElement('div');
+        el.className = `buff ${d.tier}`;
+        el.title = d.name;
+        el.innerHTML = `<span class="buff-icon">${d.icon}</span>` + (d.tier === 'red' ? '<div class="buff-bar"><div class="buff-fill"></div></div>' : '');
+        this.buffsEl.appendChild(el);
+        this.buffEls.set(d.id, { el, fill: el.querySelector<HTMLElement>('.buff-fill') });
+      }
+      this.buffsEl.classList.toggle('empty', key === '');
+    }
+    for (const id of ['adrenaline', 'berserk'] as RedId[]) {
+      const b = this.buffEls.get(id);
+      if (!b || !b.fill) continue;
+      const t = fx.timers[id];
+      b.fill.style.transform = `scaleX(${t / su.redDuration})`;
+      b.el.classList.toggle('ending', t <= su.redBlinkAt);
+    }
+    const runFree = fx.has('adrenaline');
+    if (runFree !== this.lastRunFree) {
+      this.lastRunFree = runFree;
+      this.enBar.classList.toggle('free', runFree);
+      this.last.en = -1; // 強制重畫能量數字
+    }
+  }
+
+  private readonly hpStat: HTMLElement;
 
   private last = { hp: -1, maxHp: -1, en: -1, maxEn: -1, exhausted: false, sec: -1, level: -1, kills: -1, candies: -1, xp: -1 };
 
@@ -59,6 +113,7 @@ export class Hud {
           <div class="hud-left px-box">
             <div class="stat hp">${ICON_HEART}<div class="bar"><div class="fill"></div></div><span class="num"></span></div>
             <div class="stat en">${ICON_BOLT}<div class="bar"><div class="fill"></div></div><span class="num"></span></div>
+            <div class="hud-buffs empty"></div>
           </div>
           <div class="hud-center">
             <div class="time px-title">00:00</div>
@@ -78,6 +133,8 @@ export class Hud {
     this.lowHpEl = root.querySelector<HTMLElement>('#lowhp-vignette')!;
     this.waveEl = root.querySelector<HTMLElement>('#wave-warning')!;
     const q = (sel: string) => root.querySelector<HTMLElement>(sel)!;
+    this.hpStat = q('#hud .hp');
+    this.buffsEl = q('#hud .hud-buffs');
     this.hpFill = q('#hud .hp .fill');
     this.hpText = q('#hud .hp .num');
     this.enBar = q('#hud .en');
@@ -111,7 +168,7 @@ export class Hud {
       L.en = en;
       L.maxEn = p.maxEnergy;
       this.enFill.style.transform = `scaleX(${p.energy / p.maxEnergy})`;
-      this.enText.textContent = `${Math.floor(p.energy)}/${p.maxEnergy}`;
+      this.enText.textContent = p.stats.runFree ? '∞' : `${Math.floor(p.energy)}/${p.maxEnergy}`;
     }
     if (p.exhausted !== L.exhausted) {
       L.exhausted = p.exhausted;

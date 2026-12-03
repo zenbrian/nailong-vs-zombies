@@ -46,7 +46,17 @@ export class LevelUpModal {
       const card = document.createElement('button');
       card.className = 'lu-card px-box locked';
       card.type = 'button';
-      if (c.kind === 'heal') {
+      if (c.kind === 'special') {
+        // 金卡（永久）／紅卡（限時）：外框顏色不同，上方加標籤
+        const gold = c.def.tier === 'gold';
+        card.classList.add(c.def.tier);
+        const tag = gold ? '永久' : `限時 ${CONFIG.specialUpgrades.redDuration} 秒`;
+        card.innerHTML =
+          `<div class="lu-tag">${tag}</div>` +
+          `<div class="lu-icon">${c.def.icon}</div><div class="lu-name">${c.def.name}</div>` +
+          `<div class="lu-lv"><span class="lu-cat">${gold ? '傳說' : '限時'}</span></div>` +
+          `<div class="lu-desc">${c.def.desc}</div>`;
+      } else if (c.kind === 'heal') {
         card.innerHTML =
           `<div class="lu-icon">🍼</div><div class="lu-name">喝口奶</div>` +
           `<div class="lu-lv">能力已全滿</div><div class="lu-desc">回復 ${c.amount} 血</div>`;

@@ -3,6 +3,7 @@ import type { Player } from '../entities/Player';
 import type { MilkShot } from '../weapons/MilkShot';
 import type { OrbitShield } from '../weapons/OrbitShield';
 import type { Shockwave } from '../weapons/Shockwave';
+import type { Specials } from './Specials';
 
 export type AbilityId =
   | 'dmg'
@@ -102,11 +103,21 @@ export function createLevels(): AbilityLevels {
  * 從「基礎值 + 各能力等級」重算所有執行期數值。
  * 每次都從 CONFIG 重算（而不是在現值上疊加），所以不會累積誤差，也方便之後做存檔 / 重來。
  */
-export function recomputeStats(L: AbilityLevels, t: StatTargets): void {
+export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): void {
+  const su = CONFIG.specialUpgrades;
   const ms = CONFIG.milkShot;
   const s = t.milkShot.stats;
+  // 順序：基礎值 → 普通卡等級 → 金卡倍率 → 紅卡倍率
   s.damage = ms.damage * (1 + 0.25 * L.dmg);
   s.interval = ms.interval / (1 + 0.15 * L.rate);
+  if (fx.has('sniper')) {
+    s.damage *= su.sniper.damageMul;
+    s.interval *= su.sniper.intervalMul;
+  }
+  if (fx.has('berserk')) {
+    s.damage *= su.berserk.damageMul;
+    s.interval *= su.berserk.intervalMul;
+  }
   s.shots = 1 + L.multi;
   s.pierce = L.pierce;
 
@@ -134,4 +145,8 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets): void {
   p.stats.runSpeed = pc.runSpeed * (1 + 0.08 * L.speed);
   p.stats.pickupRange = CONFIG.pickup.pickupRange * (1 + 0.3 * L.pickup);
   p.stats.xpMul = 1 + XP_BONUS_PER_LEVEL * L.pickup;
+  // 腎上腺素：奔跑不耗能量、減傷
+  const adrenaline = fx.has('adrenaline');
+  p.stats.runFree = adrenaline;
+  p.stats.damageTakenMul = adrenaline ? su.adrenaline.damageTakenMul : 1;
 }

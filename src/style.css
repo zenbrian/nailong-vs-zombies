@@ -15,6 +15,7 @@
   --px-teal: #3ff2e0; /* 標題字 */
   --px-orange: #ffa53a; /* 數字 */
   --px-gold: #ffd23f;
+  --px-red: #ff3b4f; /* 紅卡 */
   --px-white: #f3e8ff;
   --hp: #ff4f8b;
   --en: #ffd23f;
@@ -336,6 +337,75 @@ body::after {
 .stat.en.exhausted {
   animation: blink 0.5s steps(2, start) infinite;
 }
+/* 腎上腺素：能量條變紅、數字顯示 ∞ */
+.stat.en.free .fill {
+  background: linear-gradient(to bottom, #ffb3bb 0 30%, var(--px-red) 30%);
+}
+.stat.en.free .num {
+  color: var(--px-red);
+  font-size: 12px;
+}
+/* 吸血：血條閃一下綠光 */
+.stat.hp.steal .bar {
+  animation: steal-flash 0.3s steps(3) both;
+}
+@keyframes steal-flash {
+  0% {
+    box-shadow: 0 0 0 2px #6dff8a, 0 0 10px 2px rgba(109, 255, 138, 0.8);
+  }
+  100% {
+    box-shadow: 0 0 0 2px var(--px-ink);
+  }
+}
+
+/* 特殊卡效果列（血量／能量下方） */
+.hud-buffs {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+.hud-buffs.empty {
+  display: none;
+}
+.buff {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 3px 3px;
+  background: rgba(26, 5, 38, 0.7);
+  box-shadow: 0 0 0 2px var(--buff-c);
+  animation: buff-in 0.25s steps(3) both;
+}
+.buff.gold {
+  --buff-c: var(--px-gold);
+}
+.buff.red {
+  --buff-c: var(--px-red);
+}
+.buff-icon {
+  font-size: 15px;
+  line-height: 1;
+}
+.buff-bar {
+  width: 22px;
+  height: 3px;
+  background: var(--bar-bg);
+}
+.buff-fill {
+  height: 100%;
+  background: var(--px-red);
+  transform-origin: left;
+}
+.buff.ending {
+  animation: blink 0.4s steps(2, start) infinite;
+}
+@keyframes buff-in {
+  from {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
 
 /* 中上：時間（大標題字）+ 等級與經驗條 */
 .hud-center {
@@ -433,6 +503,11 @@ body::after {
 }
 .float-text.en {
   color: var(--en);
+}
+.float-text.red {
+  font-family: var(--font-num), var(--font-text);
+  font-size: 14px;
+  color: var(--px-red);
 }
 @keyframes float-up {
   0% {
@@ -747,6 +822,92 @@ body::after {
   margin-top: 10px;
   font-size: 14px;
   line-height: 1.45;
+}
+/* ── 特殊卡：金（永久）／紅（限時） ── */
+.lu-card.gold,
+.lu-card.red {
+  --sp: var(--px-gold);
+  --sp-glow: rgba(255, 210, 63, 0.45);
+  box-shadow:
+    0 -3px 0 0 var(--sp),
+    0 3px 0 0 var(--sp),
+    -3px 0 0 0 var(--sp),
+    3px 0 0 0 var(--sp),
+    0 -6px 0 0 var(--px-ink),
+    0 6px 0 0 var(--px-ink),
+    -6px 0 0 0 var(--px-ink),
+    6px 0 0 0 var(--px-ink),
+    0 0 26px 8px var(--sp-glow);
+  /* 比普通卡晚一點進場，再接著發光 */
+  animation:
+    card-in 0.2s steps(4) 0.18s both,
+    sp-glow 1.4s ease-in-out 0.4s infinite;
+}
+.lu-card.gold {
+  background: linear-gradient(to bottom, rgba(110, 70, 10, 0.92), var(--px-panel));
+}
+.lu-card.red {
+  --sp: var(--px-red);
+  --sp-glow: rgba(255, 59, 79, 0.5);
+  background: linear-gradient(to bottom, rgba(110, 12, 30, 0.92), var(--px-panel));
+  animation:
+    card-in 0.2s steps(4) 0.18s both,
+    sp-glow 0.8s ease-in-out 0.4s infinite;
+}
+@keyframes sp-glow {
+  50% {
+    filter: brightness(1.18);
+  }
+}
+@media (hover: hover) {
+  .lu-card.gold:hover,
+  .lu-card.red:hover {
+    background: var(--px-panel-hi);
+    box-shadow:
+      0 -3px 0 0 var(--sp),
+      0 3px 0 0 var(--sp),
+      -3px 0 0 0 var(--sp),
+      3px 0 0 0 var(--sp),
+      0 -6px 0 0 var(--px-ink),
+      0 6px 0 0 var(--px-ink),
+      -6px 0 0 0 var(--px-ink),
+      6px 0 0 0 var(--px-ink),
+      0 0 34px 12px var(--sp-glow);
+  }
+}
+.lu-card.gold .lu-name {
+  color: var(--px-gold);
+}
+.lu-card.red .lu-name {
+  color: var(--px-red);
+}
+.lu-card.gold .lu-cat {
+  background: var(--px-gold);
+}
+.lu-card.red .lu-cat {
+  background: var(--px-red);
+  color: var(--px-white);
+}
+.lu-tag {
+  position: absolute;
+  top: -15px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--px-ink);
+  background: var(--sp);
+  box-shadow: 0 0 0 2px var(--px-ink);
+}
+.lu-card.red .lu-tag {
+  color: var(--px-white);
+}
+.lu-card.gold .lu-key {
+  color: var(--px-gold);
+}
+.lu-card.red .lu-key {
+  color: var(--px-red);
 }
 .lu-key {
   position: absolute;

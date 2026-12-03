@@ -64,6 +64,8 @@ export class Player {
     regenIdlePerSec: CONFIG.energy.regenIdlePerSec as number,
     pickupRange: CONFIG.pickup.pickupRange as number,
     xpMul: 1, // 擊殺經驗倍率（「大胃王」能力）
+    runFree: false, // 奔跑不耗能量（紅卡「腎上腺素」）
+    damageTakenMul: 1, // 受到傷害倍率（紅卡「腎上腺素」）
   };
 
   // ── 畫面 ──
@@ -189,13 +191,17 @@ export class Player {
 
     this.moving = intent.active;
 
-    // 力竭解除
-    if (this.exhausted && this.energy >= this.maxEnergy * e.exhaustRecoverRatio) this.exhausted = false;
+    // 力竭解除（腎上腺素生效時直接解除）
+    if (this.exhausted && (s.runFree || this.energy >= this.maxEnergy * e.exhaustRecoverRatio)) this.exhausted = false;
 
-    this.running = this.moving && intent.run && !this.exhausted && this.energy > 0;
+    this.running = this.moving && intent.run && !this.exhausted && (s.runFree || this.energy > 0);
 
     // 能量
-    if (this.running) {
+    if (this.running && s.runFree) {
+      // 腎上腺素：跑步不扣能量，也照常回復
+      this.regenTimer += dt;
+      if (this.regenTimer >= e.regenDelay) this.energy = Math.min(this.maxEnergy, this.energy + s.regenWalkPerSec * dt);
+    } else if (this.running) {
       this.energy -= s.runCostPerSec * dt;
       this.regenTimer = 0;
       if (this.energy <= 0) {
@@ -248,6 +254,7 @@ export class Player {
   /** 殭屍接觸時呼叫 */
   takeDamage(amount: number): void {
     if (this.godMode || this.invulnTimer > 0 || this.hp <= 0) return;
+    amount *= this.stats.damageTakenMul;
     this.hp = clamp(this.hp - amount, 0, this.maxHp);
     this.invulnTimer = CONFIG.player.invulnTime;
     this.onHurt?.(amount);

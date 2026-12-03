@@ -1,8 +1,12 @@
 import { CONFIG } from '../config';
 import { ABILITIES, createLevels, recomputeStats, type AbilityDef, type AbilityLevels, type StatTargets } from './Abilities';
+import { Specials, type SpecialDef } from './Specials';
 
-/** 一張升級卡片：某個能力，或能力全滿後的「回血」 */
-export type Choice = { kind: 'ability'; def: AbilityDef; nextLevel: number } | { kind: 'heal'; amount: number };
+/** 一張升級卡片：某個能力、能力全滿後的「回血」，或金卡／紅卡 */
+export type Choice =
+  | { kind: 'ability'; def: AbilityDef; nextLevel: number }
+  | { kind: 'heal'; amount: number }
+  | { kind: 'special'; def: SpecialDef };
 
 /** 經驗、等級、能力等級。一次撿到很多經驗時會累積多次待選的升級。 */
 export class Progression {
@@ -10,8 +14,11 @@ export class Progression {
   level = 1;
   pending = 0; // 還沒選的升級次數
   readonly levels: AbilityLevels = createLevels();
+  /** 金卡、紅卡 */
+  readonly specials = new Specials();
 
   reset(): void {
+    this.specials.reset();
     this.xp = 0;
     this.level = 1;
     this.pending = 0;
@@ -57,15 +64,22 @@ export class Progression {
     const n = CONFIG.progression.choices;
     const out: Choice[] = pool.slice(0, n).map((def) => ({ kind: 'ability', def, nextLevel: this.levels[def.id] + 1 }));
     while (out.length < n) out.push({ kind: 'heal', amount: CONFIG.progression.healCardAmount });
+    // 特殊卡：擲骰決定要不要把最後一張換掉（一次最多一張）
+    const levelShown = this.level - this.pending + 1;
+    const sp = this.specials.roll(levelShown);
+    if (sp) out[n - 1] = { kind: 'special', def: sp };
     return out;
   }
 
   apply(choice: Choice, targets: StatTargets): void {
     if (choice.kind === 'heal') {
       targets.player.hp = Math.min(targets.player.maxHp, targets.player.hp + choice.amount);
+    } else if (choice.kind === 'special') {
+      this.specials.take(choice.def);
+      recomputeStats(this.levels, targets, this.specials);
     } else {
       this.levels[choice.def.id]++;
-      recomputeStats(this.levels, targets);
+      recomputeStats(this.levels, targets, this.specials);
       choice.def.onPick?.(targets);
     }
     this.pending = Math.max(0, this.pending - 1);

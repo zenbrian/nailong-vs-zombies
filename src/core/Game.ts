@@ -29,6 +29,8 @@ import { DebugPanel } from '../ui/DebugPanel';
 export type GameState = 'playing' | 'paused' | 'levelup' | 'gameover';
 
 const BEST_KEY = 'nailong-vs-zombies.bestTime';
+/** 狂暴時的槍口火光顏色 */
+const BERSERK_MUZZLE = 0xff6a5a;
 /** 奶糖存款（遊戲貨幣，之後給商店用） */
 const CANDY_KEY = 'nailong-vs-zombies.candyBank';
 
@@ -271,7 +273,14 @@ export class Game {
     p.setAim(firing, aimX, aimZ);
     this.firingNow = firing;
 
-    // 3. 移動
+    // 3. 紅卡倒數（只在遊戲進行中扣時間）；有效果結束就重算數值
+    const fx = this.progression.specials;
+    if (fx.update(dt)) {
+      recomputeStats(this.progression.levels, this.statTargets, fx);
+      this.applySpecialVisuals();
+    }
+
+    // 移動
     p.godMode = this.debugInvincible;
     p.update(dt, this.intent, this.chunks);
     // 區塊載入屬於遊戲邏輯（會觸發刷怪），放在邏輯步裡，不依賴畫面是否有在畫
@@ -304,18 +313,31 @@ export class Game {
     if (this.milkShot.update(dt, firing, fromX, fromZ, aimX, aimZ, this.projectiles, offset)) {
       p.onShot();
       const off = offset ?? CONFIG.milkShot.spawnOffset;
-      this.particles.muzzle(fromX + aimX * off, this.projectiles.y, fromZ + aimZ * off, aimX, aimZ);
+      const flame = fx.has('berserk') ? BERSERK_MUZZLE : undefined;
+      this.particles.muzzle(fromX + aimX * off, this.projectiles.y, fromZ + aimZ * off, aimX, aimZ, flame);
     }
 
     // 6. 死亡與清除（統一在這裡刪除，前面的編號才穩定）
+    const ls = fx.has('lifesteal') ? CONFIG.specialUpgrades.lifesteal : null;
+    let stolen = 0;
     for (let i = en.count - 1; i >= 0; i--) {
       if (en.hp[i] <= 0) {
         this.kills++;
+        // 金卡「吸血」：回復最大血量的一定比例（坦克比較多）
+        if (ls) stolen += en.kind[i] === TANK ? ls.tankHealPct : ls.healPct;
         // 殺死直接拿經驗（坦克給比較多；「大胃王」有加成）
         this.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[en.kind[i]].xp * p.stats.xpMul);
         this.particles.death(en.x[i], en.z[i]);
         this.pickups.onKill(en.x[i], en.z[i], en.kind[i] === TANK);
         en.remove(i);
+      }
+    }
+    // 每秒有回血上限（滿血時不扣額度）
+    if (stolen > 0 && p.hp > 0 && p.hp < p.maxHp) {
+      const got = fx.steal(stolen);
+      if (got > 0) {
+        p.hp = Math.min(p.maxHp, p.hp + p.maxHp * got);
+        this.hud.lifestealFlash();
       }
     }
     this.spawner.despawnFar(p);
@@ -456,6 +478,16 @@ export class Game {
 
   private onPickAbility = (c: Choice): void => {
     this.progression.apply(c, this.statTargets);
+    if (c.kind === 'special') {
+      this.applySpecialVisuals();
+      const p = this.player;
+      this.particles.sparkle(p.x, 1.0, p.z, c.def.tier === 'gold' ? 0xffd23f : 0xff3b4f);
+      if (c.def.tier === 'red') {
+        this.rig.toScreen(p.x, 2.2, p.z, this.screenPt);
+        const sec = CONFIG.specialUpgrades.redDuration;
+        this.hud.floatText(`${c.def.name} ${sec}s`, 'red', this.screenPt.x, this.screenPt.y);
+      }
+    }
     if (this.progression.pending > 0) {
       this.openLevelUp(); // 連續升級：依序再選
     } else {
@@ -505,7 +537,8 @@ export class Game {
     this.milkShot.reset();
     this.shockwave.reset();
     this.progression.reset();
-    recomputeStats(this.progression.levels, this.statTargets);
+    recomputeStats(this.progression.levels, this.statTargets, this.progression.specials);
+    this.applySpecialVisuals();
     this.spawner.reset();
     this.chunks.reset();
     this.rig.snap(this.player.x, this.player.z);
@@ -547,11 +580,13 @@ export class Game {
     this.renderer.render(this.scene, this.rig.camera);
 
     this.hud.update(p, this.time, this.kills, this.candies, this.progression.level, this.progression.xpFrac);
+    this.hud.updateSpecials(this.progression.specials);
     this.hud.setWaveWarning(this.state === 'playing' && this.spawner.waveIncoming);
     this.debug.update(frameDt, this.renderer, () => {
       const c = this.chunks;
       const en = this.enemies;
       const s = this.spawner.stats;
+      const fx = this.progression.specials;
       return (
         `state ${this.state}  pos ${p.x.toFixed(1)}, ${p.z.toFixed(1)}  hp ${p.hp.toFixed(0)}\n` +
         `move ${p.running ? 'RUN' : p.moving ? 'walk' : 'idle'}${p.exhausted ? ' (exhausted)' : ''}  energy ${p.energy.toFixed(1)}\n` +
@@ -562,7 +597,8 @@ export class Game {
         `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}  candy ${this.pickups.countOf(CANDY)}  (run ${this.candies})\n` +
         `chunkMax ${this.diff.chunkMax.toFixed(1)}  perSec ${this.diff.perSec.toFixed(2)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}  runner ${Math.round(this.diff.runner * 100)}%  tanks ${Math.floor(this.diff.tanks)}\n` +
         `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
-        `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [M] map ${c.isDebugVisual ? 'GREYBOX' : 'textured'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [L] level up  [P] pickups`
+        `gold ${fx.ownedGold.join(',') || '-'}  adrenaline ${fx.timers.adrenaline.toFixed(1)}s  berserk ${fx.timers.berserk.toFixed(1)}s  shot ${this.milkShot.stats.damage.toFixed(1)}dmg / ${this.milkShot.stats.interval.toFixed(3)}s${fx.force ? `  next: ${fx.force}` : ''}\n` +
+        `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [M] map ${c.isDebugVisual ? 'GREYBOX' : 'textured'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [L] level up  [P] pickups  [G]/[R] next gold/red`
       );
     });
   };
@@ -589,10 +625,23 @@ export class Game {
         this.pickups.spawn(ENERGY, this.player.x + 2.5, this.player.z - 3);
         this.pickups.spawnCandies(5, this.player.x, this.player.z - 4.5, 1.2);
       }
+      // 下一次升級保證出現金卡／紅卡
+      if (e.code === 'KeyG') this.progression.specials.force = 'gold';
+      if (e.code === 'KeyR') this.progression.specials.force = 'red';
       if (e.code === 'KeyL' && this.state === 'playing') {
         this.progression.addXp(this.progression.xpToNext() - this.progression.xp);
       }
     });
+  }
+
+  /** 特殊卡的外觀：狙擊拉長曳光、狂暴把曳光染紅 */
+  private applySpecialVisuals(): void {
+    const fx = this.progression.specials;
+    const pr = this.projectiles;
+    pr.tracerLen = fx.has('sniper') ? CONFIG.specialUpgrades.sniper.tracerLen : 1;
+    const red = fx.has('berserk');
+    pr.tintG = red ? 0.45 : 1;
+    pr.tintB = red ? 0.4 : 1;
   }
 
   /** 壓力測試：在奶蛙周圍一圈生出 n 隻追擊中的殭屍 */

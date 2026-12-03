@@ -27,6 +27,10 @@ export class ProjectileSystem {
   private readonly sprites: SpriteBatch;
   /** 子彈飛行高度（拿槍時改成槍口高度） */
   y: number = CONFIG.milkShot.height;
+  /** 曳光長度倍率與顏色（金卡「狙擊」拉長、紅卡「狂暴」偏紅；全部子彈共用） */
+  tracerLen = 1;
+  tintG = 1;
+  tintB = 1;
 
   constructor(scene: THREE.Scene) {
     const n = this.max;
@@ -104,12 +108,12 @@ export class ProjectileSystem {
   render(alpha: number): void {
     const c = CONFIG.projectile;
     const h = c.spriteSize;
-    const w = h * c.spriteStretch;
+    const w = h * c.spriteStretch * this.tracerLen;
     for (let i = 0; i < this.count; i++) {
       const rx = this.px[i] + (this.x[i] - this.px[i]) * alpha;
       const rz = this.pz[i] + (this.z[i] - this.pz[i]) * alpha;
       // 曳光彈：沿速度方向轉、拉出光尾
-      this.sprites.set(i, rx, this.y, rz, w, h, 0, SPRITE.TRACER, true, this.vx[i], 0, this.vz[i], 1, 1, 1, 1);
+      this.sprites.set(i, rx, this.y, rz, w, h, 0, SPRITE.TRACER, true, this.vx[i], 0, this.vz[i], 1, this.tintG, this.tintB, 1);
     }
     this.sprites.commit(this.count);
   }
