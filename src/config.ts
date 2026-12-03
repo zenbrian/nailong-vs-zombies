@@ -200,6 +200,7 @@ export const CONFIG = {
       { level: 10, chance: 0.06 },
       { level: 20, chance: 0.1 }, // 最高 10%
     ],
+    goldOwnedMul: 0.5, // 已經有金卡後，之後出現金卡的機率 ×0.5（有幾張都只減半一次）
     redChance: 0.4, // 沒出金卡時，出現紅卡的機率
     redMinLevel: 2,
     redDuration: 30, // 紅卡效果秒數

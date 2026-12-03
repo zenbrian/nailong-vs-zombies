@@ -124,7 +124,9 @@ export class Specials {
     this.force = null;
     // 只排除已經拿到的金卡：出現了沒選，之後還有機會再出現
     const goldPool = GOLD_SPECIALS.filter((d) => !this.owned.has(d.id as GoldId));
-    const wantGold = force === 'gold' || (force === null && Math.random() < goldChanceAt(level));
+    // 已經拿過金卡：之後出現機率減半
+    const goldChance = goldChanceAt(level) * (this.owned.size > 0 ? su.goldOwnedMul : 1);
+    const wantGold = force === 'gold' || (force === null && Math.random() < goldChance);
     if (wantGold && goldPool.length > 0) return pickRandom(goldPool);
     const wantRed = force === 'red' || (force === null && level >= su.redMinLevel && Math.random() < su.redChance);
     return wantRed ? pickRandom(RED_SPECIALS) : null;
