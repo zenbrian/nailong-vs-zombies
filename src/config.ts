@@ -202,7 +202,8 @@ export const CONFIG = {
     berserk: { damageMul: 1.3, intervalMul: 1 / 1.8 }, // 狂暴：傷害 +30%、攻速 +80%
     // 奶粉！：粉色奶蛙夥伴，主武器狀態跟奶蛙相同、傷害打折；不會受傷，殭屍不會追它
     buddy: {
-      damageMul: 0.3, // 傷害是奶蛙的幾倍
+      damageMul: 0.25, // 傷害是奶蛙的幾倍（v0.18 由 0.3 削弱）
+      intervalMul: 1.5, // 開火間隔是奶蛙的幾倍：1.5 = 射速只有奶蛙的 2/3（v0.18 削弱）
       aimRange: 9, // 自動瞄準範圍
       retargetEvery: 0.2, // 每隔幾秒重新找最近的殭屍
       slotBack: 1.3, // 跟在奶蛙後方多遠

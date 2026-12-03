@@ -81,10 +81,10 @@ export class Buddy {
     const c = CONFIG.specialUpgrades.buddy;
     const b = this.body;
 
-    // 主武器：跟奶蛙一樣（含所有普通卡、狙擊、狂暴），只有傷害打折
+    // 主武器：跟奶蛙一樣（含所有普通卡、狙擊、狂暴），只有傷害、射速打折
     const src = playerGun.stats;
     const s = this.gun.stats;
-    s.interval = src.interval;
+    s.interval = src.interval * c.intervalMul;
     s.speed = src.speed;
     s.life = src.life;
     s.shots = src.shots;

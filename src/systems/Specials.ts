@@ -46,7 +46,7 @@ export const GOLD_SPECIALS: readonly SpecialDef[] = [
     tier: 'gold',
     name: '奶粉！',
     icon: '💗',
-    desc: `召喚粉色奶蛙夥伴，自動瞄準幫你打殭屍（主武器跟你一樣，傷害 ${pct(su.buddy.damageMul)}）`,
+    desc: `召喚粉色奶蛙夥伴，自動瞄準幫你打殭屍（主武器跟你一樣，傷害 ${pct(su.buddy.damageMul)}、射速 ${pct(1 / su.buddy.intervalMul)}）`,
   },
   {
     id: 'dog',
