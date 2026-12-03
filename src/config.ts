@@ -141,6 +141,8 @@ export const CONFIG = {
     size: 0.95, // 模型寬度（像素風輪廓較方，稍微放大比較好認）
     floatHeight: 0.8,
     ringScale: 0.75, // 地面光圈比補給小一點
+    swaySpeed: 3, // 左右搖擺的速度（奶糖不整圈轉，一直面向鏡頭）
+    swayAngle: 0.5, // 搖擺角度（弧度，約 ±30 度）
     scatter: 1.3, // 一次掉多顆時散開的半徑
     // 掉落：主要靠跑圖撿（鼓勵探索），殺殭屍是次要來源
     chunkChance: 0.36, // 每個新區塊有機率出現 1 顆（跟愛心一樣）
@@ -153,8 +155,6 @@ export const CONFIG = {
     highlightColor: 0xffffff,
     wrapColorA: 0xff4fd8,
     wrapColorB: 0x3ff2e0,
-    wrapEdgeColorA: 0xb5179e, // 糖紙外緣深一階
-    wrapEdgeColorB: 0x17a89b,
   },
 
   progression: {

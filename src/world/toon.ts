@@ -98,26 +98,19 @@ export function boltGeometry(height: number): THREE.ExtrudeGeometry {
 }
 
 /**
- * 奶糖的像素圖（側面看）：A 粉色糖紙、B 青色糖紙、a / b 糖紙外緣的深色、X 奶白糖身、H 糖身亮點。
+ * 奶糖的像素圖（正面看）：A 粉色糖紙、B 青色糖紙、X 奶白糖身、H 糖身亮點。故意用很少的格子，看起來比較可愛。
  * HUD 的奶糖圖示也用這張圖，畫面上下一致。
  */
 export const CANDY_PIXELS: readonly string[] = [
-  'a.........b',
-  'aA.XXXXX.Bb',
-  'aAAXHHXXBBb',
-  '.AAXHXXXBB.',
-  'aAAXXXXXBBb',
-  'aA.XXXXX.Bb',
-  'a.........b',
+  'A.......B',
+  'AA.HXX.BB',
+  'AAAXXXBBB',
+  'AA.XXX.BB',
+  'A.......B',
 ];
 
-/** 每個格子往前後各長幾格（0 = 只有 1 格厚）：糖身中間最厚，看起來圓鼓鼓 */
-function candyDepth(ch: string, col: number, row: number): number {
-  if (ch === 'X' || ch === 'H') {
-    const center = row >= 2 && row <= 4 && col >= 4 && col <= 6;
-    return center ? 2 : 1;
-  }
-  if (ch === 'a' || ch === 'b') return 0; // 糖紙外緣薄薄一片
+/** 每個格子往前後各長幾格（0 = 只有 1 格厚）：整顆一樣 3 格厚，像把 HUD 圖示直接壓成立體 */
+function candyDepth(_ch: string): number {
   return 1;
 }
 
@@ -137,7 +130,7 @@ export function candyGeometry(width: number, colors: Record<string, number>): TH
     for (let c = 0; c < W; c++) {
       const ch = rows[r][c];
       if (ch === '.') continue;
-      const d = candyDepth(ch, c, r);
+      const d = candyDepth(ch);
       maxD = Math.max(maxD, d);
       for (let z = -d; z <= d; z++) {
         // 亮點只畫在正面最外層，其他層用糖身色

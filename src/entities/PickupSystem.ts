@@ -77,8 +77,6 @@ export class PickupSystem {
         H: cd.highlightColor,
         A: cd.wrapColorA,
         B: cd.wrapColorB,
-        a: cd.wrapEdgeColorA,
-        b: cd.wrapEdgeColorB,
       }),
     ];
     const bodyMats = [toonMaterial(c.healColor), toonMaterial(c.energyColor), toonVertexColorMaterial()];
@@ -287,12 +285,14 @@ export class PickupSystem {
       const x = this.px[i] + (this.x[i] - this.px[i]) * alpha;
       const z = this.pz[i] + (this.z[i] - this.pz[i]) * alpha;
       const y = (candy ? cd.floatHeight : c.floatHeight) + Math.sin(time * 3 + ph) * 0.12;
-      // 繞垂直軸整圈旋轉（先往後仰，再繞世界的 Y 軸轉；模型有厚度，轉到側面也看得出形狀）
-      const spin = time * c.spinSpeed + ph;
+      // 愛心、閃電：繞垂直軸整圈旋轉（先往後仰，再繞世界的 Y 軸轉；模型有厚度，轉到側面也看得出形狀）
+      // 奶糖：像素圖案從側面看會變成一條線，所以一直面向鏡頭，只左右搖擺＋輕輕歪頭
+      const spin = candy ? Math.sin(time * cd.swaySpeed + ph) * cd.swayAngle : time * c.spinSpeed + ph;
+      const roll = candy ? Math.sin(time * cd.swaySpeed * 0.5 + ph) * 0.12 : 0;
 
       d.position.set(x, y, z);
       d.rotation.order = 'YXZ';
-      d.rotation.set(-this.spinTilt, spin, 0);
+      d.rotation.set(-this.spinTilt, spin, roll);
       d.scale.setScalar(1);
       d.updateMatrix();
       this.bodies[t].setMatrixAt(k, d.matrix);

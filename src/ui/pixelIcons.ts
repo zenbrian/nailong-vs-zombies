@@ -27,8 +27,6 @@ function candySvg(rows: readonly string[]): string {
   const fills: Record<string, string> = {
     A: '#ff4fd8',
     B: '#3ff2e0',
-    a: '#b5179e',
-    b: '#17a89b',
     X: '#fff1d6',
     H: '#ffffff',
   };
