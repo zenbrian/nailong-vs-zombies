@@ -23,6 +23,46 @@ const BOLT = ['...XXX', '..XXX.', '.XXX..', 'XXXXXX', '..XXX.', '.XXX..', '.XX..
 
 const SKULL = ['.XXXXX.', 'XXXXXXX', 'X..X..X', 'X..X..X', 'XXXXXXX', '.XXXXX.', '.X.X.X.'];
 
+const SOUND_ON = [
+  '...XX..X.',
+  '..XXX...X',
+  'XXXXX.X.X',
+  'XXXXX.X.X',
+  'XXXXX.X.X',
+  '..XXX...X',
+  '...XX..X.',
+];
+
+const SOUND_OFF = [
+  '...XX....',
+  '..XXX....',
+  'XXXXX.X.X',
+  'XXXXX..X.',
+  'XXXXX.X.X',
+  '..XXX....',
+  '...XX....',
+];
+
+const MUSIC_ON = [
+  '..XXXXXXX',
+  '..XX...XX',
+  '..X....X.',
+  '..X....X.',
+  '.XX...XX.',
+  'XXX..XXX.',
+  '.XX...XX.',
+];
+
+const MUSIC_OFF = [
+  '..XXXX...',
+  '..XX.....',
+  '..X..X.X.',
+  '..X...X..',
+  '.XX..X.X.',
+  'XXX......',
+  '.XX......',
+];
+
 // 奶糖：跟 3D 模型用同一張像素圖（toon.ts 的 CANDY_PIXELS）與同一組配色（CONFIG.candy.palette）
 function candySvg(rows: readonly string[], palette: Readonly<Record<string, number>>): string {
   let rects = '';
@@ -40,3 +80,7 @@ export const ICON_CANDY = candySvg(CANDY_PIXELS, CONFIG.candy.palette);
 export const ICON_HEART = pixelSvg(HEART, '#ff4f8b', 'heart');
 export const ICON_BOLT = pixelSvg(BOLT, '#ffd23f', 'bolt');
 export const ICON_SKULL = pixelSvg(SKULL, '#f3e8ff', 'skull');
+export const ICON_SOUND_ON = pixelSvg(SOUND_ON, '#3ff2e0', 'sound');
+export const ICON_SOUND_OFF = pixelSvg(SOUND_OFF, '#9c8ea8', 'sound');
+export const ICON_MUSIC_ON = pixelSvg(MUSIC_ON, '#ff4fd8', 'music');
+export const ICON_MUSIC_OFF = pixelSvg(MUSIC_OFF, '#9c8ea8', 'music');

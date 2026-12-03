@@ -46,10 +46,10 @@ export class Shockwave {
     this.ring.visible = false;
   }
 
-  update(dt: number, p: Player, enemies: EnemySystem, hash: SpatialHash): void {
-    if (this.stats.level === 0) return;
+  update(dt: number, p: Player, enemies: EnemySystem, hash: SpatialHash): boolean {
+    if (this.stats.level === 0) return false;
     this.timer -= dt;
-    if (this.timer > 0) return;
+    if (this.timer > 0) return false;
     this.timer = this.stats.cooldown;
     this.visualT = VISUAL_TIME;
 
@@ -65,6 +65,7 @@ export class Shockwave {
       const d = Math.sqrt(d2) || 1;
       enemies.hit(i, this.stats.damage, dx / d, dz / d, CONFIG.shockwave.knockback);
     }
+    return true;
   }
 
   render(px: number, pz: number, frameDt: number): void {

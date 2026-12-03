@@ -444,13 +444,43 @@ body::after {
   transform: scaleX(0);
 }
 
-/* 右上：擊殺數 */
-.hud-right {
+/* 右上：擊殺數＋靜音鈕 */
+.hud-right-group {
   justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.hud-right {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
+}
+.hud-mute {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 9px;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.08s, opacity 0.15s;
+}
+.hud-mute:active {
+  transform: translateY(2px);
+}
+.hud-mute.muted {
+  opacity: 0.65;
+  box-shadow:
+    0 -3px 0 0 #7c6f86,
+    0 3px 0 0 #7c6f86,
+    -3px 0 0 0 #7c6f86,
+    3px 0 0 0 #7c6f86,
+    0 -6px 0 0 var(--px-ink),
+    0 6px 0 0 var(--px-ink),
+    -6px 0 0 0 var(--px-ink),
+    6px 0 0 0 var(--px-ink);
 }
 .hud-right .kills {
   font-family: var(--font-num);

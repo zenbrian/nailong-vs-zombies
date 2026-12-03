@@ -13,6 +13,8 @@ export class LevelUpModal {
   private choices: Choice[] = [];
   private onPick: ((c: Choice) => void) | null = null;
   private unlockAt = 0;
+  /** 滑鼠懸停在未鎖定卡片上時通知（播放選單滴答音） */
+  onHover: (() => void) | null = null;
 
   constructor(root: HTMLElement) {
     this.el = document.createElement('div');
@@ -71,6 +73,9 @@ export class LevelUpModal {
       key.className = 'lu-key';
       key.textContent = String(idx + 1);
       card.appendChild(key);
+      card.addEventListener('pointerenter', (e) => {
+        if (e.pointerType === 'mouse' && performance.now() >= this.unlockAt) this.onHover?.();
+      });
       card.addEventListener('click', () => this.pick(idx));
       this.cardsEl.appendChild(card);
     });

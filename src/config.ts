@@ -393,4 +393,26 @@ export const CONFIG = {
   },
 
   // 音效系統（Web Audio 即時合成＋預留 BGM 介面）
+  audio: {
+    masterVolume: 0.72, // 主音量（0~1）
+    sfxVolume: 0.9, // 音效匯流排音量
+    bgmVolume: 0.45, // 預留 BGM 匯流排音量
+    bgmDuckRatio: 0.35, // 暫停／升級選卡時 BGM 壓低比例
+    // 節流冷卻（毫秒）：避免散射／貫穿／大量同時擊殺造成相位疊加爆音
+    throttleMs: {
+      hit: 36,
+      ricochet: 65,
+      death: 52,
+      orbitHit: 68,
+      lifesteal: 260,
+      step: 140,
+      zombieGroan: 1100,
+    },
+    // 殭屍低吼（全域單聲道排程，無論場上幾百隻殭屍，同時最多只出 1 聲，幾乎不吃效能）
+    zombieVoice: {
+      maxDist: 16, // 離奶蛙這個距離內的殭屍才會發聲
+      minInterval: 1.4, // 屍群包圍時最短間隔（秒）
+      maxInterval: 3.6, // 只有幾隻時最長間隔（秒）
+    },
+  },
 } as const;

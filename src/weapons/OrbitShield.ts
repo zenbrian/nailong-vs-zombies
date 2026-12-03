@@ -29,13 +29,14 @@ export class OrbitShield {
     scene.add(this.mesh);
   }
 
-  update(dt: number, p: Player, enemies: EnemySystem, hash: SpatialHash): void {
+  update(dt: number, p: Player, enemies: EnemySystem, hash: SpatialHash): boolean {
     const n = Math.min(this.stats.count, MAX_ORBS);
-    if (n === 0) return;
+    if (n === 0) return false;
     const c = CONFIG.orbitShield;
     this.prevAngle = this.angle;
     this.angle += c.angularSpeed * dt;
 
+    let hitAny = false;
     const queryR = c.hitRadius + EnemySystem.maxRadius + 0.3;
     for (let k = 0; k < n; k++) {
       const a = this.angle + (k / n) * Math.PI * 2;
@@ -55,8 +56,10 @@ export class OrbitShield {
         const el = Math.hypot(ex, ez) || 1;
         enemies.hit(i, this.stats.damage, ex / el, ez / el);
         enemies.orbCooldown[i] = c.hitCooldown;
+        hitAny = true;
       }
     }
+    return hitAny;
   }
 
   render(alpha: number, px: number, pz: number): void {

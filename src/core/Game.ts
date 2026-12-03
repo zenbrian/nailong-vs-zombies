@@ -4,7 +4,7 @@ import { Loop } from './Loop';
 import { Player } from '../entities/Player';
 import { ParticleSystem } from '../entities/ParticleSystem';
 import { ProjectileSystem } from '../entities/ProjectileSystem';
-import { CHASE, EnemySystem, TANK, WANDER } from '../entities/EnemySystem';
+import { CHASE, EnemySystem, RUNNER, TANK, WANDER } from '../entities/EnemySystem';
 import { CANDY, ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
 import { clonePinkPlayerModel, type PlayerModel } from '../entities/PlayerModel';
 import { Buddy } from '../entities/Buddy';
@@ -22,6 +22,7 @@ import type { BuildingModelSet } from '../world/BuildingModels';
 import type { VehicleModelSet } from '../world/VehicleModels';
 import { SpatialHash } from '../systems/SpatialHash';
 import { Spawner } from '../systems/Spawner';
+import { SoundEngine } from '../systems/Audio';
 import { createDifficulty, difficultyAt } from '../systems/Difficulty';
 import { Joystick } from '../input/Joystick';
 import { Keyboard } from '../input/Keyboard';
@@ -95,6 +96,15 @@ export class Game {
   /** 腎上腺素心跳：距離下一下還有幾秒、這是第幾下（一次心跳「咚咚」兩下） */
   private beatTimer = 0;
   private beatStep = 0;
+  /** 低血量心跳（沒開腎上腺素時，配合畫面紅框 1.1s 節奏） */
+  private lowHpBeatTimer = 0;
+  private lowHpBeatStep = 0;
+  private prevWaveIncoming = false;
+  private prevWavesSpawned = 0;
+  /** 屍潮出現後維持高張力配樂的剩餘秒數 */
+  private waveRushTimer = 0;
+  private zombieVoiceTimer = 1.6;
+  readonly audio = new SoundEngine();
   private readonly projectiles: ProjectileSystem;
   private readonly enemies: EnemySystem;
   private readonly hash: SpatialHash;
@@ -191,12 +201,18 @@ export class Game {
     this.setupTouchHint(touchLayer);
 
     this.hud = new Hud(root);
-    // 受傷特效：鏡頭震動（傷害越大晃越大，連續挨打會疊加）＋畫面四周暗紅一閃
+    this.hud.setSfxMuted(this.audio.sfxMuted);
+    this.hud.setBgmMuted(this.audio.bgmMuted);
+    this.hud.onToggleSfx = () => this.hud.setSfxMuted(this.audio.toggleSfxMute());
+    this.hud.onToggleBgm = () => this.hud.setBgmMuted(this.audio.toggleBgmMute());
+    // 受傷特效：鏡頭震動（傷害越大晃越大，連續挨打會疊加）＋畫面四周暗紅一閃＋受傷音效
     this.player.onHurt = (amount) => {
       this.rig.addTrauma((CONFIG.camera.hurtTrauma * amount) / 10);
       this.hud.hurtFlash(0.4 + amount / 20);
+      this.audio.hurt(amount);
     };
     this.levelUpModal = new LevelUpModal(root);
+    this.levelUpModal.onHover = () => this.audio.cardHover();
     this.debug = new DebugPanel(root);
     if (this.debug.enabled) this.setupDebug();
 
@@ -224,6 +240,7 @@ export class Game {
     // ── 系統事件 ──
     window.addEventListener('resize', this.onResize);
     document.addEventListener('visibilitychange', () => {
+      this.audio.setSuspended(document.hidden);
       if (document.hidden) this.pause();
     });
 
@@ -246,12 +263,16 @@ export class Game {
     if (this.state !== 'playing') return;
     this.state = 'paused';
     this.releaseInputs();
+    this.audio.setBgmDuck(true);
+    this.audio.pause(true);
     this.pauseOverlay.classList.add('visible');
   }
 
   resume(): void {
     if (this.state !== 'paused') return;
     this.state = 'playing';
+    this.audio.setBgmDuck(false);
+    this.audio.pause(false);
     this.pauseOverlay.classList.remove('visible');
   }
 
@@ -293,27 +314,52 @@ export class Game {
     if (fx.update(dt)) {
       recomputeStats(this.progression.levels, this.statTargets, fx);
       this.applySpecialVisuals();
+      this.audio.buffExpire();
     }
 
     // 移動
+    const wasExhausted = p.exhausted;
     p.godMode = this.debugInvincible;
     p.update(dt, this.intent, this.chunks);
+    if (!wasExhausted && p.exhausted) this.audio.exhausted();
     // 區塊載入屬於遊戲邏輯（會觸發刷怪），放在邏輯步裡，不依賴畫面是否有在畫
     this.chunks.update(p.x, p.z);
     en.update(dt, p, this.hash, this.chunks);
-    this.orbit.update(dt, p, en, this.hash);
-    this.shockwave.update(dt, p, en, this.hash);
+    if (this.orbit.update(dt, p, en, this.hash)) this.audio.orbitHit();
+    if (this.shockwave.update(dt, p, en, this.hash)) this.audio.shockwave();
     // 粉色夥伴：跟隨、自動瞄準、開槍（子彈跟奶蛙的一起判定）
     if (this.buddy.active) {
       const bm = this.buddyMuzzle;
       if (this.buddy.update(dt, p, this.milkShot, en, this.hash, this.chunks, this.projectiles, this.particles, bm)) {
         const flame = fx.has('berserk') ? BERSERK_MUZZLE : undefined;
         this.particles.muzzle(bm.x, this.projectiles.y, bm.z, bm.dx, bm.dz, flame);
+        this.audio.shot({
+          sniper: fx.has('sniper'),
+          berserk: fx.has('berserk'),
+          shots: this.milkShot.stats.shots,
+          buddy: true,
+        });
       }
     }
 
     // 4. 刷怪（新殭屍不在本步的雜湊裡，下一步才參與判定）
     this.spawner.update(dt, this.time, p, this.diff);
+    if (this.spawner.waveIncoming && !this.prevWaveIncoming) this.audio.waveWarning();
+    this.prevWaveIncoming = this.spawner.waveIncoming;
+    if (this.spawner.wavesSpawned > this.prevWavesSpawned) {
+      this.prevWavesSpawned = this.spawner.wavesSpawned;
+      this.waveRushTimer = 14;
+      this.audio.waveSpawn();
+    }
+    if (this.waveRushTimer > 0) this.waveRushTimer = Math.max(0, this.waveRushTimer - dt);
+    // 動態 BGM 張力：屍潮／狂暴／腎上腺素 = 2（全開），混戰或 1 分鐘後 = 1，開局 = 0
+    const bgmIntensity: 0 | 1 | 2 =
+      this.spawner.waveIncoming || this.waveRushTimer > 0 || fx.has('berserk') || fx.has('adrenaline')
+        ? 2
+        : this.time >= 60 || en.count >= 24
+          ? 1
+          : 0;
+    this.audio.setBgmIntensity(bgmIntensity);
 
     // 5. 子彈：移動 → 判定 → 發射新的
     this.projectiles.update(dt);
@@ -338,7 +384,15 @@ export class Game {
       const off = offset ?? CONFIG.milkShot.spawnOffset;
       const flame = fx.has('berserk') ? BERSERK_MUZZLE : undefined;
       this.particles.muzzle(fromX + aimX * off, this.projectiles.y, fromZ + aimZ * off, aimX, aimZ, flame);
+      this.audio.shot({
+        sniper: fx.has('sniper'),
+        berserk: fx.has('berserk'),
+        shots: this.milkShot.stats.shots,
+      });
     }
+
+    // 殭屍低吼：趁空間雜湊編號還穩定時抽一隻附近的殭屍發聲（全域單聲道排程，不吃效能）
+    this.updateZombieVoices(dt);
 
     // 6. 死亡與清除（統一在這裡刪除，前面的編號才穩定）
     const ls = fx.has('lifesteal') ? CONFIG.specialUpgrades.lifesteal : null;
@@ -353,6 +407,7 @@ export class Game {
         this.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[en.kind[i]].xp * p.stats.xpMul);
         this.particles.death(en.x[i], en.z[i]);
         this.pickups.onKill(en.x[i], en.z[i], isTank);
+        this.audio.zombieDeath(isTank);
         en.remove(i);
       }
     }
@@ -362,6 +417,7 @@ export class Game {
       if (got > 0) {
         p.hp = Math.min(p.maxHp, p.hp + p.maxHp * got);
         this.hud.lifestealFlash();
+        this.audio.lifesteal();
       }
     }
     this.spawner.despawnFar(p);
@@ -399,6 +455,7 @@ export class Game {
       }
       const sp = Math.hypot(pr.vx[b], pr.vz[b]) || 1;
       this.particles.ricochet(ox, pr.y, oz, pr.vx[b] / sp, pr.vz[b] / sp);
+      this.audio.ricochet();
       pr.remove(b);
     }
   }
@@ -425,6 +482,7 @@ export class Game {
         const sp = Math.hypot(pr.vx[b], pr.vz[b]) || 1;
         en.hit(i, pr.damage[b], pr.vx[b] / sp, pr.vz[b] / sp);
         this.particles.hit(bx, pr.y, bz, pr.vx[b] / sp, pr.vz[b] / sp);
+        this.audio.hit(en.kind[i] === TANK);
         if (pr.pierce[b] > 0) {
           pr.pierce[b]--;
           pr.lastHit[b] = en.id[i];
@@ -435,6 +493,81 @@ export class Game {
         break;
       }
     }
+  }
+
+  /**
+   * 殭屍環境低吼排程（零陣列配置）：
+   * 每隔 1.4~3.6 秒才透過現成的空間雜湊查一次附近殭屍，抽 1 隻發聲（坦克／快速型有專屬吼聲）。
+   * 無論場上有 10 隻或 400 隻，同時只會有 1 聲，對 FPS 完全沒有影響。
+   */
+  private updateZombieVoices(dt: number): void {
+    this.zombieVoiceTimer -= dt;
+    if (this.zombieVoiceTimer > 0) return;
+
+    const cfg = CONFIG.audio.zombieVoice;
+    const p = this.player;
+    const en = this.enemies;
+    const maxD2 = cfg.maxDist * cfg.maxDist;
+    const buf = this.queryBuf;
+    const n = this.hash.query(p.x, p.z, cfg.maxDist, buf);
+
+    let nearCount = 0;
+    let pickIdx = -1;
+    let pickD2 = 0;
+    let tankIdx = -1;
+    let tankD2 = maxD2;
+    let runnerIdx = -1;
+    let runnerD2 = maxD2;
+
+    for (let k = 0; k < n; k++) {
+      const i = buf[k];
+      if (i >= en.count || en.hp[i] <= 0) continue;
+      const dx = en.x[i] - p.x;
+      const dz = en.z[i] - p.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > maxD2) continue;
+      nearCount++;
+      // 蓄水池抽樣：不建陣列也能等機率挑一隻附近殭屍（追擊中優先度較高）
+      const weight = en.state[i] === CHASE ? 2 : 1;
+      if (pickIdx < 0 || Math.random() * (nearCount + weight) < weight) {
+        pickIdx = i;
+        pickD2 = d2;
+      }
+      if (en.kind[i] === TANK && d2 < tankD2) {
+        tankIdx = i;
+        tankD2 = d2;
+      } else if (en.kind[i] === RUNNER && d2 < runnerD2) {
+        runnerIdx = i;
+        runnerD2 = d2;
+      }
+    }
+
+    if (nearCount === 0 || pickIdx < 0) {
+      this.zombieVoiceTimer = 0.6;
+      return;
+    }
+
+    // 附近有坦克或快速型時，有機率優先讓牠們發出招牌吼聲
+    let chosen = pickIdx;
+    let chosenD2 = pickD2;
+    if (tankIdx >= 0 && Math.random() < 0.45) {
+      chosen = tankIdx;
+      chosenD2 = tankD2;
+    } else if (runnerIdx >= 0 && Math.random() < 0.35) {
+      chosen = runnerIdx;
+      chosenD2 = runnerD2;
+    }
+
+    const kd = en.kind[chosen];
+    const voiceKind = kd === TANK ? 'tank' : kd === RUNNER ? 'runner' : 'normal';
+    const prox = 1 - Math.sqrt(chosenD2) / cfg.maxDist;
+    const pan = (en.x[chosen] - p.x) / 10;
+    this.audio.zombieGroan(voiceKind, prox, pan);
+
+    // 附近殭屍越多，低吼間隔越緊湊（1.4s ~ 3.6s，再加隨機浮動避免規律感）
+    const crowd = Math.min(1, nearCount / 20);
+    const baseInterval = cfg.maxInterval - (cfg.maxInterval - cfg.minInterval) * crowd;
+    this.zombieVoiceTimer = baseInterval * (0.75 + Math.random() * 0.5);
   }
 
   /** 觸控裝置第一次進遊戲時，在左右兩邊提示操作方式；碰一下螢幕就淡出 */
@@ -463,6 +596,7 @@ export class Game {
       this.candies++;
       this.progression.addXp(CONFIG.candy.xp * p.stats.xpMul);
       this.particles.sparkle(p.x, 0.9, p.z, CONFIG.candy.ringColor);
+      this.audio.pickupCandy();
       return true;
     }
     let gained: number;
@@ -474,6 +608,8 @@ export class Game {
       p.energy += gained;
     }
     if (gained <= 0) return false;
+    if (t === HEAL) this.audio.pickupHeal();
+    else this.audio.pickupEnergy();
     this.particles.sparkle(p.x, 1.0, p.z, t === HEAL ? c.healColor : c.energyColor);
     this.rig.toScreen(p.x, 2.2, p.z, this.screenPt);
     this.hud.floatText(
@@ -497,12 +633,17 @@ export class Game {
     const prog = this.progression;
     // 連升多級時，畫面上的等級要顯示「這次選的是第幾級」
     const levelShown = prog.level - prog.pending + 1;
-    this.levelUpModal.show(levelShown, prog.pending, prog.rollChoices(), this.onPickAbility);
+    const choices = prog.rollChoices();
+    const special = choices.find((c) => c.kind === 'special');
+    this.audio.setBgmDuck(true);
+    this.audio.levelUp(special && special.kind === 'special' ? special.def.tier : null);
+    this.levelUpModal.show(levelShown, prog.pending, choices, this.onPickAbility);
   }
 
   private onPickAbility = (c: Choice): void => {
     this.progression.apply(c, this.statTargets);
     if (c.kind === 'special') {
+      this.audio.cardPick(c.def.tier, c.def.id);
       this.applySpecialVisuals();
       const p = this.player;
       this.particles.sparkle(p.x, 1.0, p.z, c.def.tier === 'gold' ? 0xffd23f : 0xff3b4f);
@@ -520,11 +661,14 @@ export class Game {
         const sec = CONFIG.specialUpgrades.redDuration;
         this.hud.floatText(`${c.def.name} ${sec}s`, 'red', this.screenPt.x, this.screenPt.y);
       }
+    } else {
+      this.audio.cardPick(c.kind === 'heal' ? 'heal' : 'normal');
     }
     if (this.progression.pending > 0) {
       this.openLevelUp(); // 連續升級：依序再選
     } else {
       this.levelUpModal.hide();
+      this.audio.setBgmDuck(false);
       this.state = 'playing';
     }
   };
@@ -539,6 +683,9 @@ export class Game {
     if (isNewBest) saveBest(this.time);
     const bank = loadCandyBank() + this.candies;
     saveCandyBank(bank);
+
+    this.audio.stopBgm(0.35);
+    this.audio.gameOver(isNewBest && best > 0);
 
     const lv = this.progression.level;
     this.gameOverOverlay.innerHTML =
@@ -562,6 +709,12 @@ export class Game {
     this.time = 0;
     this.kills = 0;
     this.candies = 0;
+    this.prevWaveIncoming = false;
+    this.prevWavesSpawned = 0;
+    this.waveRushTimer = 0;
+    this.lowHpBeatTimer = 0;
+    this.lowHpBeatStep = 0;
+    this.zombieVoiceTimer = 1.6;
     this.player.reset();
     this.buddy.reset();
     this.enemies.reset();
@@ -581,6 +734,10 @@ export class Game {
     this.gameOverOverlay.classList.remove('visible');
     this.pauseOverlay.classList.remove('visible');
     this.hud.setWaveWarning(false);
+    this.audio.setBgmIntensity(0);
+    this.audio.setBgmDuck(false);
+    this.audio.playBgm(0.4, true);
+    this.audio.restart();
     this.state = 'playing';
   }
 
@@ -605,6 +762,7 @@ export class Game {
       if (this.dustTimer <= 0) {
         const bx = p.viewX - p.moveX * 0.35;
         const bz = p.viewZ - p.moveZ * 0.35;
+        this.audio.footstep(adrenaline);
         if (adrenaline) {
           this.dustTimer = 0.04;
           this.particles.adrenalineTrail(bx, bz);
@@ -614,15 +772,30 @@ export class Game {
         }
       }
     }
-    // 腎上腺素心跳：每 0.8 秒「咚咚」兩下光環（奔跑時跳快一點）
+    // 腎上腺素心跳：每 0.8 秒「咚咚」兩下光環＋心跳聲（奔跑時跳快一點）
     if (adrenaline && playing) {
       this.beatTimer -= dt;
       if (this.beatTimer <= 0) {
         const first = this.beatStep === 0;
         this.particles.adrenalineBeat(p.viewX, p.viewZ, first);
+        this.audio.heartbeat(first, 'adrenaline');
         this.beatStep = first ? 1 : 0;
         this.beatTimer = first ? 0.16 : p.running ? 0.5 : 0.64;
       }
+    }
+    // 低血量心跳：沒開腎上腺素且血量 < 30% 時，配合畫面紅框 1.1s 節奏
+    const lowHp = !adrenaline && p.hp > 0 && p.hp / p.maxHp < CONFIG.player.lowHpRatio;
+    if (lowHp && playing) {
+      this.lowHpBeatTimer -= dt;
+      if (this.lowHpBeatTimer <= 0) {
+        const first = this.lowHpBeatStep === 0;
+        this.audio.heartbeat(first, 'lowhp');
+        this.lowHpBeatStep = first ? 1 : 0;
+        this.lowHpBeatTimer = first ? 0.24 : 0.86;
+      }
+    } else {
+      this.lowHpBeatTimer = 0.2;
+      this.lowHpBeatStep = 0;
     }
     this.hud.setAdrenaline(adrenaline && this.state === 'playing', p.running);
     this.particles.update(dt);
