@@ -511,7 +511,7 @@ async function loadBehemothModel(enableOutline: boolean): Promise<ZombieLodAsset
 
   const boneTex = bakeBehemothBoneTexture(scene, mesh, bones, scale, bb.min.y);
 
-  const maxInst = Math.max(8, bh.maxAlive + 4);
+  const maxInst = bh.hardMax;
   const geometry = mesh.geometry.clone();
   const animAttr = new THREE.InstancedBufferAttribute(new Float32Array(maxInst * 3), 3);
   animAttr.setUsage(THREE.DynamicDrawUsage);

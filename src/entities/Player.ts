@@ -200,6 +200,7 @@ export class Player {
     this.maxEnergy = Math.round(c.maxEnergy * mul.energy);
     this.energy = this.maxEnergy;
     this.moving = this.running = this.exhausted = false;
+    this.hazardSlowMul = 1;
     this.regenTimer = 0;
     this.invulnTimer = 0;
     this.lean = 0;
@@ -266,7 +267,7 @@ export class Player {
     }
 
     if (this.moving) {
-      const speed = this.running ? s.runSpeed : s.walkSpeed;
+      const speed = (this.running ? s.runSpeed : s.walkSpeed) * this.hazardSlowMul;
       this.moveX = intent.x;
       this.moveZ = intent.z;
       this.x += intent.x * speed * dt;
@@ -300,6 +301,14 @@ export class Player {
     amount *= this.stats.damageTakenMul;
     this.hp = clamp(this.hp - amount, 0, this.maxHp);
     this.invulnTimer = CONFIG.player.invulnTime;
+    this.onHurt?.(amount);
+  }
+
+  /** 地形持續傷害：由地形系統自行節流，不吃一般碰撞無敵時間、也不蓋寫碰撞無敵 */
+  takeHazardDamage(amount: number): void {
+    if (this.godMode || this.hp <= 0) return;
+    amount *= this.stats.damageTakenMul;
+    this.hp = clamp(this.hp - amount, 0, this.maxHp);
     this.onHurt?.(amount);
   }
 

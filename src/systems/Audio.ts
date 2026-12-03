@@ -756,6 +756,114 @@ export class SoundEngine {
     this.tone(jitter(290, 0.1), 130, 0.085, 'sawtooth', 0.14 * boost, now);
   }
 
+  /** 巨石巨屍登場／舉石蓄力：極低沉共鳴巨獸咆哮 */
+  behemothRoar(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    if (!this.allow('behemothRoar', 420)) return;
+    const now = ctx.currentTime;
+    const dur = 0.68;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(jitter(98, 0.06), now);
+    osc.frequency.linearRampToValueAtTime(118, now + 0.14);
+    osc.frequency.exponentialRampToValueAtTime(42, now + dur);
+
+    const sub = ctx.createOscillator();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(52, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + dur);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(480, now);
+    lp.frequency.exponentialRampToValueAtTime(160, now + dur);
+    lp.Q.value = 3.2;
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.34, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    const out = this.driveNode ?? this.sfxGain!;
+    osc.connect(lp).connect(g).connect(out);
+    sub.connect(g);
+    osc.start(now);
+    sub.start(now);
+    osc.stop(now + dur + 0.03);
+    sub.stop(now + dur + 0.03);
+
+    // 喉頭粗糙氣音
+    const noise = this.makeNoise(this.pinkNoise!);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(340, now);
+    bp.Q.value = 1.6;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.18, now + 0.04);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.85);
+    noise.connect(bp).connect(ng).connect(this.sfxGain!);
+    noise.start(now, Math.random() * 0.8, dur);
+  }
+
+  /** 巨石出手：沉重破風呼嘯 */
+  boulderThrow(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    if (!this.allow('boulderThrow', 160)) return;
+    const now = ctx.currentTime;
+    const dur = 0.28;
+
+    const noise = this.makeNoise(this.pinkNoise!);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(jitter(360, 0.1), now);
+    bp.frequency.exponentialRampToValueAtTime(110, now + dur);
+    bp.Q.value = 1.4;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.32, now + 0.05);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(bp).connect(ng).connect(this.sfxGain!);
+    noise.start(now, Math.random() * 0.8, dur + 0.02);
+
+    this.tone(jitter(135, 0.08), 58, 0.16, 'triangle', 0.24, now);
+  }
+
+  /** 巨石砸地：重低音震地＋混凝土碎裂聲 */
+  boulderImpact(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    if (!this.allow('boulderImpact', 120)) return;
+    const now = ctx.currentTime;
+
+    // 1. 震地低頻重擊
+    const boom = ctx.createOscillator();
+    boom.type = 'triangle';
+    boom.frequency.setValueAtTime(jitter(108, 0.08), now);
+    boom.frequency.exponentialRampToValueAtTime(26, now + 0.36);
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(0.58, now);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    boom.connect(bg).connect(this.driveNode ?? this.sfxGain!);
+    boom.start(now);
+    boom.stop(now + 0.42);
+
+    // 2. 柏油與水泥塊爆裂高頻脆響
+    const crack = this.makeNoise(this.whiteNoise!);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(jitter(1150, 0.15), now);
+    bp.frequency.exponentialRampToValueAtTime(240, now + 0.28);
+    bp.Q.value = 0.8;
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.42, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    crack.connect(bp).connect(cg).connect(this.sfxGain!);
+    crack.start(now, Math.random() * 0.9, 0.32);
+  }
+
   /** 奶狗出場叫兩聲（俏皮短汪） */
   dogBark(): void {
     const ctx = this.ready();

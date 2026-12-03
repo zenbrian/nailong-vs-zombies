@@ -478,7 +478,8 @@ export const CONFIG = {
   behemoth: {
     modelUrl: 'models/zombie_behemoth.glb',
     spawnMinTime: 120, // 2:00 起屍潮才出現
-    maxAlive: 3, // 場上同時存活上限（避免紅圈淹滿全圖）
+    maxAlive: 3, // 屍潮刷新時的場上存活上限（避免紅圈淹滿全圖）
+    hardMax: 6, // 硬性上限：任何來源（含除錯 H）場上最多幾隻；也是模型批次與頭頂血條的容量
     maxPerWave: 3, // 單波屍潮最多刷新幾隻
     outlineWidth: 0.022,
     outlineDepthPush: 0.1,

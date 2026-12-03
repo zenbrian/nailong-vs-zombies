@@ -6,7 +6,15 @@ import type { CameraRig } from '../world/CameraRig';
 import type { ChunkManager } from '../world/ChunkManager';
 import type { FlowField } from '../world/FlowField';
 import type { Player } from './Player';
-import { ZOMBIE_CHASE_BASE, ZOMBIE_WANDER_BASE, type ZombieLodAsset, type ZombieModelSet } from './ZombieModels';
+import {
+  BEHEMOTH_THROW_BASE,
+  BEHEMOTH_WALK_BASE,
+  BEHEMOTH_WINDUP_BASE,
+  ZOMBIE_CHASE_BASE,
+  ZOMBIE_WANDER_BASE,
+  type ZombieLodAsset,
+  type ZombieModelSet,
+} from './ZombieModels';
 
 export const WANDER = 0;
 export const CHASE = 1;
@@ -15,6 +23,12 @@ export const CHASE = 1;
 export const NORMAL = 0;
 export const RUNNER = 1;
 export const TANK = 2;
+export const BEHEMOTH = 3;
+
+/** 巨石巨屍拋石狀態機 */
+export const BH_CHASE = 0;
+export const BH_WINDUP = 1;
+export const BH_RECOVER = 2;
 
 const WHITE = new THREE.Color(0xffffff);
 
@@ -76,14 +90,15 @@ export class EnemySystem {
   private readonly sx: Float32Array; // 本步的分離位移
   private readonly sz: Float32Array;
   readonly hp: Float32Array;
+  readonly maxHp: Float32Array;
   readonly state: Uint8Array;
-  /** 種類（NORMAL / RUNNER / TANK） */
+  /** 種類（NORMAL / RUNNER / TANK / BEHEMOTH） */
   readonly kind: Uint8Array;
   /** 屍潮殭屍（1）：一直知道奶蛙在哪、永不放棄追擊，直到被打死；也不會被遠距回收或滿額清除 */
   readonly horde: Uint8Array;
-  /** 碰撞半徑（坦克比較大） */
+  /** 碰撞半徑（坦克、巨石巨屍比較大） */
   readonly rad: Float32Array;
-  private readonly yaw: Float32Array;
+  readonly yaw: Float32Array;
   private readonly wanderX: Float32Array;
   private readonly wanderZ: Float32Array;
   private readonly wanderTimer: Float32Array;
@@ -92,7 +107,7 @@ export class EnemySystem {
   private readonly phase: Float32Array; // 律動相位，讓每隻不同步
   private readonly variant: Uint8Array; // 外觀款式索引（0..variants-1）
   private readonly gaitPhase: Float32Array; // 0..1 骨架步態相位，隨移動距離推進避免滑步
-  /** 每隻殭屍的唯一編號（陣列位置會因刪除而變動，這個不會）；給子彈穿透時避免重複命中 */
+  /** 每隻殭屍的唯一編號（陣列位置會因刪除而變動，這個不會）；給子彈穿透與巨石綁定用 */
   readonly id: Uint32Array;
   private nextId = 1;
   /** 電漿球的命中冷卻 */
@@ -102,6 +117,22 @@ export class EnemySystem {
   readonly slowMul: Float32Array;
   /** 碰到奶蛙時「帶刺奶皮／衝撞」的冷卻 */
   private readonly touchCd: Float32Array;
+  /** 巨石巨屍拋石狀態機（僅 kind === BEHEMOTH 使用） */
+  readonly bState: Uint8Array;
+  readonly bTimer: Float32Array;
+  private readonly bCd: Float32Array;
+  readonly bTargetX: Float32Array;
+  readonly bTargetZ: Float32Array;
+  private readonly bFlightT: Float32Array;
+
+  /** 巨石巨屍拋石事件通知（供 BoulderHazardSystem 與 Audio 接線） */
+  onBehemothWindup:
+    | ((enemyId: number, x: number, z: number, tx: number, tz: number, windupTime: number, flightTime: number) => void)
+    | null = null;
+  onBehemothRelease:
+    | ((enemyId: number, sx: number, sy: number, sz: number, tx: number, tz: number, flightTime: number) => void)
+    | null = null;
+  onBehemothCancel: ((enemyId: number) => void) | null = null;
 
   /**
    * 碰到奶蛙時的反擊（由 Game 每步依普卡設定）：
@@ -121,6 +152,7 @@ export class EnemySystem {
   private readonly alertQueue: number[] = [];
 
   private readonly variantBatches: VariantBatch[] | null = null;
+  private readonly behemothBatch: LodBatch | null = null;
   private readonly boxMesh: THREE.InstancedMesh | null = null;
   /** 除錯統計：這一幀各層級畫了幾隻（有描邊 / 近處無描邊 / 遠處） */
   readonly lodStats = { outlined: 0, near: 0, far: 0 };
@@ -140,6 +172,7 @@ export class EnemySystem {
     this.sx = new Float32Array(n);
     this.sz = new Float32Array(n);
     this.hp = new Float32Array(n);
+    this.maxHp = new Float32Array(n);
     this.state = new Uint8Array(n);
     this.kind = new Uint8Array(n);
     this.horde = new Uint8Array(n);
@@ -158,6 +191,12 @@ export class EnemySystem {
     this.slowT = new Float32Array(n);
     this.slowMul = new Float32Array(n);
     this.touchCd = new Float32Array(n);
+    this.bState = new Uint8Array(n);
+    this.bTimer = new Float32Array(n);
+    this.bCd = new Float32Array(n);
+    this.bTargetX = new Float32Array(n);
+    this.bTargetZ = new Float32Array(n);
+    this.bFlightT = new Float32Array(n);
     this.skipStep = new Uint8Array(n);
 
     const e = CONFIG.enemy;
@@ -168,6 +207,10 @@ export class EnemySystem {
         near: createLodBatch(scene, v.near, n),
         far: v.far ? createLodBatch(scene, v.far, n) : null,
       }));
+      if (models.behemoth) {
+        const cap = CONFIG.behemoth.hardMax;
+        this.behemothBatch = createLodBatch(scene, models.behemoth, cap);
+      }
     } else {
       const geo = new THREE.BoxGeometry(e.size, e.size, e.size);
       geo.translate(0, e.size / 2, 0); // 原點在腳底，律動以腳為支點
@@ -191,6 +234,10 @@ export class EnemySystem {
         }
       }
     }
+    if (this.behemothBatch) {
+      this.behemothBatch.count = this.behemothBatch.outlined = this.behemothBatch.body.count = 0;
+      if (this.behemothBatch.outline) this.behemothBatch.outline.count = 0;
+    }
     if (this.boxMesh) this.boxMesh.count = 0;
   }
 
@@ -198,6 +245,18 @@ export class EnemySystem {
     let c = 0;
     for (let i = 0; i < this.count; i++) if (this.state[i] === s) c++;
     return c;
+  }
+
+  countByKind(k: number): number {
+    let c = 0;
+    for (let i = 0; i < this.count; i++) if (this.kind[i] === k) c++;
+    return c;
+  }
+
+  /** 取得第 i 隻殭屍在本幀插值後的世界座標（供頭頂血條與手中巨石對位） */
+  getRenderPos(i: number, alpha: number, out: { x: number; z: number }): void {
+    out.x = this.px[i] + (this.x[i] - this.px[i]) * alpha;
+    out.z = this.pz[i] + (this.z[i] - this.pz[i]) * alpha;
   }
 
   /** 最大的碰撞半徑（給子彈 / 電漿球 / 震波查詢範圍用） */
@@ -210,13 +269,17 @@ export class EnemySystem {
 
   spawn(x: number, z: number, state: number, hpMul: number, kind: number = NORMAL, horde = false): boolean {
     if (this.count >= this.max) return false;
+    // 巨石巨屍硬性上限（任何來源都一樣），超過就不生，避免畫不出來的隱形巨石巨屍
+    if (kind === BEHEMOTH && this.countByKind(BEHEMOTH) >= CONFIG.behemoth.hardMax) return false;
     const i = this.count++;
     const kd = CONFIG.enemy.kinds[kind];
     this.x[i] = this.px[i] = x;
     this.z[i] = this.pz[i] = z;
     this.vx[i] = this.vz[i] = 0;
     // 取整數（無條件捨去）：避免 10.2 血這種「差一點點就要多打一發」的情況
-    this.hp[i] = Math.max(1, Math.floor(CONFIG.enemy.hp * hpMul * kd.hpMul));
+    const maxHp = Math.max(1, Math.floor(CONFIG.enemy.hp * hpMul * kd.hpMul));
+    this.hp[i] = maxHp;
+    this.maxHp[i] = maxHp;
     this.state[i] = state;
     this.kind[i] = kind;
     this.horde[i] = horde ? 1 : 0;
@@ -233,10 +296,19 @@ export class EnemySystem {
     this.slowT[i] = 0;
     this.slowMul[i] = 1;
     this.touchCd[i] = 0;
+    this.bState[i] = BH_CHASE;
+    this.bTimer[i] = 0;
+    this.bCd[i] = kind === BEHEMOTH ? CONFIG.behemoth.firstThrowDelay : 0;
+    this.bTargetX[i] = x;
+    this.bTargetZ[i] = z;
+    this.bFlightT[i] = CONFIG.behemoth.flightTime;
     return true;
   }
 
   remove(i: number): void {
+    if (this.kind[i] === BEHEMOTH && this.bState[i] === BH_WINDUP) {
+      this.onBehemothCancel?.(this.id[i]);
+    }
     const l = --this.count;
     if (i === l) return;
     this.x[i] = this.x[l];
@@ -246,6 +318,7 @@ export class EnemySystem {
     this.vx[i] = this.vx[l];
     this.vz[i] = this.vz[l];
     this.hp[i] = this.hp[l];
+    this.maxHp[i] = this.maxHp[l];
     this.state[i] = this.state[l];
     this.kind[i] = this.kind[l];
     this.horde[i] = this.horde[l];
@@ -264,6 +337,12 @@ export class EnemySystem {
     this.slowT[i] = this.slowT[l];
     this.slowMul[i] = this.slowMul[l];
     this.touchCd[i] = this.touchCd[l];
+    this.bState[i] = this.bState[l];
+    this.bTimer[i] = this.bTimer[l];
+    this.bCd[i] = this.bCd[l];
+    this.bTargetX[i] = this.bTargetX[l];
+    this.bTargetZ[i] = this.bTargetZ[l];
+    this.bFlightT[i] = this.bFlightT[l];
   }
 
   /** 讓殭屍變慢：mul = 速度倍率（0.6 = 慢 40%），持續 time 秒；同時有好幾種時取最慢、最久的 */
@@ -328,7 +407,68 @@ export class EnemySystem {
         if (this.slowT[i] <= 0) this.slowMul[i] = 1;
       }
       if (this.state[i] === CHASE) {
-        if (flow && flow.sample(this.x[i], this.z[i], fdir)) {
+        if (this.kind[i] === BEHEMOTH) {
+          const bh = CONFIG.behemoth;
+          const bs = this.bState[i];
+          if (bs === BH_WINDUP) {
+            this.vx[i] = 0;
+            this.vz[i] = 0;
+            this.bTimer[i] -= dt;
+            if (this.bTimer[i] <= 0) {
+              const scale = e.kinds[BEHEMOTH].scale;
+              const fy = e.modelHeight * scale * 0.92;
+              const fwd = 0.45 * scale;
+              const sx = this.x[i] + Math.sin(this.yaw[i]) * fwd;
+              const sz = this.z[i] + Math.cos(this.yaw[i]) * fwd;
+              this.onBehemothRelease?.(
+                this.id[i],
+                sx,
+                fy,
+                sz,
+                this.bTargetX[i],
+                this.bTargetZ[i],
+                this.bFlightT[i],
+              );
+              this.bState[i] = BH_RECOVER;
+              this.bTimer[i] = bh.recoverTime;
+              this.bCd[i] = bh.throwCooldown;
+            }
+          } else if (bs === BH_RECOVER) {
+            this.vx[i] = 0;
+            this.vz[i] = 0;
+            this.bTimer[i] -= dt;
+            if (this.bTimer[i] <= 0) {
+              this.bState[i] = BH_CHASE;
+              this.bTimer[i] = 0;
+            }
+          } else {
+            // 重步逼近：冷卻到且在有效射程內就停下來掘地蓄力拋石
+            if (this.bCd[i] > 0) this.bCd[i] -= dt;
+            const d = Math.sqrt(d2) || 1;
+            if (this.bCd[i] <= 0 && d >= bh.throwMinDist && d <= bh.throwMaxDist) {
+              const pSpeed = p.moving ? (p.running ? p.stats.runSpeed : p.stats.walkSpeed) * p.hazardSlowMul : 0;
+              const lead = pSpeed * bh.leadFactor;
+              const tx = p.x + p.moveX * lead;
+              const tz = p.z + p.moveZ * lead;
+              const frac = Math.max(0, Math.min(1, (d - bh.throwMinDist) / Math.max(1, bh.throwMaxDist - bh.throwMinDist)));
+              const ft = bh.flightTime * (0.82 + 0.36 * frac);
+              this.bState[i] = BH_WINDUP;
+              this.bTimer[i] = bh.windupTime;
+              this.bTargetX[i] = tx;
+              this.bTargetZ[i] = tz;
+              this.bFlightT[i] = ft;
+              this.vx[i] = 0;
+              this.vz[i] = 0;
+              this.onBehemothWindup?.(this.id[i], this.x[i], this.z[i], tx, tz, bh.windupTime, ft);
+            } else if (flow && flow.sample(this.x[i], this.z[i], fdir)) {
+              this.vx[i] = fdir.x * speed;
+              this.vz[i] = fdir.z * speed;
+            } else {
+              this.vx[i] = (dx / d) * speed;
+              this.vz[i] = (dz / d) * speed;
+            }
+          }
+        } else if (flow && flow.sample(this.x[i], this.z[i], fdir)) {
           // 中間有建築：沿流場繞路（沒擋住時 sample 回傳 false，照舊直線追）
           this.vx[i] = fdir.x * speed;
           this.vz[i] = fdir.z * speed;
@@ -466,7 +606,13 @@ export class EnemySystem {
       }
 
       const sp2 = this.vx[i] * this.vx[i] + this.vz[i] * this.vz[i];
-      if (sp2 > 0.01) this.yaw[i] = dampAngle(this.yaw[i], Math.atan2(this.vx[i], this.vz[i]), 8, dt);
+      if (this.kind[i] === BEHEMOTH && this.bState[i] !== BH_CHASE) {
+        const tx = this.bTargetX[i] - this.x[i];
+        const tz = this.bTargetZ[i] - this.z[i];
+        if (tx * tx + tz * tz > 0.01) this.yaw[i] = dampAngle(this.yaw[i], Math.atan2(tx, tz), 10, dt);
+      } else if (sp2 > 0.01) {
+        this.yaw[i] = dampAngle(this.yaw[i], Math.atan2(this.vx[i], this.vz[i]), 8, dt);
+      }
       if (this.flash[i] > 0) this.flash[i] -= dt;
       if (this.orbCooldown[i] > 0) this.orbCooldown[i] -= dt;
       if (this.touchCd[i] > 0) this.touchCd[i] -= dt;
@@ -528,16 +674,61 @@ export class EnemySystem {
         v.near.count = v.near.outlined = 0;
         if (v.far) v.far.count = 0;
       }
+      if (this.behemothBatch) {
+        this.behemothBatch.count = this.behemothBatch.outlined = 0;
+      }
       const stats = this.lodStats;
       stats.outlined = stats.near = stats.far = 0;
 
-      // 第 0 輪：有描邊的近處＋遠處；第 1 輪：沒描邊的近處（接在有描邊的後面）
+      // 第 0 輪：有描邊的近處＋遠處＋巨石巨屍；第 1 輪：沒描邊的近處（接在有描邊的後面）
       for (let pass = 0; pass < 2; pass++) {
         for (let i = 0; i < this.count; i++) {
           const rx = this.px[i] + (this.x[i] - this.px[i]) * alpha;
           const rz = this.pz[i] + (this.z[i] - this.pz[i]) * alpha;
           // 畫面外視錐剔除（留 0.28 NDC 邊界防邊緣突現）：省掉 ~70% 無效 GPU 頂點運算
           if (rig && !rig.isOnScreen(rx, rz, 0.28)) continue;
+
+          const kind = this.kind[i];
+          const scale = e.kinds[kind].scale;
+
+          // 巨石巨屍使用獨立 3 段動作模型批次（僅在第 0 輪寫入，永遠近處精細＋描邊）
+          if (kind === BEHEMOTH && this.behemothBatch) {
+            if (pass !== 0) continue;
+            const bb = this.behemothBatch;
+            if (bb.count >= bb.body.instanceMatrix.count) continue;
+            const bs = this.bState[i];
+            const bh = CONFIG.behemoth;
+            let clipBase = BEHEMOTH_WALK_BASE;
+            let animU = this.gaitPhase[i];
+            if (bs === BH_WINDUP) {
+              clipBase = BEHEMOTH_WINDUP_BASE;
+              animU = Math.max(0, Math.min(0.98, 1 - this.bTimer[i] / bh.windupTime));
+            } else if (bs === BH_RECOVER) {
+              clipBase = BEHEMOTH_THROW_BASE;
+              animU = Math.max(0, Math.min(0.98, 1 - this.bTimer[i] / bh.recoverTime));
+            } else {
+              const sp = Math.hypot(this.vx[i], this.vz[i]);
+              const dPhase = sp > 0.05 ? (sp * frameDt) / (stride * scale * 0.85) : frameDt * 0.14;
+              let ph = this.gaitPhase[i] + dPhase;
+              if (ph >= 1) ph -= Math.floor(ph);
+              this.gaitPhase[i] = ph;
+              animU = ph;
+            }
+            d.position.set(rx, 0, rz);
+            d.rotation.set(0, this.yaw[i], 0);
+            d.scale.setScalar(scale);
+            d.updateMatrix();
+            const slot = bb.count++;
+            bb.body.setMatrixAt(slot, d.matrix);
+            const o = slot * 3;
+            bb.animData[o] = clipBase;
+            bb.animData[o + 1] = animU;
+            bb.animData[o + 2] = (this.slowT[i] > 0 ? 8 : 0) + (this.flash[i] > 0 ? 1 : 0);
+            if (bb.outline) stats.outlined++;
+            else stats.near++;
+            continue;
+          }
+
           const dx = rx - refX;
           const dz = rz - refZ;
           const d2 = dx * dx + dz * dz;
@@ -547,8 +738,6 @@ export class EnemySystem {
           if ((pass === 0) === (tier === 1)) continue;
 
           const chase = this.state[i] === CHASE;
-          const kind = this.kind[i];
-          const scale = e.kinds[kind].scale;
           const sp = Math.hypot(this.vx[i], this.vz[i]);
           // 腳步循環相位跟實際移動速度連動（原地停著時極慢微晃）；體型大的步伐也大
           const dPhase = sp > 0.05 ? (sp * frameDt) / (stride * scale) : frameDt * 0.16;
@@ -573,25 +762,30 @@ export class EnemySystem {
           // z = 變慢 × 8 + 種類 × 2 + 閃白（0/1）：著色器拆開來，依種類上色、變慢時偏冰藍、再疊閃白
           b.animData[o + 2] = (this.slowT[i] > 0 ? 8 : 0) + kind * 2 + (this.flash[i] > 0 ? 1 : 0);
         }
-        if (pass === 0) for (const v of batches) v.near.outlined = v.near.count;
-      }
-
-      for (const v of batches) {
-        for (const b of [v.near, v.far]) {
-          if (!b) continue;
-          b.body.count = b.count;
-          if (b.outline) b.outline.count = b.outlined;
-          if (b.count === 0) continue;
-          // 只上傳這一幀用到的部分
-          const im = b.body.instanceMatrix;
-          im.clearUpdateRanges();
-          im.addUpdateRange(0, b.count * 16);
-          im.needsUpdate = true;
-          b.animAttr.clearUpdateRanges();
-          b.animAttr.addUpdateRange(0, b.count * 3);
-          b.animAttr.needsUpdate = true;
+        if (pass === 0) {
+          for (const v of batches) v.near.outlined = v.near.count;
+          if (this.behemothBatch) this.behemothBatch.outlined = this.behemothBatch.count;
         }
       }
+
+      const upload = (b: LodBatch | null): void => {
+        if (!b) return;
+        b.body.count = b.count;
+        if (b.outline) b.outline.count = b.outlined;
+        if (b.count === 0) return;
+        const im = b.body.instanceMatrix;
+        im.clearUpdateRanges();
+        im.addUpdateRange(0, b.count * 16);
+        im.needsUpdate = true;
+        b.animAttr.clearUpdateRanges();
+        b.animAttr.addUpdateRange(0, b.count * 3);
+        b.animAttr.needsUpdate = true;
+      };
+      for (const v of batches) {
+        upload(v.near);
+        upload(v.far);
+      }
+      upload(this.behemothBatch);
       return;
     }
 

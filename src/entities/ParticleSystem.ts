@@ -315,6 +315,72 @@ export class ParticleSystem {
     }
   }
 
+  /** 巨石砸地：熾紅震波環＋碎石四散＋厚重塵煙 */
+  boulderSmash(x: number, z: number, radius: number): void {
+    this.spawn(SPRITE.RING, x, 0.12, z, 0, 0, 0, 0.38, 0.6, radius * 2.1, 0xff4c3b, { glow: true, alpha: 0.9 });
+    this.spawn(SPRITE.SPARK, x, 0.35, z, 0, 0, 0, 0.14, 2.2, 1.0, COLOR.fire, { glow: true, hold: true });
+    // 四散混凝土碎塊（帶重力落下）
+    for (let k = 0; k < 14; k++) {
+      const a = (k / 14) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const sp = 2.6 + Math.random() * 4.4;
+      this.spawn(
+        SPRITE.DROP,
+        x + Math.sin(a) * 0.35,
+        0.35,
+        z + Math.cos(a) * 0.35,
+        Math.sin(a) * sp,
+        3.2 + Math.random() * 3.4,
+        Math.cos(a) * sp,
+        0.65 + Math.random() * 0.25,
+        0.24 + Math.random() * 0.16,
+        0.14,
+        k % 3 === 0 ? 0x8b7e91 : 0x524858,
+        { gravity: 15, drag: 1.4, spin: (Math.random() - 0.5) * 14 },
+      );
+    }
+    // 滾滾揚塵煙霧
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2 + Math.random() * 0.4;
+      const sp = 1.4 + Math.random() * 2.2;
+      this.spawn(
+        SPRITE.SMOKE,
+        x + Math.sin(a) * 0.5,
+        0.25,
+        z + Math.cos(a) * 0.5,
+        Math.sin(a) * sp,
+        0.6 + Math.random() * 0.9,
+        Math.cos(a) * sp,
+        0.65 + Math.random() * 0.25,
+        0.65,
+        1.55,
+        k % 2 === 0 ? COLOR.smoke : COLOR.dust,
+        { drag: 2.6, alpha: 0.72, spin: (Math.random() - 0.5) * 2 },
+      );
+    }
+  }
+
+  /** 殘留裂地傷害區：緩緩升起的暗紅火星與熱煙 */
+  craterEmber(x: number, z: number, radius: number): void {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.sqrt(Math.random()) * radius;
+    const px = x + Math.sin(a) * r;
+    const pz = z + Math.cos(a) * r;
+    this.spawn(
+      SPRITE.SPARKLE,
+      px,
+      0.12,
+      pz,
+      (Math.random() - 0.5) * 0.4,
+      1.1 + Math.random() * 0.9,
+      (Math.random() - 0.5) * 0.4,
+      0.55 + Math.random() * 0.25,
+      0.16,
+      0.04,
+      Math.random() < 0.5 ? 0xff5438 : 0xffaa44,
+      { glow: true, drag: 1.5, alpha: 0.85 },
+    );
+  }
+
   update(frameDt: number): void {
     const dt = frameDt;
     if (dt > 0) {

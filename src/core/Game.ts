@@ -4,7 +4,8 @@ import { Loop } from './Loop';
 import { Player } from '../entities/Player';
 import { ParticleSystem } from '../entities/ParticleSystem';
 import { ProjectileSystem } from '../entities/ProjectileSystem';
-import { CHASE, EnemySystem, RUNNER, TANK, WANDER } from '../entities/EnemySystem';
+import { BEHEMOTH, BH_WINDUP, CHASE, EnemySystem, RUNNER, TANK, WANDER } from '../entities/EnemySystem';
+import { BoulderHazardSystem } from '../entities/BoulderHazardSystem';
 import { CANDY, ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
 import { clonePinkPlayerModel, loadPlayerModel, type PlayerModel } from '../entities/PlayerModel';
 import { Buddy } from '../entities/Buddy';
@@ -84,6 +85,14 @@ export class Game {
   readonly audio = new SoundEngine();
   private readonly projectiles: ProjectileSystem;
   private readonly enemies: EnemySystem;
+  private readonly boulders: BoulderHazardSystem;
+  private readonly bossPosTmp = { x: 0, z: 0 };
+  private readonly bossBarBuf = Array.from({ length: CONFIG.behemoth.hardMax }, () => ({
+    x: 0,
+    y: 0,
+    frac: 1,
+    throwing: false,
+  }));
   private readonly hash: SpatialHash;
   /** 殭屍追擊尋路（繞過建築） */
   private readonly flow = new FlowField();
@@ -180,6 +189,16 @@ export class Game {
     this.particles = new ParticleSystem(this.scene);
     this.projectiles = new ProjectileSystem(this.scene);
     this.enemies = new EnemySystem(this.scene, zombieModels);
+    this.boulders = new BoulderHazardSystem(this.scene);
+    this.enemies.onBehemothWindup = (id, x, z, tx, tz, wt, ft) => {
+      this.boulders.startWindup(id, x, z, tx, tz, wt, ft);
+      this.audio.behemothRoar();
+    };
+    this.enemies.onBehemothRelease = (id, sx, sy, sz, tx, tz, ft) => {
+      this.boulders.releaseThrow(id, sx, sy, sz, tx, tz, ft);
+      this.audio.boulderThrow();
+    };
+    this.enemies.onBehemothCancel = (id) => this.boulders.cancelWindup(id);
     this.pickups = new PickupSystem(this.scene, this.chunks); // 要在第一次 chunks.update 之前建立
     this.fanWave = new FanWave(this.scene);
     this.orbit = new OrbitShield(this.scene);
@@ -290,12 +309,14 @@ export class Game {
     // GPU 要當場編譯，手機上會卡一下（實測桌機第一次就要 400ms 以上）
     this.shockwave.setVisibleForPrecompile(true);
     this.fanWave.setVisibleForPrecompile(true);
+    this.boulders.setVisibleForPrecompile(true);
     this.buddy.setVisibleForPrecompile(true);
     this.dog.setVisibleForPrecompile(true);
     this.star.setVisibleForPrecompile(true);
     this.renderer.compile(this.scene, this.rig.camera);
     this.shockwave.setVisibleForPrecompile(false);
     this.fanWave.setVisibleForPrecompile(false);
+    this.boulders.setVisibleForPrecompile(false);
     this.buddy.setVisibleForPrecompile(false);
     this.dog.setVisibleForPrecompile(false);
     this.star.setVisibleForPrecompile(false);
@@ -375,6 +396,12 @@ export class Game {
     const useFlow = CONFIG.enemy.flowField.enabled;
     if (useFlow) this.flow.update(dt, p.x, p.z, this.chunks);
     en.update(dt, p, this.hash, this.chunks, useFlow ? this.flow : undefined);
+    this.boulders.update(dt, p, this.particles, {
+      onImpact: () => {
+        this.rig.addTrauma(CONFIG.behemoth.impactTrauma);
+        this.audio.boulderImpact();
+      },
+    });
     if (en.rammed > 0) {
       // 衝撞：撞飛殭屍的手感（小震、音效、火花）
       this.rig.addTrauma(0.12);
@@ -418,6 +445,7 @@ export class Game {
       this.prevWavesSpawned = this.spawner.wavesSpawned;
       this.waveRushTimer = 14;
       this.audio.waveSpawn();
+      if (this.spawner.lastWaveHadBehemoth) this.audio.behemothRoar();
     }
     if (this.waveRushTimer > 0) this.waveRushTimer = Math.max(0, this.waveRushTimer - dt);
     // 動態 BGM 張力：屍潮／狂暴／腎上腺素 = 2（全開），混戰或 1 分鐘後 = 1，開局 = 0
@@ -436,7 +464,7 @@ export class Game {
     const lastStandMul = this.mods.lastStand > 0 && p.maxHp > 0 ? 1 + this.mods.lastStand * (1 - p.hp / p.maxHp) : 1;
     this.fanWave.updateWaves(dt, en, this.hash, this.chunks, this.mods, lastStandMul, this.particles, {
       onHit: (enemyIdx, bx, by, bz, dmg, crit) => {
-        this.audio.hit(crit || en.kind[enemyIdx] === TANK);
+        this.audio.hit(crit || en.kind[enemyIdx] === TANK || en.kind[enemyIdx] === BEHEMOTH);
         if (crit) this.showCrit(bx, by, bz, dmg);
       },
     });
@@ -492,13 +520,21 @@ export class Game {
       if (en.hp[i] <= 0) {
         this.kills++;
         const isTank = en.kind[i] === TANK;
-        // 金卡「吸血」：回復最大血量的一定比例（坦克比較多）
-        if (ls) stolen += isTank ? ls.tankHealPct : ls.healPct;
-        // 殺死直接拿經驗（坦克給比較多；「大胃王」有加成）
+        const isBehemoth = en.kind[i] === BEHEMOTH;
+        const isHeavy = isTank || isBehemoth;
+        // 金卡「吸血」：回復最大血量的一定比例（坦克／巨石巨屍比較多）
+        if (ls) stolen += isBehemoth ? ls.behemothHealPct : isTank ? ls.tankHealPct : ls.healPct;
+        // 殺死直接拿經驗（巨石巨屍給 25 XP；「大胃王」有加成）
         this.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[en.kind[i]].xp * p.stats.xpMul);
         this.particles.death(en.x[i], en.z[i]);
-        this.pickups.onKill(en.x[i], en.z[i], isTank);
-        this.audio.zombieDeath(isTank);
+        if (isBehemoth) {
+          this.particles.boulderSmash(en.x[i], en.z[i], 1.5);
+          this.pickups.spawnCandies(CONFIG.behemoth.candyDrops, en.x[i], en.z[i], 0.9);
+          this.pickups.spawn(p.hp / p.maxHp < 0.7 ? HEAL : ENERGY, en.x[i], en.z[i]);
+        } else {
+          this.pickups.onKill(en.x[i], en.z[i], isTank);
+        }
+        this.audio.zombieDeath(isHeavy);
         en.remove(i);
       }
     }
@@ -581,7 +617,7 @@ export class Game {
         en.hit(i, dmg, pr.vx[b] / sp, pr.vz[b] / sp, CONFIG.enemy.knockback * pr.kb[b]);
         if (m.iceSlow > 0) en.applySlow(i, 1 - m.iceSlow, m.iceTime);
         this.particles.hit(bx, pr.y, bz, pr.vx[b] / sp, pr.vz[b] / sp);
-        this.audio.hit(crit || en.kind[i] === TANK);
+        this.audio.hit(crit || en.kind[i] === TANK || en.kind[i] === BEHEMOTH);
         if (crit) this.showCrit(bx, pr.y, bz, dmg);
         if (pr.pierce[b] > 0) {
           pr.pierce[b]--;
@@ -867,6 +903,8 @@ export class Game {
     this.kills = 0;
     this.candies = 0;
     this.enemies.reset();
+    this.boulders.reset();
+    this.hud.updateBossBars(this.bossBarBuf, 0);
     this.projectiles.reset();
     this.pickups.reset();
     this.particles.reset();
@@ -917,6 +955,8 @@ export class Game {
     this.dog.reset();
     this.star.reset();
     this.enemies.reset();
+    this.boulders.reset();
+    this.hud.updateBossBars(this.bossBarBuf, 0);
     this.projectiles.reset();
     this.pickups.reset();
     this.particles.reset();
@@ -964,6 +1004,7 @@ export class Game {
     this.dog.render(a, dt);
     this.star.render(a, dt);
     this.enemies.render(a, dt, p.viewX, p.viewZ, this.rig);
+    this.boulders.render(a, dt, this.enemies);
     this.pickups.render(a, dt);
     this.projectiles.render(a);
     this.fanWave.render();
@@ -1024,7 +1065,28 @@ export class Game {
 
     this.hud.update(p, this.time, this.kills, this.candies, this.progression.level, this.progression.xpFrac);
     this.hud.updateSpecials(this.progression.specials);
-    this.hud.setWaveWarning(this.state === 'playing' && this.spawner.waveIncoming);
+    this.hud.setWaveWarning(
+      this.state === 'playing' && this.spawner.waveIncoming,
+      this.spawner.nextWaveHasBehemoth(this.time),
+    );
+    // 投影視野內巨石巨屍的頭頂精簡像素血條
+    let bossBarN = 0;
+    if (this.state === 'playing' || this.state === 'paused' || this.state === 'levelup') {
+      const en = this.enemies;
+      const barY = CONFIG.enemy.modelHeight * CONFIG.enemy.kinds[BEHEMOTH].scale + 0.45;
+      for (let i = 0; i < en.count && bossBarN < this.bossBarBuf.length; i++) {
+        if (en.kind[i] !== BEHEMOTH || en.hp[i] <= 0) continue;
+        en.getRenderPos(i, a, this.bossPosTmp);
+        if (!this.rig.isOnScreen(this.bossPosTmp.x, this.bossPosTmp.z, 0.08)) continue;
+        this.rig.toScreen(this.bossPosTmp.x, barY, this.bossPosTmp.z, this.screenPt);
+        const slot = this.bossBarBuf[bossBarN++];
+        slot.x = this.screenPt.x;
+        slot.y = this.screenPt.y;
+        slot.frac = en.hp[i] / Math.max(1, en.maxHp[i]);
+        slot.throwing = en.bState[i] === BH_WINDUP;
+      }
+    }
+    this.hud.updateBossBars(this.bossBarBuf, bossBarN);
     this.debug.update(frameDt, this.renderer, () => {
       const c = this.chunks;
       const en = this.enemies;
@@ -1038,10 +1100,10 @@ export class Game {
         `culled ${s.culled}  despawned ${s.despawned}  full-skip ${s.skippedFull}\n` +
         `bullets ${this.projectiles.count}  xp ${this.progression.xp.toFixed(1)}/${this.progression.xpToNext()} (×${p.stats.xpMul.toFixed(2)})\n` +
         `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}  candy ${this.pickups.countOf(CANDY)}  (run ${this.candies})\n` +
-        `chunkMax ${this.diff.chunkMax.toFixed(1)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}  runner ${Math.round(this.diff.runner * 100)}%  tanks ${Math.floor(this.diff.tanks)}\n` +
+        `chunkMax ${this.diff.chunkMax.toFixed(1)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}  runner ${Math.round(this.diff.runner * 100)}%  tanks ${Math.floor(this.diff.tanks)}  behemoth ${en.countByKind(BEHEMOTH)}\n` +
         `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  seed ${c.seed.toString(16).padStart(8, '0')}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
         `gold ${fx.ownedGold.join(',') || '-'}  adrenaline ${fx.timers.adrenaline.toFixed(1)}s  berserk ${fx.timers.berserk.toFixed(1)}s  shot ${this.milkShot.stats.damage.toFixed(1)}dmg / ${this.milkShot.stats.interval.toFixed(3)}s${fx.force ? `  next: ${fx.force}` : ''}\n` +
-        `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [M] map ${c.isDebugVisual ? 'GREYBOX' : 'textured'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [L] level up  [P] pickups  [G]/[R] next gold/red`
+        `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [M] map ${c.isDebugVisual ? 'GREYBOX' : 'textured'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [H] +behemoth  [L] level up  [P] pickups  [G]/[R] next gold/red`
       );
     });
   };
@@ -1062,6 +1124,7 @@ export class Game {
       if (e.code === 'KeyM') this.chunks.setDebugVisual(!this.chunks.isDebugVisual);
       if (e.code === 'KeyI') this.debugInvincible = !this.debugInvincible;
       if (e.code === 'KeyK') this.debugSpawnRing(50);
+      if (e.code === 'KeyH') this.debugSpawnBehemoth();
       if (e.code === 'KeyP') {
         // 在奶蛙前方放一顆愛心、一顆閃電、一撮奶糖
         this.pickups.spawn(HEAL, this.player.x - 2.5, this.player.z - 3);
@@ -1125,6 +1188,21 @@ export class Game {
     const red = fx.has('berserk');
     pr.tintG = red ? 0.45 : 1;
     pr.tintB = red ? 0.4 : 1;
+  }
+
+  /** 除錯用：在玩家前方約 11m 空地生出一隻巨石巨屍 */
+  debugSpawnBehemoth(): void {
+    const p = this.player;
+    const rad = CONFIG.enemy.radius * CONFIG.enemy.kinds[BEHEMOTH].scale + 0.3;
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      const x = p.x + Math.sin(a) * 11;
+      const z = p.z - Math.cos(a) * 11;
+      if (!this.chunks.isBlocked(x, z, rad)) {
+        if (this.enemies.spawn(x, z, CHASE, Math.max(2.2, this.diff.hpMul), BEHEMOTH, true)) this.audio.behemothRoar();
+        return;
+      }
+    }
   }
 
   /** 壓力測試：在奶蛙周圍一圈生出 n 隻追擊中的殭屍 */

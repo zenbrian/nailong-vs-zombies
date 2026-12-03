@@ -757,6 +757,57 @@ body::after {
   }
 }
 
+#wave-warning.boss .wave-text {
+  color: #ffe3b8 !important;
+  text-shadow:
+    2px 0 0 var(--px-ink),
+    -2px 0 0 var(--px-ink),
+    0 2px 0 var(--px-ink),
+    0 -2px 0 var(--px-ink),
+    2px 2px 0 var(--px-ink),
+    -2px -2px 0 var(--px-ink),
+    2px -2px 0 var(--px-ink),
+    -2px 2px 0 var(--px-ink),
+    0 0 16px var(--px-orange),
+    0 0 30px rgba(255, 59, 79, 0.95) !important;
+}
+
+/* ── 巨石巨屍頭頂像素血條 ── */
+#boss-hp-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: hidden;
+}
+.boss-hp {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 68px;
+  will-change: transform;
+}
+.boss-hp-bar {
+  height: 7px;
+  background: var(--bar-bg);
+  box-shadow:
+    0 0 0 2px var(--px-ink),
+    0 0 0 3px var(--px-frame),
+    0 2px 6px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+.boss-hp-fill {
+  height: 100%;
+  transform-origin: left center;
+  background: linear-gradient(to bottom, #ff7a6b 0%, #ff3b4f 55%, #b81932 100%);
+}
+.boss-hp.throwing .boss-hp-bar {
+  box-shadow:
+    0 0 0 2px var(--px-ink),
+    0 0 0 3px var(--px-orange),
+    0 0 12px 2px rgba(255, 110, 50, 0.75);
+}
+
 /* ── 受傷特效 ── */
 /* 受傷：四周暗紅一閃，0.45 秒淡出。
    用內陰影沿著四邊畫：紅色是貼著畫面邊緣、粗細一致的一圈細框，角落不會特別厚 */

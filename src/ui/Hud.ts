@@ -50,7 +50,11 @@ export class Hud {
   }
 
   private readonly waveEl: HTMLElement;
+  private readonly waveTextEl: HTMLElement;
   private waveShown = false;
+  private waveBoss = false;
+  private readonly bossLayer: HTMLElement;
+  private readonly bossBars: { el: HTMLElement; fill: HTMLElement }[] = [];
   private readonly hurtEl: HTMLElement;
   private readonly lowHpEl: HTMLElement;
   private lowHpShown = false;
@@ -58,6 +62,7 @@ export class Hud {
   /** 主畫面期間隱藏遊戲中 HUD */
   setVisible(on: boolean): void {
     this.hudEl.style.display = on ? '' : 'none';
+    this.bossLayer.style.display = on ? '' : 'none';
   }
 
   /** 受傷：畫面四周閃一下暗紅色再淡出。strength 0~1（傷越重越紅） */
@@ -70,11 +75,33 @@ export class Hud {
     el.classList.add('active');
   }
 
-  /** 屍潮警告：畫面邊緣紅光閃爍 + 中上方文字 */
-  setWaveWarning(on: boolean): void {
-    if (on === this.waveShown) return;
-    this.waveShown = on;
-    this.waveEl.classList.toggle('visible', on);
+  /** 屍潮警告：畫面邊緣紅光閃爍 + 中上方文字（2:00 起帶巨石巨屍時切換為頭目警示） */
+  setWaveWarning(on: boolean, behemoth = false): void {
+    if (on !== this.waveShown) {
+      this.waveShown = on;
+      this.waveEl.classList.toggle('visible', on);
+    }
+    if (on && behemoth !== this.waveBoss) {
+      this.waveBoss = behemoth;
+      this.waveEl.classList.toggle('boss', behemoth);
+      this.waveTextEl.textContent = behemoth ? '!! 巨石巨屍來襲 !!' : '!! 屍潮來襲 !!';
+    }
+  }
+
+  /** 更新視野內巨石巨屍頭頂的精簡像素血條（使用物件池避免每幀建立 DOM） */
+  updateBossBars(items: readonly { x: number; y: number; frac: number; throwing: boolean }[], count: number): void {
+    for (let i = 0; i < this.bossBars.length; i++) {
+      const slot = this.bossBars[i];
+      if (i < count) {
+        const it = items[i];
+        slot.el.style.display = 'block';
+        slot.el.style.transform = `translate3d(${it.x.toFixed(1)}px, ${it.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        slot.fill.style.transform = `scaleX(${Math.max(0, Math.min(1, it.frac))})`;
+        slot.el.classList.toggle('throwing', it.throwing);
+      } else if (slot.el.style.display !== 'none') {
+        slot.el.style.display = 'none';
+      }
+    }
   }
 
   /** 浮動文字（例如撿到補給的 +25 HP），飄上去後自己消失 */
@@ -196,6 +223,7 @@ export class Hud {
           </div>
         </div>
       </div>
+      <div id="boss-hp-layer"></div>
       <div id="wave-warning"><div class="wave-text px-title">!! 屍潮來襲 !!</div></div>
       <div id="lowhp-vignette"></div>
       <div id="adrenaline-fx"><div class="adr-pulse"></div><div class="adr-lines"></div><div class="adr-rush"></div></div>
@@ -205,6 +233,16 @@ export class Hud {
     this.hurtEl = root.querySelector<HTMLElement>('#hurt-flash')!;
     this.lowHpEl = root.querySelector<HTMLElement>('#lowhp-vignette')!;
     this.waveEl = root.querySelector<HTMLElement>('#wave-warning')!;
+    this.waveTextEl = root.querySelector<HTMLElement>('#wave-warning .wave-text')!;
+    this.bossLayer = root.querySelector<HTMLElement>('#boss-hp-layer')!;
+    for (let i = 0; i < CONFIG.behemoth.hardMax; i++) {
+      const el = document.createElement('div');
+      el.className = 'boss-hp';
+      el.style.display = 'none';
+      el.innerHTML = '<div class="boss-hp-bar"><div class="boss-hp-fill"></div></div>';
+      this.bossLayer.appendChild(el);
+      this.bossBars.push({ el, fill: el.querySelector<HTMLElement>('.boss-hp-fill')! });
+    }
     const q = (sel: string) => root.querySelector<HTMLElement>(sel)!;
     this.hpStat = q('#hud .hp');
     this.adrenEl = root.querySelector<HTMLElement>('#adrenaline-fx')!;

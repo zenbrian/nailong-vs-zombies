@@ -2,7 +2,7 @@ import { CONFIG } from '../config';
 import { ChunkManager } from '../world/ChunkManager';
 import type { CameraRig } from '../world/CameraRig';
 import type { FlowField } from '../world/FlowField';
-import { CHASE, NORMAL, RUNNER, TANK, WANDER, type EnemySystem } from '../entities/EnemySystem';
+import { BEHEMOTH, CHASE, NORMAL, RUNNER, TANK, WANDER, type EnemySystem } from '../entities/EnemySystem';
 import type { Player } from '../entities/Player';
 import type { DifficultyParams } from './Difficulty';
 
@@ -30,12 +30,15 @@ export class Spawner {
     return this.waveTimer <= CONFIG.spawner.waveWarning;
   }
   wavesSpawned = 0;
+  /** 最近一波屍潮是否包含巨石巨屍（給 Game 播放巨獸咆哮） */
+  lastWaveHadBehemoth = false;
 
   /** 除錯統計 */
   readonly stats = {
     chunkSpawned: 0,
     waveSpawned: 0,
     tanksSpawned: 0,
+    behemothsSpawned: 0,
     culled: 0,
     skippedFull: 0,
     despawned: 0,
@@ -56,7 +59,22 @@ export class Spawner {
     this.lastSpawnAt.clear();
     this.waveTimer = CONFIG.spawner.waveInterval;
     this.wavesSpawned = 0;
+    this.lastWaveHadBehemoth = false;
     for (const k of Object.keys(this.stats) as (keyof typeof this.stats)[]) this.stats[k] = 0;
+  }
+
+  /** 下一波即將來襲的屍潮是否會帶巨石巨屍（供 3 秒前警告文字切換） */
+  nextWaveHasBehemoth(time: number): boolean {
+    const arriveAt = time + Math.max(0, this.waveTimer);
+    return this.behemothQuotaAt(arriveAt) > 0 && this.enemies.countByKind(BEHEMOTH) < Math.min(CONFIG.behemoth.maxAlive, CONFIG.behemoth.hardMax);
+  }
+
+  private behemothQuotaAt(timeSec: number): number {
+    const bh = CONFIG.behemoth;
+    // 保留 0.5 秒寬容度，確保 2:00（120s）第 2 波準時登場
+    if (timeSec + 0.5 < bh.spawnMinTime) return 0;
+    const steps = Math.floor(Math.max(0, timeSec + 0.5 - bh.spawnMinTime) / 120);
+    return Math.min(bh.maxPerWave, 1 + steps);
   }
 
   update(dt: number, time: number, p: Player, diff: DifficultyParams): void {
@@ -64,17 +82,18 @@ export class Spawner {
     this.waveTimer -= dt;
     if (this.waveTimer <= 0) {
       this.waveTimer += CONFIG.spawner.waveInterval;
-      this.spawnWave(p, diff);
+      this.spawnWave(time, p, diff);
     }
     // (A) 區塊刷怪
     this.processChunks(time, p, diff);
   }
 
-  private spawnWave(p: Player, diff: DifficultyParams): void {
+  private spawnWave(time: number, p: Player, diff: DifficultyParams): void {
     const s = CONFIG.spawner;
     const n = Math.round(diff.wave);
     const offset = Math.random() * Math.PI * 2;
     this.wavesSpawned++;
+    this.lastWaveHadBehemoth = false;
     const step = (Math.PI * 2) / Math.max(1, n);
     // 坦克平均分散在包圍圈上（例如 3 隻就每隔 1/3 圈一隻）
     const tanks = Math.min(n, Math.floor(diff.tanks));
@@ -111,6 +130,42 @@ export class Spawner {
       this.enemies.spawn(x, z, CHASE, diff.hpMul, kind, true);
       this.stats.waveSpawned++;
       if (kind === TANK) this.stats.tanksSpawned++;
+    }
+
+    // 2:00 起屍潮額外刷新巨石巨屍（遵守場上同時存活上限，確保玩家仍可閃避）
+    const bh = CONFIG.behemoth;
+    const quota = this.behemothQuotaAt(time);
+    const room = Math.max(0, Math.min(bh.maxAlive, bh.hardMax) - this.enemies.countByKind(BEHEMOTH));
+    const toSpawn = Math.min(quota, room);
+    if (toSpawn > 0) {
+      const bRad = CONFIG.enemy.radius * CONFIG.enemy.kinds[BEHEMOTH].scale;
+      const bOffset = offset + Math.PI / Math.max(2, toSpawn);
+      const bStep = (Math.PI * 2) / toSpawn;
+      for (let b = 0; b < toSpawn; b++) {
+        let bx = 0;
+        let bz = 0;
+        let ok = false;
+        for (let j = 0; j < 8 && !ok; j++) {
+          const a = bOffset + b * bStep + (j === 0 ? 0 : (Math.random() - 0.5) * 0.9);
+          for (let r = s.waveRadius; r <= s.waveRadius + 28; r += 1.5) {
+            bx = p.x + Math.sin(a) * r;
+            bz = p.z + Math.cos(a) * r;
+            if (this.chunks.isBlocked(bx, bz, bRad + 0.3)) continue;
+            if (this.flow && !this.flow.isReachable(bx, bz)) continue;
+            ok = true;
+            break;
+          }
+        }
+        if (!ok) continue;
+        if (!this.makeRoom(p)) {
+          this.stats.skippedFull++;
+          break;
+        }
+        this.enemies.spawn(bx, bz, CHASE, diff.hpMul, BEHEMOTH, true);
+        this.stats.waveSpawned++;
+        this.stats.behemothsSpawned++;
+        this.lastWaveHadBehemoth = true;
+      }
     }
   }
 
