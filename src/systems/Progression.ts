@@ -27,14 +27,9 @@ export class Progression {
 
   xpToNext(): number {
     const L = this.level;
-    // 中後期：殭屍變多後擊殺經驗也變多，所以升級門檻成長得比較快，避免能力等級甩開難度
-    const late = 5 + L * 5 + Math.pow(L, 1.6);
-    // 前期：門檻很低，開局很快就能拿到前幾個能力（Lv1→2 要 3 隻、Lv2→3 要 5 隻）
-    const early = 1 + 2 * L + 0.15 * Math.pow(L, 2.4);
-    // 從前期曲線平滑接回中後期曲線，Lv8 起完全等於中後期
-    // 各級門檻：3, 5, 9, 15, 24, 36, 52, 72, 83…
-    const w = Math.min(1, Math.pow((L - 1) / 7, 2.5));
-    return Math.floor(early + (late - early) * w);
+    // 單一條平滑曲線：前期很快（Lv1→2 要 3 隻、Lv2→3 要 5 隻），之後每級穩定變多一點，沒有陡升的斷層
+    // 各級門檻：3, 5, 8, 12, 16, 21, 26, 32, 38, 44 … Lv15 80、Lv20 125、Lv30 238
+    return Math.floor(1 + 1.5 * L + 0.5 * Math.pow(L, 1.75));
   }
 
   get xpFrac(): number {

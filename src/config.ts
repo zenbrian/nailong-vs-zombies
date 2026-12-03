@@ -60,8 +60,10 @@ export const CONFIG = {
   joystick: {
     radiusPx: 60, // 外圈半徑（推到這裡 = 1.0）
     deadZone: 0.15,
-    runEnter: 0.85, // 推到這裡開始奔跑
-    runExit: 0.7, // 退回這裡以下才恢復走路
+    runEnter: 0.85, // 推到這裡以上才算「推到底」
+    runExit: 0.7, // 奔跑中退回這裡以下才恢復走路
+    runHoldTime: 0.45, // 推到底並維持同方向這麼久（秒）才開始奔跑，避免一推就跑
+    runHoldAngle: 20, // 蓄力時「同方向」的容許偏差（度）；轉超過就重新計時
     aimFireThreshold: 0.3, // 右搖桿推過這裡才開火（太小容易誤射）
   },
 
@@ -188,7 +190,7 @@ export const CONFIG = {
     redDuration: 30, // 紅卡效果秒數
     redBlinkAt: 5, // 剩幾秒時 HUD 圖示開始閃
     // 吸血：每殺一隻回最大血量的比例；每秒最多回 maxPctPerSec（殺再快也不會無敵）
-    lifesteal: { healPct: 0.005, tankHealPct: 0.03, maxPctPerSec: 0.02 },
+    lifesteal: { healPct: 0.01, tankHealPct: 0.06, maxPctPerSec: 0.04 },
     sniper: { intervalMul: 1 / 0.6, damageMul: 2.5, tracerLen: 1.8 }, // 狙擊：攻速 -40%、傷害 ×2.5
     adrenaline: { damageTakenMul: 0.5 }, // 腎上腺素：奔跑不耗能量、受傷 -50%
     berserk: { damageMul: 1.3, intervalMul: 1 / 1.8 }, // 狂暴：傷害 +30%、攻速 +80%
