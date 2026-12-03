@@ -88,6 +88,13 @@ export class Player {
   private aimBlend = 0;
   private recoil = 0;
   private readonly tmpV = new THREE.Vector3();
+  private readonly ikV1 = new THREE.Vector3();
+  private readonly ikV2 = new THREE.Vector3();
+  private readonly ikV3 = new THREE.Vector3();
+  private readonly ikV4 = new THREE.Vector3();
+  private readonly ikV5 = new THREE.Vector3();
+  private readonly ikQ = new THREE.Quaternion();
+  private readonly ikMat = new THREE.Matrix4();
   private readonly colPos = { x: 0, z: 0 };
   /** 槍口／發射點在角色本地座標（朝 +Z）的位置；舉槍或施放光波時給彈道當起點 */
   readonly muzzleLocal = new THREE.Vector3(-0.3, 0.85, 0.55);
@@ -148,7 +155,7 @@ export class Player {
           if (forearmL) forearmL.rotation.order = 'YXZ';
           this.pistol = createGun(weapon as GunKind, CONFIG.pickup.outlineColor);
           // 依角色體型微調武器比例（奶鼠衝鋒槍精巧、西格瑪霰彈槍霸氣）
-          const gunScale = weapon === 'shotgun' ? 1.16 : weapon === 'smg' ? 0.92 : 1.0;
+          const gunScale = weapon === 'shotgun' ? 1.02 : weapon === 'smg' ? 0.92 : 1.0;
           this.pistol.group.scale.setScalar(gunScale);
           this.root.add(this.pistol.group);
         }
@@ -312,7 +319,11 @@ export class Player {
         this.animateEggBones(frameDt);
       } else {
         this.animateHumanoidBones(frameDt, style);
-        this.updateWeapon(frameDt, style);
+        if (style === 'sigma') {
+          this.updateSigmaShotgunRig(frameDt);
+        } else {
+          this.updateWeapon(frameDt, style);
+        }
       }
     } else {
       const targetAmp = this.running ? 0.18 : this.moving ? 0.1 : 0;
@@ -442,30 +453,28 @@ export class Player {
     const lerp = (from: number, to: number): number => from + (to - from) * a;
 
     if (style === 'sigma') {
-      // 西格瑪奶蛙：待機維持原本自然寬肩肌肉線條（不折手肘、不壓脖子）；舉霰彈槍時雙手端槍往前
-      const idleElbow = -0.03 * idle;
+      // 西格瑪奶蛙：雙手手臂旋轉改由 updateSigmaShotgunRig 以雙骨 IK 精準鎖在霰彈槍握把與木紋護木上
+      // 側身射擊架勢主要放在 hips（整體平滑側身），spine/head 相對扭轉控制在 ±0.12 rad 內，
+      // 徹底避免寬厚斜方肌與頸部因大角度對扭產生撕裂或黑線破圖！
+      const waddleMul = 0.4;
+      const kickBack = -this.recoil * 0.1 * a;
+      const hipsBlade = -(0.06 * (1 - a) + 0.36 * a);
+      const spineBlade = -(0.08 * (1 - a) + 0.12 * a);
+      rot('hips', 0, hipsBlade + sn * amp('spineTwist') * 0.3, cs * amp('waddle') * waddleMul);
       rot(
-        'upperArm_L',
-        lerp(shoulder + idle * breath * 0.025, -0.42),
-        0,
-        lerp(-down + idle * breath * 0.02, -0.26),
+        'spine',
+        idle * breath * 0.02 + kickBack + 0.03 * a,
+        spineBlade - sn * amp('spineTwist') * (1 - 0.6 * a),
+        -cs * amp('waddle') * 0.35 * waddleMul,
       );
       rot(
-        'lowerArm_L',
-        lerp(-amp('forearm') * 0.85 + idleElbow + sn * amp('forearmSwing'), -0.92) - this.recoil * 0.2 * a,
-        -0.9 * a,
+        'head',
+        -idle * breath * 0.02 - kickBack * 0.4,
+        -spineBlade * 0.95 + sn * amp('spineTwist') * 0.35 * (1 - 0.6 * a),
+        -cs * amp('waddle') * 0.35 * waddleMul,
       );
-      rot(
-        'upperArm_R',
-        lerp(-shoulder + idle * breath * 0.025, -0.36),
-        0,
-        lerp(down - idle * breath * 0.02, 0.24),
-      );
-      rot(
-        'lowerArm_R',
-        lerp(-amp('forearm') * 0.85 + idleElbow - sn * amp('forearmSwing'), -0.92) - this.recoil * 0.34 * a,
-        0.95 * a,
-      );
+      this.body.position.y = Math.abs(cs) * amp('bounce');
+      return;
     } else if (style === 'naishu') {
       // 奶鼠：短手自然微擺，舉衝鋒槍時右手往前微外展開，避開圓滾滾肚子
       rot('upperArm_L', shoulder + idle * breath * 0.03, 0, -0.05 + idle * breath * 0.03);
@@ -503,26 +512,201 @@ export class Player {
       );
     }
 
-    // 軀幹搖擺與扭轉（西格瑪沉穩少搖晃、奶鼠活潑多搖擺）
-    const waddleMul = style === 'sigma' ? 0.5 : style === 'naishu' ? 1.25 : 1.0;
+    // 軀幹搖擺與扭轉（奶鼠活潑多搖擺，西格瑪已在上面提前回傳）
+    const waddleMul = style === 'naishu' ? 1.25 : 1.0;
     const bounceMul = style === 'naishu' ? 1.15 : 1.0;
-    const kickBack = style === 'sigma' ? -this.recoil * 0.14 * a : 0;
     rot('hips', 0, sn * amp('spineTwist') * 0.4, cs * amp('waddle') * waddleMul);
-    rot('spine', idle * breath * 0.03 + kickBack, -sn * amp('spineTwist'), -cs * amp('waddle') * 0.4 * waddleMul);
-    rot('head', -idle * breath * 0.02 - kickBack * 0.5, sn * amp('spineTwist') * 0.5, -cs * amp('waddle') * 0.4 * waddleMul);
+    rot('spine', idle * breath * 0.03, -sn * amp('spineTwist'), -cs * amp('waddle') * 0.4 * waddleMul);
+    rot('head', -idle * breath * 0.02, sn * amp('spineTwist') * 0.5, -cs * amp('waddle') * 0.4 * waddleMul);
 
     this.body.position.y = Math.abs(cs) * amp('bounce') * bounceMul;
   }
 
   /**
-   * 手持槍枝（手槍／衝鋒槍／霰彈槍）：跟著右手前臂握把移動，依瞄準狀態抬平槍管並加上專屬後座力。
+   * 西格瑪奶蛙專屬「射擊遊戲雙手端霰彈槍」控制：
+   * - 待機／跑動（Low-Ready 橫持）：槍身斜橫於胸腹前（槍口朝左前方微下），右手握握把、左手穩穩托住木紋護木
+   * - 射擊（Shoulder-Braced 抵肩瞄準）：槍托抵住右胸肩、槍管水平朝正前方；開火後座力上仰並觸發左手拉泵動護木動作
+   * - 以解析式雙骨 IK 精準求解左右臂關節，確保雙手緊貼握把與護木、零漂浮零穿模
    */
-  private updateWeapon(frameDt: number, style: 'naiwa' | 'naishu' | 'sigma'): void {
+  private updateSigmaShotgunRig(frameDt: number): void {
+    const gun = this.pistol;
+    const b = this.bones;
+    if (!gun || !b) return;
+
+    this.recoil = damp(this.recoil, 0, 8.5, frameDt);
+    const a = this.aimBlend;
+    const moveMix = Math.min(1, this.gaitWalk + this.gaitRun);
+    const sn = Math.sin(this.gaitPhase);
+    const cs = Math.cos(this.gaitPhase);
+    const breath = Math.sin(this.idleTime * 2.2);
+
+    // 開火後座力（前段猛踢、後段左手前後拉泵動護木）
+    const kick = Math.max(0, (this.recoil - 0.3) / 0.7);
+    const pump = this.recoil > 0.05 && this.recoil < 0.65 ? Math.sin(((this.recoil - 0.05) / 0.6) * Math.PI) : 0;
+
+    // 1. 先決定霰彈槍在角色本地座標（root）的戰術持槍位置與姿態（經網格碰撞驗證，與胸腹零穿模）
+    //    Low-Ready（待機／移動橫持於腹前）→ Aim（側身平舉瞄準正前方）
+    const swayX = sn * 0.028 * moveMix * (1 - 0.7 * a);
+    const swayY = Math.abs(cs) * 0.038 * moveMix + (1 - moveMix) * breath * 0.014;
+    const gx = -0.12;
+    const gy = 1.01 + (1.04 - 1.01) * a + swayY + this.body.position.y * 0.6;
+    const gz = 0.36 + (0.40 - 0.36) * a - kick * 0.04 * a;
+
+    const rotX = 0.14 * (1 - a) - this.lean * 0.4 - kick * 0.28 * a;
+    const rotY = 0.78 * (1 - a) + sn * 0.04 * moveMix * (1 - a);
+    const rotZ = -0.06 * (1 - a);
+
+    gun.group.position.set(gx + swayX, gy, gz);
+    gun.group.rotation.order = 'YXZ';
+    gun.group.rotation.set(rotX, rotY, rotZ);
+
+    // 2. 更新軀幹與槍枝的世界矩陣，取得握把與泵動護木的外側貼合握點（避免手掌／指尖刺穿槍身）
+    this.root.updateMatrixWorld(true);
+
+    // 右手目標：木質握把右外側（掌心從右側緊貼包握，不穿出槍身另一側）
+    const gripWorld = this.ikV1.set(-0.045, -0.065, -0.025);
+    gun.group.localToWorld(gripWorld);
+
+    // 左手目標：木紋泵動護木左下緣（掌心貼合護木底部，零懸空縫隙也不刺穿槍管，開火後前後拉動上膛）
+    const forendWorld = this.ikV2.set(0.035, 0.015, 0.3 - pump * 0.09);
+    gun.group.localToWorld(forendWorld);
+
+    // 3. 解析式雙骨 IK：使用實測手掌中心向量（而非單純前臂直線），確保真正掌心貼合握點不穿出槍身
+    const upperR = b.get('upperArm_R');
+    const lowerR = b.get('lowerArm_R');
+    const upperL = b.get('upperArm_L');
+    const lowerL = b.get('lowerArm_L');
+
+    // 右手肘極向量（往右外、略下，保持大臂遠離胸口不穿模）
+    const poleR = this.ikV3.set(-0.92, 0.78, -0.05);
+    this.root.localToWorld(poleR);
+    if (upperR && lowerR) this.solveTwoBoneArmIK(upperR, lowerR, gripWorld, poleR, -0.1224, -0.1896, 0.0432);
+
+    // 左手肘極向量（往左外、自然微下前，前臂順勢上托貼合木紋護木）
+    const poleL = this.ikV3.set(0.78, 0.8, 0.16);
+    this.root.localToWorld(poleL);
+    if (upperL && lowerL) this.solveTwoBoneArmIK(upperL, lowerL, forendWorld, poleL, 0.1224, -0.1896, 0.0432);
+
+    // 4. 舉槍時更新槍口位置（給 5 連散彈與槍口火光當起點）
+    if (a > 0.55) {
+      const m = this.tmpV.copy(gun.muzzleLocal);
+      gun.group.localToWorld(m);
+      this.root.worldToLocal(m);
+      this.muzzleLocal.copy(m);
+    }
+  }
+
+  /**
+   * 解析式雙骨 IK（在 upper.parent 本地空間計算，不受角色世界旋轉與縮放影響）：
+   * 讓 lower 本地空間的實測手掌中心 (palmX, palmY, palmZ) 精準落在 targetWorld 上。
+   */
+  private solveTwoBoneArmIK(
+    upper: THREE.Bone,
+    lower: THREE.Bone,
+    targetWorld: THREE.Vector3,
+    poleWorld: THREE.Vector3,
+    palmX: number,
+    palmY: number,
+    palmZ: number,
+  ): void {
+    const parent = upper.parent;
+    const t1Arr = upper.userData.tail as number[] | undefined;
+    if (!parent || !t1Arr) return;
+
+    parent.updateMatrixWorld(true);
+    this.ikMat.copy(parent.matrixWorld).invert();
+
+    const sh = upper.position;
+    const tgt = this.ikV4.copy(targetWorld).applyMatrix4(this.ikMat);
+    const tgtX = tgt.x;
+    const tgtY = tgt.y;
+    const tgtZ = tgt.z;
+    const pole = this.ikV5.copy(poleWorld).applyMatrix4(this.ikMat);
+
+    const bind1 = this.tmpV.set(t1Arr[0], t1Arr[1], t1Arr[2]);
+    const L1 = bind1.length();
+    if (L1 < 1e-5) return;
+    bind1.divideScalar(L1);
+
+    const bind2x = palmX;
+    const bind2y = palmY;
+    const bind2z = palmZ;
+    const L2 = Math.hypot(bind2x, bind2y, bind2z);
+    if (L2 < 1e-5) return;
+
+    // 目標向量與餘弦定理求肩關節彎折角
+    const dx = tgtX - sh.x;
+    const dy = tgtY - sh.y;
+    const dz = tgtZ - sh.z;
+    const rawD = Math.hypot(dx, dy, dz);
+    if (rawD < 1e-5) return;
+
+    const minD = Math.abs(L1 - L2) + 0.004;
+    const maxD = L1 + L2 - 0.004;
+    const d = Math.max(minD, Math.min(maxD, rawD));
+    const dirX = dx / rawD;
+    const dirY = dy / rawD;
+    const dirZ = dz / rawD;
+
+    const cosA = clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1);
+    const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+
+    // 極向量投影到垂直於 dir 的平面，決定手肘彎曲方向
+    const px = pole.x - sh.x;
+    const py = pole.y - sh.y;
+    const pz = pole.z - sh.z;
+    const pDot = px * dirX + py * dirY + pz * dirZ;
+    let bx = px - dirX * pDot;
+    let by = py - dirY * pDot;
+    let bz = pz - dirZ * pDot;
+    const bl = Math.hypot(bx, by, bz);
+    if (bl > 1e-5) {
+      bx /= bl;
+      by /= bl;
+      bz /= bl;
+    } else {
+      bx = 0;
+      by = -1;
+      bz = 0;
+    }
+
+    // 目標上臂方向（肩 → 肘）
+    const uDirX = dirX * cosA + bx * sinA;
+    const uDirY = dirY * cosA + by * sinA;
+    const uDirZ = dirZ * cosA + bz * sinA;
+    const uLen = Math.hypot(uDirX, uDirY, uDirZ) || 1;
+    const elbX = sh.x + (uDirX / uLen) * L1;
+    const elbY = sh.y + (uDirY / uLen) * L1;
+    const elbZ = sh.z + (uDirZ / uLen) * L1;
+
+    // 上臂旋轉
+    this.ikV4.set(uDirX / uLen, uDirY / uLen, uDirZ / uLen);
+    upper.quaternion.setFromUnitVectors(bind1, this.ikV4);
+
+    // 目標前臂方向（肘 → 手掌）轉回 upper 旋轉後的本地空間
+    let fDirX = tgtX - elbX;
+    let fDirY = tgtY - elbY;
+    let fDirZ = tgtZ - elbZ;
+    const fLen = Math.hypot(fDirX, fDirY, fDirZ) || 1;
+    fDirX /= fLen;
+    fDirY /= fLen;
+    fDirZ /= fLen;
+
+    this.ikQ.copy(upper.quaternion).invert();
+    this.ikV4.set(fDirX, fDirY, fDirZ).applyQuaternion(this.ikQ);
+    this.tmpV.set(bind2x / L2, bind2y / L2, bind2z / L2);
+    lower.quaternion.setFromUnitVectors(this.tmpV, this.ikV4);
+  }
+
+  /**
+   * 手持槍枝（手槍／衝鋒槍）：跟著右手前臂握把移動，依瞄準狀態抬平槍管並加上專屬後座力。
+   */
+  private updateWeapon(frameDt: number, style: 'naiwa' | 'naishu'): void {
     const gun = this.pistol;
     const forearm = this.bones?.get('lowerArm_R');
     if (!gun || !forearm) return;
 
-    const recoilDecay = style === 'sigma' ? 10 : style === 'naishu' ? 26 : 18;
+    const recoilDecay = style === 'naishu' ? 26 : 18;
     this.recoil = damp(this.recoil, 0, recoilDecay, frameDt);
     this.root.updateMatrixWorld(true);
 
@@ -533,22 +717,14 @@ export class Player {
     if (style === 'naishu') {
       p.z += 0.12 * this.aimBlend + 0.05;
       p.x -= 0.06;
-    } else if (style === 'sigma') {
-      p.z += 0.08 * this.aimBlend;
     }
     gun.group.position.copy(p);
 
     const a = this.aimBlend;
-    const restPitch = style === 'sigma' ? 0.72 : 1.12;
-    const kickPitch = style === 'sigma' ? 0.52 : style === 'naishu' ? 0.24 : 0.45;
-    const kickZ = style === 'sigma' ? 0.1 : style === 'naishu' ? 0.03 : 0.05;
-    gun.group.rotation.set(restPitch * (1 - a) - this.lean - this.recoil * kickPitch * a, 0, 0);
+    const kickPitch = style === 'naishu' ? 0.24 : 0.45;
+    const kickZ = style === 'naishu' ? 0.03 : 0.05;
+    gun.group.rotation.set(1.12 * (1 - a) - this.lean - this.recoil * kickPitch * a, 0, 0);
     gun.group.position.z -= this.recoil * kickZ * a;
-    if (style === 'sigma') {
-      // 待機時霰彈槍稍往前偏移並微朝前下方，槍托不會垂直插進手肘
-      gun.group.position.z += 0.14 * (1 - a);
-      gun.group.position.y -= 0.04 * (1 - a);
-    }
 
     if (a > 0.55) {
       const m = this.tmpV.copy(gun.muzzleLocal);
