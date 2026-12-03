@@ -26,6 +26,7 @@ import { LevelUpModal } from '../ui/LevelUpModal';
 import { TitleScreen } from '../ui/TitleScreen';
 import { CameraRig } from '../world/CameraRig';
 import { ChunkManager } from '../world/ChunkManager';
+import { FlowField } from '../world/FlowField';
 import type { BuildingModelSet } from '../world/BuildingModels';
 import type { VehicleModelSet } from '../world/VehicleModels';
 import { SpatialHash } from '../systems/SpatialHash';
@@ -84,6 +85,8 @@ export class Game {
   private readonly projectiles: ProjectileSystem;
   private readonly enemies: EnemySystem;
   private readonly hash: SpatialHash;
+  /** 殭屍追擊尋路（繞過建築） */
+  private readonly flow = new FlowField();
   private readonly spawner: Spawner;
   private readonly milkShot = new MilkShot();
   private readonly fanWave: FanWave;
@@ -196,7 +199,7 @@ export class Game {
     };
     this.hash = new SpatialHash(this.enemies.max);
     // Spawner 要在第一次 chunks.update 之前建立，才收得到開局周圍區塊的事件
-    this.spawner = new Spawner(this.chunks, this.enemies, this.rig);
+    this.spawner = new Spawner(this.chunks, this.enemies, this.rig, this.flow);
     this.chunks.update(this.player.x, this.player.z);
     // 主畫面階段先清空刷出的殭屍與補給，保留乾淨的暗夜街景舞台
     this.enemies.reset();
@@ -369,7 +372,9 @@ export class Game {
     if (!wasExhausted && p.exhausted) this.audio.exhausted();
     // 區塊載入屬於遊戲邏輯（會觸發刷怪），放在邏輯步裡，不依賴畫面是否有在畫
     this.chunks.update(p.x, p.z);
-    en.update(dt, p, this.hash, this.chunks);
+    const useFlow = CONFIG.enemy.flowField.enabled;
+    if (useFlow) this.flow.update(dt, p.x, p.z, this.chunks);
+    en.update(dt, p, this.hash, this.chunks, useFlow ? this.flow : undefined);
     if (en.rammed > 0) {
       // 衝撞：撞飛殭屍的手感（小震、音效、火花）
       this.rig.addTrauma(0.12);

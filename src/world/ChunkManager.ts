@@ -524,6 +524,11 @@ export class ChunkManager {
     { d: 0, x: 0, z: 0 },
   ];
 
+  /** 給尋路用：任一區塊的障礙 AABB（唯讀；未載入的區塊依地圖規則算出） */
+  solidsAt(cx: number, cz: number): readonly WorldBox[] {
+    return this.solidsOf(cx, cz);
+  }
+
   /** 取得任一區塊的障礙清單：已載入就用現成的，否則依地圖規則算出並快取 */
   private solidsOf(cx: number, cz: number): WorldBox[] {
     const k = key(cx, cz);

@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import { ChunkManager } from '../world/ChunkManager';
 import type { CameraRig } from '../world/CameraRig';
+import type { FlowField } from '../world/FlowField';
 import { CHASE, NORMAL, RUNNER, TANK, WANDER, type EnemySystem } from '../entities/EnemySystem';
 import type { Player } from '../entities/Player';
 import type { DifficultyParams } from './Difficulty';
@@ -44,6 +45,8 @@ export class Spawner {
     private readonly chunks: ChunkManager,
     private readonly enemies: EnemySystem,
     private readonly rig: CameraRig,
+    /** 追擊尋路的流場；有給的話，刷怪會避開走不到奶蛙的死角 */
+    private readonly flow?: FlowField,
   ) {
     chunks.onChunkActivated((cx, cz) => this.pending.push(cx, cz));
   }
@@ -94,6 +97,8 @@ export class Spawner {
           x = p.x + Math.sin(a) * r;
           z = p.z + Math.cos(a) * r;
           if (this.chunks.isBlocked(x, z, rad + 0.2)) continue;
+          if (this.flow && !this.flow.isReachable(x, z)) continue; // 被建築圍住的死角
+
           ok = true;
           break;
         }
@@ -238,7 +243,9 @@ export class Spawner {
     const dz = z - p.z;
     // 只看距離、不看鏡頭：minPlayerDist 已大於正常鏡頭看得到的最遠處，除錯縮放也不影響刷怪
     if (dx * dx + dz * dz < s.minPlayerDist ** 2) return false;
-    return !this.chunks.isBlocked(x, z, CONFIG.enemy.radius + 0.2);
+    if (this.chunks.isBlocked(x, z, CONFIG.enemy.radius + 0.2)) return false;
+    // 被建築完全圍住、走不到奶蛙的死角不刷（流場還沒算好或超出範圍時不擋）
+    return !this.flow || this.flow.isReachable(x, z);
   }
 
   private remember(key: string, time: number): void {

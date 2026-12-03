@@ -429,6 +429,15 @@ export const CONFIG = {
     // 遠處省運算（所有平台）：離奶蛙超過這個距離的殭屍，每 farSimInterval 步才算一次互推與建築碰撞，其他步照常移動
     farSimDist: 24, // 要大於畫面最遠角落（約 19～20.5），玩家看不到差別
     farSimInterval: 3, // 1 = 不省
+    // 追擊尋路（流場）：以奶蛙為中心的方格，殭屍沿著路繞過建築，不再卡在牆後
+    flowField: {
+      enabled: true,
+      cells: 128, // 每邊格數；範圍 = cells × cellSize（128 = 奶蛙前後左右各 64），超出範圍的殭屍直線追
+      cellSize: 1, // 格子邊長（世界單位）
+      padding: 0.4, // 建築往外擴多少才算擋住（殭屍半徑 0.45，格子中心離牆 0.5 剛好擠得過）
+      recenterSnap: 16, // 奶蛙每移動這麼遠，格子才重新對齊並重畫障礙
+      interval: 0.15, // 奶蛙換格時，最快每幾秒重算一次路徑距離
+    },
     // 受擊
     knockback: 0.25,
     flashTime: 0.1,

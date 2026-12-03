@@ -4,6 +4,7 @@ import { dampAngle } from '../core/math';
 import type { SpatialHash } from '../systems/SpatialHash';
 import type { CameraRig } from '../world/CameraRig';
 import type { ChunkManager } from '../world/ChunkManager';
+import type { FlowField } from '../world/FlowField';
 import type { Player } from './Player';
 import { ZOMBIE_CHASE_BASE, ZOMBIE_WANDER_BASE, type ZombieLodAsset, type ZombieModelSet } from './ZombieModels';
 
@@ -116,6 +117,7 @@ export class EnemySystem {
   private simStep = 0;
 
   private readonly neighbors = new Int32Array(128);
+  private readonly flowDir = { x: 0, z: 0 };
   private readonly alertQueue: number[] = [];
 
   private readonly variantBatches: VariantBatch[] | null = null;
@@ -285,7 +287,8 @@ export class EnemySystem {
    * 一個邏輯步：狀態切換 → 想走的速度 → 分離力 → 套用位移 → 推開奶蛙 / 接觸傷害。
    * hash 必須是這一步開頭用目前位置建好的。
    */
-  update(dt: number, p: Player, hash: SpatialHash, chunks?: ChunkManager): void {
+  update(dt: number, p: Player, hash: SpatialHash, chunks?: ChunkManager, flow?: FlowField): void {
+    const fdir = this.flowDir;
     const e = CONFIG.enemy;
     const n = this.count;
     const detect2 = e.detectRadius * e.detectRadius;
@@ -325,9 +328,15 @@ export class EnemySystem {
         if (this.slowT[i] <= 0) this.slowMul[i] = 1;
       }
       if (this.state[i] === CHASE) {
-        const d = Math.sqrt(d2) || 1;
-        this.vx[i] = (dx / d) * speed;
-        this.vz[i] = (dz / d) * speed;
+        if (flow && flow.sample(this.x[i], this.z[i], fdir)) {
+          // 中間有建築：沿流場繞路（沒擋住時 sample 回傳 false，照舊直線追）
+          this.vx[i] = fdir.x * speed;
+          this.vz[i] = fdir.z * speed;
+        } else {
+          const d = Math.sqrt(d2) || 1;
+          this.vx[i] = (dx / d) * speed;
+          this.vz[i] = (dz / d) * speed;
+        }
       } else {
         this.wanderTimer[i] -= dt;
         if (this.wanderTimer[i] <= 0) {
