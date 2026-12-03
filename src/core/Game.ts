@@ -6,13 +6,15 @@ import { ParticleSystem } from '../entities/ParticleSystem';
 import { ProjectileSystem } from '../entities/ProjectileSystem';
 import { CHASE, EnemySystem, TANK, WANDER } from '../entities/EnemySystem';
 import { CANDY, ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
-import type { PlayerModel } from '../entities/PlayerModel';
+import { clonePinkPlayerModel, type PlayerModel } from '../entities/PlayerModel';
+import { Buddy } from '../entities/Buddy';
 import type { ZombieModelSet } from '../entities/ZombieModels';
 import { MilkShot } from '../weapons/MilkShot';
 import { OrbitShield } from '../weapons/OrbitShield';
 import { Shockwave } from '../weapons/Shockwave';
 import { Progression, type Choice } from '../systems/Progression';
 import { recomputeStats, type StatTargets } from '../systems/Abilities';
+import { GOLD_SPECIALS } from '../systems/Specials';
 import { LevelUpModal } from '../ui/LevelUpModal';
 import { CameraRig } from '../world/CameraRig';
 import { ChunkManager } from '../world/ChunkManager';
@@ -86,6 +88,8 @@ export class Game {
   private readonly player: Player;
   private readonly particles: ParticleSystem; // 2D 卡通特效（命中、死亡、槍口火光、揚塵、閃光）
   private dustTimer = 0;
+  private readonly buddy: Buddy;
+  private readonly buddyMuzzle = { x: 0, z: 0, dx: 0, dz: 0 };
   /** 腎上腺素心跳：距離下一下還有幾秒、這是第幾下（一次心跳「咚咚」兩下） */
   private beatTimer = 0;
   private beatStep = 0;
@@ -158,6 +162,8 @@ export class Game {
     this.rig = new CameraRig(window.innerWidth / window.innerHeight);
     this.chunks = new ChunkManager(this.scene, isDebug);
     this.player = new Player(this.scene, playerModel);
+    // 金卡「奶粉！」的粉色夥伴：開局就建好（藏起來），選到卡時才出場，避免當下卡頓
+    this.buddy = new Buddy(this.scene, playerModel ? clonePinkPlayerModel(playerModel) : null);
     this.particles = new ParticleSystem(this.scene);
     this.projectiles = new ProjectileSystem(this.scene);
     this.enemies = new EnemySystem(this.scene, zombieModels);
@@ -220,8 +226,10 @@ export class Game {
     // 開局先把所有材質的 shader 編譯好。否則第一次出現補給、震波等新材質時，
     // GPU 要當場編譯，手機上會卡一下（實測桌機第一次就要 400ms 以上）
     this.shockwave.setVisibleForPrecompile(true);
+    this.buddy.setVisibleForPrecompile(true);
     this.renderer.compile(this.scene, this.rig.camera);
     this.shockwave.setVisibleForPrecompile(false);
+    this.buddy.setVisibleForPrecompile(false);
 
     this.loop = new Loop(this.step, this.render);
   }
@@ -291,6 +299,14 @@ export class Game {
     en.update(dt, p, this.hash, this.chunks);
     this.orbit.update(dt, p, en, this.hash);
     this.shockwave.update(dt, p, en, this.hash);
+    // 粉色夥伴：跟隨、自動瞄準、開槍（子彈跟奶蛙的一起判定）
+    if (this.buddy.active) {
+      const bm = this.buddyMuzzle;
+      if (this.buddy.update(dt, p, this.milkShot, en, this.hash, this.chunks, this.projectiles, this.particles, bm)) {
+        const flame = this.progression.specials.has('berserk') ? BERSERK_MUZZLE : undefined;
+        this.particles.muzzle(bm.x, this.projectiles.y, bm.z, bm.dx, bm.dz, flame);
+      }
+    }
 
     // 4. 刷怪（新殭屍不在本步的雜湊裡，下一步才參與判定）
     this.spawner.update(dt, this.time, p, this.diff);
@@ -485,6 +501,7 @@ export class Game {
       this.applySpecialVisuals();
       const p = this.player;
       this.particles.sparkle(p.x, 1.0, p.z, c.def.tier === 'gold' ? 0xffd23f : 0xff3b4f);
+      if (c.def.id === 'buddy') this.summonBuddy();
       if (c.def.id === 'adrenaline') {
         // 腎上腺素注入：紅光爆開、鏡頭咚一下、畫面紅閃
         this.particles.adrenalineBurst(p.x, p.z);
@@ -541,6 +558,7 @@ export class Game {
     this.kills = 0;
     this.candies = 0;
     this.player.reset();
+    this.buddy.reset();
     this.enemies.reset();
     this.projectiles.reset();
     this.pickups.reset();
@@ -569,6 +587,7 @@ export class Game {
     const dt = playing ? frameDt : 0;
 
     p.render(a, dt);
+    this.buddy.render(a, dt);
     this.enemies.render(a, dt, p.viewX, p.viewZ, this.rig);
     this.pickups.render(a, dt);
     this.projectiles.render(a);
@@ -658,10 +677,24 @@ export class Game {
       // 下一次升級保證出現金卡／紅卡
       if (e.code === 'KeyG') this.progression.specials.force = 'gold';
       if (e.code === 'KeyR') this.progression.specials.force = 'red';
+      // 直接召喚粉色夥伴
+      if (e.code === 'KeyB' && !this.buddy.active) {
+        this.progression.specials.take(GOLD_SPECIALS.find((d) => d.id === 'buddy')!);
+        this.summonBuddy();
+      }
       if (e.code === 'KeyL' && this.state === 'playing') {
         this.progression.addXp(this.progression.xpToNext() - this.progression.xp);
       }
     });
+  }
+
+  /** 金卡「奶粉！」：粉色夥伴在奶蛙身邊閃光出場 */
+  private summonBuddy(): void {
+    const p = this.player;
+    this.buddy.spawn(p.x, p.z, this.chunks);
+    const b = this.buddy.body;
+    this.particles.sparkle(b.x, 1.0, b.z, CONFIG.specialUpgrades.buddy.color);
+    this.particles.sparkle(b.x, 0.5, b.z, 0xffffff);
   }
 
   /** 特殊卡的外觀：狙擊拉長曳光、狂暴把曳光染紅 */

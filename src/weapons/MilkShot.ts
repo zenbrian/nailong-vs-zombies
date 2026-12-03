@@ -5,6 +5,9 @@ import type { ProjectileSystem } from '../entities/ProjectileSystem';
 export class MilkShot {
   private cooldown = 0;
 
+  /** owner：誰射的（0 = 奶蛙、1 = 粉色夥伴），決定曳光彈顏色 */
+  constructor(private readonly owner = 0) {}
+
   /** 執行期數值：由 Abilities.recomputeStats 根據能力等級重算 */
   readonly stats = {
     interval: CONFIG.milkShot.interval as number,
@@ -41,7 +44,7 @@ export class MilkShot {
       const a = base + (k - (s.shots - 1) / 2) * spread;
       const dx = Math.sin(a);
       const dz = Math.cos(a);
-      projectiles.spawn(fromX + dx * off, fromZ + dz * off, dx, dz, s.speed, s.life, s.damage, s.pierce);
+      projectiles.spawn(fromX + dx * off, fromZ + dz * off, dx, dz, s.speed, s.life, s.damage, s.pierce, this.owner);
     }
     this.cooldown += s.interval;
     return true;

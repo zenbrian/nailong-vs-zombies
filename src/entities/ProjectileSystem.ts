@@ -2,6 +2,10 @@ import type * as THREE from 'three';
 import { CONFIG } from '../config';
 import { SPRITE, SpriteBatch } from '../world/sprites';
 
+/** 夥伴的曳光彈染成粉色（乘在原本的白熱橘色上） */
+const BUDDY_TINT_G = 0.45;
+const BUDDY_TINT_B = 0.85;
+
 /**
  * 子彈池：SoA 陣列 + 2D 看板（2 渲 3）。
  * 每顆子彈是一道沿飛行方向的曳光（白熱彈頭＋橘色光尾），1 個 draw call。
@@ -23,6 +27,8 @@ export class ProjectileSystem {
   readonly pierce: Int16Array;
   /** 上一次打中的殭屍 id（穿透時避免連續幾步打中同一隻） */
   readonly lastHit: Uint32Array;
+  /** 誰射的：0 = 奶蛙、1 = 粉色夥伴（曳光彈畫成粉色） */
+  readonly owner: Uint8Array;
 
   private readonly sprites: SpriteBatch;
   /** 子彈飛行高度（拿槍時改成槍口高度） */
@@ -44,6 +50,7 @@ export class ProjectileSystem {
     this.damage = new Float32Array(n);
     this.pierce = new Int16Array(n);
     this.lastHit = new Uint32Array(n);
+    this.owner = new Uint8Array(n);
 
     this.sprites = new SpriteBatch(scene, n, 15, true); // 曳光彈：發光疊加
   }
@@ -62,6 +69,7 @@ export class ProjectileSystem {
     life: number,
     damage: number,
     pierce: number,
+    owner = 0,
   ): void {
     if (this.count >= this.max) return;
     const i = this.count++;
@@ -73,6 +81,7 @@ export class ProjectileSystem {
     this.damage[i] = damage;
     this.pierce[i] = pierce;
     this.lastHit[i] = 0;
+    this.owner[i] = owner;
   }
 
   update(dt: number): void {
@@ -103,6 +112,7 @@ export class ProjectileSystem {
     this.damage[i] = this.damage[last];
     this.pierce[i] = this.pierce[last];
     this.lastHit[i] = this.lastHit[last];
+    this.owner[i] = this.owner[last];
   }
 
   render(alpha: number): void {
@@ -113,7 +123,8 @@ export class ProjectileSystem {
       const rx = this.px[i] + (this.x[i] - this.px[i]) * alpha;
       const rz = this.pz[i] + (this.z[i] - this.pz[i]) * alpha;
       // 曳光彈：沿速度方向轉、拉出光尾
-      this.sprites.set(i, rx, this.y, rz, w, h, 0, SPRITE.TRACER, true, this.vx[i], 0, this.vz[i], 1, this.tintG, this.tintB, 1);
+      this.sprites.set(i, rx, this.y, rz, w, h, 0, SPRITE.TRACER, true, this.vx[i], 0, this.vz[i], 1,
+        this.tintG * (this.owner[i] ? BUDDY_TINT_G : 1), this.tintB * (this.owner[i] ? BUDDY_TINT_B : 1), 1);
     }
     this.sprites.commit(this.count);
   }

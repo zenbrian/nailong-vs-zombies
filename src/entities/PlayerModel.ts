@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CONFIG } from '../config';
 import { toonGradient } from '../world/toon';
 
@@ -93,5 +94,44 @@ export async function loadPlayerModel(): Promise<PlayerModel | null> {
   scene.position.y = -bb.min.y;
   root.add(scene);
   root.scale.setScalar(scale);
+  return { root, bones };
+}
+
+/**
+ * 複製一隻奶蛙給粉色夥伴（金卡「奶粉！」）：不用重新下載，骨架是自己的（動作獨立）。
+ * 本體材質換成「色相旋轉」版：黃色轉成粉色，亮面、暗面、描邊都保留。
+ * 只把貼圖乘上粉色的話，黃 × 粉會變成髒髒的橘紅，所以改在 shader 裡轉色相。
+ */
+export function clonePinkPlayerModel(src: PlayerModel): PlayerModel {
+  const root = cloneSkinned(src.root) as THREE.Group;
+  const c = CONFIG.specialUpgrades.buddy;
+  const hue = ((c.hueShiftDeg * Math.PI) / 180).toFixed(4);
+  const sat = c.saturation.toFixed(3);
+  const bright = c.brightness.toFixed(3);
+  const bones = new Map<string, THREE.Bone>();
+  root.traverse((o) => {
+    if ((o as THREE.Bone).isBone) bones.set(o.name, o as THREE.Bone);
+    const mesh = o as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh || !(mesh.material instanceof THREE.MeshToonMaterial)) return; // 描邊共用原本的材質
+    const mat = mesh.material.clone();
+    mat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+vec3 pinkHue(vec3 c) {
+  const mat3 toYIQ = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312);
+  const mat3 toRGB = mat3(1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703);
+  vec3 yiq = toYIQ * c;
+  float h = atan(yiq.z, yiq.y) + ${hue};
+  float ch = length(yiq.yz) * ${sat};
+  return max(toRGB * vec3(yiq.x * ${bright}, ch * cos(h), ch * sin(h)), 0.0);
+}`,
+        )
+        .replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.rgb = pinkHue(diffuseColor.rgb);');
+    };
+    mat.customProgramCacheKey = () => 'pink-nailong';
+    mesh.material = mat;
+  });
   return { root, bones };
 }

@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 
 /** 金卡：永久，每種一局只會出現一次 */
-export type GoldId = 'lifesteal' | 'sniper';
+export type GoldId = 'lifesteal' | 'sniper' | 'buddy';
 /** 紅卡：限時效果，可以重複出現 */
 export type RedId = 'adrenaline' | 'berserk';
 export type SpecialId = GoldId | RedId;
@@ -40,6 +40,13 @@ export const GOLD_SPECIALS: readonly SpecialDef[] = [
     name: '狙擊',
     icon: '🔭',
     desc: `主武器攻速 -${pct(1 - 1 / su.sniper.intervalMul)}，傷害 ×${su.sniper.damageMul}`,
+  },
+  {
+    id: 'buddy',
+    tier: 'gold',
+    name: '奶粉！',
+    icon: '💗',
+    desc: `召喚粉色奶蛙夥伴，自動瞄準幫你打殭屍（主武器跟你一樣，傷害 ${pct(su.buddy.damageMul)}）`,
   },
 ];
 

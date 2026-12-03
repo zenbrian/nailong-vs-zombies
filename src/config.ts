@@ -176,16 +176,22 @@ export const CONFIG = {
     choices: 3,
     healCardAmount: 30, // 能力全滿後的替代卡片
     pickDelay: 0.35, // 卡片出現後多久才能點，避免搖桿手指誤觸
+    // 升級所需經驗 = floor(base + perLevel × L + curve × L^power)，L = 目前等級
+    // 門檻：3, 5, 7, 10, 13, 16 … Lv10 29、Lv15 50、Lv20 73、Lv30 130
+    // 嫌後期太陡就調小 curve 或 power；嫌前期太快就調大 perLevel
+    xpCurve: { base: 1.2, perLevel: 1.6, curve: 0.25, power: 1.7 },
   },
 
   /** 特殊升級：金卡（永久、每種一局只出現一次）與紅卡（限時） */
   specialUpgrades: {
     // 每次升級出現金卡的機率，依等級分段（取符合的最高一段；未到第一段不會出現）
     goldChanceByLevel: [
-      { level: 5, chance: 0.01 },
-      { level: 10, chance: 0.05 },
+      { level: 5, chance: 0.03 },
+      { level: 10, chance: 0.06 },
+      { level: 20, chance: 0.1 },
+      { level: 30, chance: 0.15 },
     ],
-    redChance: 0.3, // 沒出金卡時，出現紅卡的機率
+    redChance: 0.4, // 沒出金卡時，出現紅卡的機率
     redMinLevel: 2,
     redDuration: 30, // 紅卡效果秒數
     redBlinkAt: 5, // 剩幾秒時 HUD 圖示開始閃
@@ -194,6 +200,22 @@ export const CONFIG = {
     sniper: { intervalMul: 1 / 0.6, damageMul: 2.5, tracerLen: 1.8 }, // 狙擊：攻速 -40%、傷害 ×2.5
     adrenaline: { damageTakenMul: 0.5 }, // 腎上腺素：奔跑不耗能量、受傷 -50%
     berserk: { damageMul: 1.3, intervalMul: 1 / 1.8 }, // 狂暴：傷害 +30%、攻速 +80%
+    // 奶粉！：粉色奶蛙夥伴，主武器狀態跟奶蛙相同、傷害打折；不會受傷，殭屍不會追它
+    buddy: {
+      damageMul: 0.3, // 傷害是奶蛙的幾倍
+      aimRange: 9, // 自動瞄準範圍
+      retargetEvery: 0.2, // 每隔幾秒重新找最近的殭屍
+      slotBack: 1.3, // 跟在奶蛙後方多遠
+      slotSide: 1.1, // 偏到旁邊多遠
+      arriveDist: 0.35, // 離跟隨點這麼近就停下
+      runDist: 2.5, // 離跟隨點超過這個距離就用跑的
+      speedMul: 1.1, // 走路、奔跑速度是奶蛙的幾倍（才追得上）
+      teleportDist: 14, // 落後超過這個距離（例如卡在牆後）直接瞬移回來
+      hueShiftDeg: 60, // 模型色相旋轉（YIQ 色彩空間）：黃 → 粉
+      saturation: 1.15,
+      brightness: 1.05,
+      color: 0xff7ad9, // 出場閃光、HUD 等用的粉色
+    },
   },
 
   enemy: {

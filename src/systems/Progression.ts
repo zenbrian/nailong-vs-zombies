@@ -26,10 +26,11 @@ export class Progression {
   }
 
   xpToNext(): number {
+    // 單一條平滑曲線（數值在 CONFIG.progression.xpCurve）：前期很快（Lv1→2 要 3 隻、Lv2→3 要 5 隻），
+    // 之後每級穩定多一點，接近直線成長
     const L = this.level;
-    // 單一條平滑曲線：前期很快（Lv1→2 要 3 隻、Lv2→3 要 5 隻），之後每級穩定變多一點，沒有陡升的斷層
-    // 各級門檻：3, 5, 8, 12, 16, 21, 26, 32, 38, 44 … Lv15 80、Lv20 125、Lv30 238
-    return Math.floor(1 + 1.5 * L + 0.5 * Math.pow(L, 1.75));
+    const c = CONFIG.progression.xpCurve;
+    return Math.floor(c.base + c.perLevel * L + c.curve * Math.pow(L, c.power));
   }
 
   get xpFrac(): number {

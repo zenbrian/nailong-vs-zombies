@@ -166,6 +166,12 @@ export class Player {
     this.aimBlend = this.recoil = 0;
   }
 
+  /** 直接移到某個位置（不插值，夥伴瞬移、出場用） */
+  teleport(x: number, z: number): void {
+    this.x = this.prevX = this.renderX = x;
+    this.z = this.prevZ = this.renderZ = z;
+  }
+
   /** 是否拿著槍（有模型時才有） */
   get hasGun(): boolean {
     return this.pistol !== null;
