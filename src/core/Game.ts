@@ -12,6 +12,7 @@ import { DogBuddy } from '../entities/DogBuddy';
 import { StarBuddy } from '../entities/StarBuddy';
 import type { ZombieModelSet } from '../entities/ZombieModels';
 import { MilkShot } from '../weapons/MilkShot';
+import { FanWave } from '../weapons/FanWave';
 import { OrbitShield } from '../weapons/OrbitShield';
 import { Shockwave } from '../weapons/Shockwave';
 import { ChainLightning } from '../weapons/ChainLightning';
@@ -85,6 +86,7 @@ export class Game {
   private readonly hash: SpatialHash;
   private readonly spawner: Spawner;
   private readonly milkShot = new MilkShot();
+  private readonly fanWave: FanWave;
   private readonly orbit: OrbitShield;
   private readonly shockwave: Shockwave;
   private readonly chain: ChainLightning;
@@ -136,6 +138,7 @@ export class Game {
     zombieModels: ZombieModelSet | null = null,
     vehicleModels: VehicleModelSet | null = null,
     buildingModels: BuildingModelSet | null = null,
+    buddyBaseModel: PlayerModel | null = playerModel,
   ) {
     // ── 渲染器 ──
     const isMobile = window.matchMedia('(pointer: coarse)').matches;
@@ -158,14 +161,16 @@ export class Game {
     const save = loadSave();
     const initChar = getCharacter(save.selectedCharId);
     this.charModels.set(initChar.id, playerModel);
+    if (initChar.id !== 'naiwa' && buddyBaseModel && buddyBaseModel !== playerModel) {
+      this.charModels.set('naiwa', buddyBaseModel);
+    }
 
     const isDebug = new URLSearchParams(location.search).has('debug');
     this.rig = new CameraRig(window.innerWidth / window.innerHeight);
     this.chunks = new ChunkManager(this.scene, isDebug, vehicleModels, buildingModels);
-    this.player = new Player(this.scene, playerModel);
-    this.player.character = initChar;
-    // 金卡「奶粉！」的粉色夥伴：開局就建好（藏起來），選到卡時才出場，避免當下卡頓
-    this.buddy = new Buddy(this.scene, playerModel ? clonePinkPlayerModel(playerModel) : null);
+    this.player = new Player(this.scene, playerModel, initChar);
+    // 金卡「奶粉！」的粉色夥伴：永遠用奶蛙的持槍骨架，確保操控奶蛋時夥伴仍可正常開槍
+    this.buddy = new Buddy(this.scene, buddyBaseModel ? clonePinkPlayerModel(buddyBaseModel) : null);
     // 金卡「奶狗！」的黃色小狗（近戰）
     this.dog = new DogBuddy(this.scene);
     this.star = new StarBuddy(this.scene);
@@ -173,6 +178,7 @@ export class Game {
     this.projectiles = new ProjectileSystem(this.scene);
     this.enemies = new EnemySystem(this.scene, zombieModels);
     this.pickups = new PickupSystem(this.scene, this.chunks); // 要在第一次 chunks.update 之前建立
+    this.fanWave = new FanWave(this.scene);
     this.orbit = new OrbitShield(this.scene);
     this.shockwave = new Shockwave(this.scene);
     this.chain = new ChainLightning(this.scene);
@@ -180,6 +186,7 @@ export class Game {
     this.statTargets = {
       player: this.player,
       milkShot: this.milkShot,
+      fanWave: this.fanWave,
       orbit: this.orbit,
       shockwave: this.shockwave,
       chain: this.chain,
@@ -279,11 +286,13 @@ export class Game {
     // 開局先把所有材質的 shader 編譯好。否則第一次出現補給、震波等新材質時，
     // GPU 要當場編譯，手機上會卡一下（實測桌機第一次就要 400ms 以上）
     this.shockwave.setVisibleForPrecompile(true);
+    this.fanWave.setVisibleForPrecompile(true);
     this.buddy.setVisibleForPrecompile(true);
     this.dog.setVisibleForPrecompile(true);
     this.star.setVisibleForPrecompile(true);
     this.renderer.compile(this.scene, this.rig.camera);
     this.shockwave.setVisibleForPrecompile(false);
+    this.fanWave.setVisibleForPrecompile(false);
     this.buddy.setVisibleForPrecompile(false);
     this.dog.setVisibleForPrecompile(false);
     this.star.setVisibleForPrecompile(false);
@@ -415,34 +424,57 @@ export class Game {
           : 0;
     this.audio.setBgmIntensity(bgmIntensity);
 
-    // 5. 子彈：移動 → 判定 → 發射新的
+    // 5. 子彈與扇形光波：移動 → 判定 → 發射新的
     this.projectiles.update(dt);
     this.resolveBulletWalls();
     this.resolveBulletHits();
-    let fromX = p.x;
-    let fromZ = p.z;
-    let offset: number | undefined;
-    if (p.hasGun && firing) {
-      // 從槍口發射：槍口位置（奶蛙本地座標）依瞄準方向轉到世界座標
-      const m = p.muzzleLocal;
-      const c = aimZ; // cos(yaw)，yaw = atan2(aimX, aimZ)
-      const s = aimX; // sin(yaw)
-      fromX = p.x + m.x * c + m.z * s;
-      fromZ = p.z - m.x * s + m.z * c;
-      offset = 0;
-      // 子彈高度跟槍口一樣，但不高於殭屍身體，看起來才像打中
-      this.projectiles.y = Math.min(m.y, CONFIG.milkShot.maxBulletHeight);
-    }
-    if (this.milkShot.update(dt, firing, fromX, fromZ, aimX, aimZ, this.projectiles, offset)) {
-      p.onShot();
-      const off = offset ?? CONFIG.milkShot.spawnOffset;
-      const flame = fx.has('berserk') ? BERSERK_MUZZLE : undefined;
-      this.particles.muzzle(fromX + aimX * off, this.projectiles.y, fromZ + aimZ * off, aimX, aimZ, flame);
-      this.audio.shot({
-        sniper: fx.has('sniper'),
-        berserk: fx.has('berserk'),
-        shots: this.milkShot.stats.shots,
-      });
+    const lastStandMul = this.mods.lastStand > 0 && p.maxHp > 0 ? 1 + this.mods.lastStand * (1 - p.hp / p.maxHp) : 1;
+    this.fanWave.updateWaves(dt, en, this.hash, this.chunks, this.mods, lastStandMul, this.particles, {
+      onHit: (enemyIdx, bx, by, bz, dmg, crit) => {
+        this.audio.hit(crit || en.kind[enemyIdx] === TANK);
+        if (crit) this.showCrit(bx, by, bz, dmg);
+      },
+    });
+
+    if (p.character.weapon === 'fanwave') {
+      // 奶蛋專屬：從蛋身前方施放穿透全場的發光扇形光波
+      if (this.fanWave.tryFire(dt, firing, p.x, p.z, aimX, aimZ, fx.has('berserk'))) {
+        p.onShot();
+        const flame = fx.has('berserk') ? BERSERK_MUZZLE : 0x7ef3ff;
+        this.particles.muzzle(p.x + aimX * 0.55, 0.72, p.z + aimZ * 0.55, aimX, aimZ, flame);
+        this.audio.shot({
+          sniper: fx.has('sniper'),
+          berserk: fx.has('berserk'),
+          weapon: 'fanwave',
+        });
+      }
+    } else {
+      let fromX = p.x;
+      let fromZ = p.z;
+      let offset: number | undefined;
+      if (p.hasGun && firing) {
+        // 從槍口發射：槍口位置（角色本地座標）依瞄準方向轉到世界座標
+        const m = p.muzzleLocal;
+        const c = aimZ; // cos(yaw)，yaw = atan2(aimX, aimZ)
+        const s = aimX; // sin(yaw)
+        fromX = p.x + m.x * c + m.z * s;
+        fromZ = p.z - m.x * s + m.z * c;
+        offset = 0;
+        // 子彈高度跟槍口一樣，但不高於殭屍身體，看起來才像打中
+        this.projectiles.y = Math.min(m.y, CONFIG.milkShot.maxBulletHeight);
+      }
+      if (this.milkShot.update(dt, firing, fromX, fromZ, aimX, aimZ, this.projectiles, offset)) {
+        p.onShot();
+        const off = offset ?? CONFIG.milkShot.spawnOffset;
+        const flame = fx.has('berserk') ? BERSERK_MUZZLE : undefined;
+        this.particles.muzzle(fromX + aimX * off, this.projectiles.y, fromZ + aimZ * off, aimX, aimZ, flame);
+        this.audio.shot({
+          sniper: fx.has('sniper'),
+          berserk: fx.has('berserk'),
+          shots: this.milkShot.stats.shots,
+          weapon: p.character.weapon,
+        });
+      }
     }
 
     // 殭屍低吼：趁空間雜湊編號還穩定時抽一隻附近的殭屍發聲（全域單聲道排程，不吃效能）
@@ -541,7 +573,7 @@ export class Game {
         let dmg = pr.damage[b] * (pr.owner[b] === 0 ? lastStandMul : 1);
         const crit = m.critChance > 0 && Math.random() < m.critChance;
         if (crit) dmg *= m.critMul;
-        en.hit(i, dmg, pr.vx[b] / sp, pr.vz[b] / sp);
+        en.hit(i, dmg, pr.vx[b] / sp, pr.vz[b] / sp, CONFIG.enemy.knockback * pr.kb[b]);
         if (m.iceSlow > 0) en.applySlow(i, 1 - m.iceSlow, m.iceTime);
         this.particles.hit(bx, pr.y, bz, pr.vx[b] / sp, pr.vz[b] / sp);
         this.audio.hit(crit || en.kind[i] === TANK);
@@ -779,14 +811,14 @@ export class Game {
     this.gameOverOverlay.classList.add('visible');
   }
 
-  /** 切換主畫面預覽的角色並動態載入快取模型（為多角色擴充預留） */
+  /** 切換主畫面預覽的角色並動態載入快取模型 */
   private async applyCharacter(ch: CharacterDef): Promise<void> {
     this.player.character = ch;
     saveSelectedCharacter(ch.id);
     if (!ch.modelUrl) return;
     let model = this.charModels.get(ch.id);
     if (model === undefined) {
-      model = await loadPlayerModel(ch.modelUrl);
+      model = await loadPlayerModel(ch.modelUrl, ch.modelHeight, ch.outlineDepthPush);
       this.charModels.set(ch.id, model);
     }
     if (this.player.character.id === ch.id) {
@@ -837,6 +869,7 @@ export class Game {
     this.dog.reset();
     this.star.reset();
     this.milkShot.reset();
+    this.fanWave.reset();
     this.shockwave.reset();
     this.chain.reset();
     this.puddle.reset();
@@ -883,6 +916,7 @@ export class Game {
     this.pickups.reset();
     this.particles.reset();
     this.milkShot.reset();
+    this.fanWave.reset();
     this.shockwave.reset();
     this.chain.reset();
     this.puddle.reset();
@@ -927,6 +961,7 @@ export class Game {
     this.enemies.render(a, dt, p.viewX, p.viewZ, this.rig);
     this.pickups.render(a, dt);
     this.projectiles.render(a);
+    this.fanWave.render();
     this.orbit.render(a, p.viewX, p.viewZ);
     this.shockwave.render(p.viewX, p.viewZ, dt);
     this.chain.render(dt, p.viewX, p.viewZ);
@@ -994,11 +1029,11 @@ export class Game {
         `state ${this.state}  pos ${p.x.toFixed(1)}, ${p.z.toFixed(1)}  hp ${p.hp.toFixed(0)}\n` +
         `move ${p.running ? 'RUN' : p.moving ? 'walk' : 'idle'}${p.exhausted ? ' (exhausted)' : ''}  energy ${p.energy.toFixed(1)}\n` +
         `zombies ${en.count}/${en.max}  wander ${en.countByState(WANDER)}  chase ${en.countByState(CHASE)}\n` +
-        `spawn chunk ${s.chunkSpawned} timed ${s.timedSpawned} wave ${s.waveSpawned}  next wave ${this.spawner.secondsToWave.toFixed(0)}s\n` +
+        `spawn chunk ${s.chunkSpawned} wave ${s.waveSpawned}  next wave ${this.spawner.secondsToWave.toFixed(0)}s\n` +
         `culled ${s.culled}  despawned ${s.despawned}  full-skip ${s.skippedFull}\n` +
         `bullets ${this.projectiles.count}  xp ${this.progression.xp.toFixed(1)}/${this.progression.xpToNext()} (×${p.stats.xpMul.toFixed(2)})\n` +
         `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}  candy ${this.pickups.countOf(CANDY)}  (run ${this.candies})\n` +
-        `chunkMax ${this.diff.chunkMax.toFixed(1)}  perSec ${this.diff.perSec.toFixed(2)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}  runner ${Math.round(this.diff.runner * 100)}%  tanks ${Math.floor(this.diff.tanks)}\n` +
+        `chunkMax ${this.diff.chunkMax.toFixed(1)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}  runner ${Math.round(this.diff.runner * 100)}%  tanks ${Math.floor(this.diff.tanks)}\n` +
         `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  seed ${c.seed.toString(16).padStart(8, '0')}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
         `gold ${fx.ownedGold.join(',') || '-'}  adrenaline ${fx.timers.adrenaline.toFixed(1)}s  berserk ${fx.timers.berserk.toFixed(1)}s  shot ${this.milkShot.stats.damage.toFixed(1)}dmg / ${this.milkShot.stats.interval.toFixed(3)}s${fx.force ? `  next: ${fx.force}` : ''}\n` +
         `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [M] map ${c.isDebugVisual ? 'GREYBOX' : 'textured'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [L] level up  [P] pickups  [G]/[R] next gold/red`

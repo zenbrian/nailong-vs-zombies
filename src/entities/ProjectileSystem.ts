@@ -29,6 +29,8 @@ export class ProjectileSystem {
   readonly lastHit: Uint32Array;
   /** 誰射的：0 = 奶蛙、1 = 粉色夥伴（曳光彈畫成粉色） */
   readonly owner: Uint8Array;
+  /** 命中擊退倍率（霰彈槍較重） */
+  readonly kb: Float32Array;
 
   private readonly sprites: SpriteBatch;
   /** 子彈飛行高度（拿槍時改成槍口高度） */
@@ -51,6 +53,7 @@ export class ProjectileSystem {
     this.pierce = new Int16Array(n);
     this.lastHit = new Uint32Array(n);
     this.owner = new Uint8Array(n);
+    this.kb = new Float32Array(n);
 
     this.sprites = new SpriteBatch(scene, n, 15, true); // 曳光彈：發光疊加
   }
@@ -70,6 +73,7 @@ export class ProjectileSystem {
     damage: number,
     pierce: number,
     owner = 0,
+    kb = 1,
   ): void {
     if (this.count >= this.max) return;
     const i = this.count++;
@@ -82,6 +86,7 @@ export class ProjectileSystem {
     this.pierce[i] = pierce;
     this.lastHit[i] = 0;
     this.owner[i] = owner;
+    this.kb[i] = kb;
   }
 
   update(dt: number): void {
@@ -113,6 +118,7 @@ export class ProjectileSystem {
     this.pierce[i] = this.pierce[last];
     this.lastHit[i] = this.lastHit[last];
     this.owner[i] = this.owner[last];
+    this.kb[i] = this.kb[last];
   }
 
   render(alpha: number): void {

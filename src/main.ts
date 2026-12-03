@@ -22,13 +22,21 @@ document.body.appendChild(loading);
 
 async function boot(): Promise<void> {
   const initChar = getCharacter(loadSave().selectedCharId);
-  const [playerModel, zombieModels, vehicleModels, buildingModels] = await Promise.all([
-    loadPlayerModel(initChar.modelUrl ?? undefined),
+  const [playerModel, naiwaModel, zombieModels, vehicleModels, buildingModels] = await Promise.all([
+    loadPlayerModel(initChar.modelUrl ?? undefined, initChar.modelHeight, initChar.outlineDepthPush),
+    initChar.id === 'naiwa' ? Promise.resolve(null) : loadPlayerModel(undefined, getCharacter('naiwa').modelHeight),
     loadZombieModels(),
     loadVehicleModels(),
     loadBuildingModels(),
   ]);
-  const game = new Game(app, playerModel, zombieModels, vehicleModels, buildingModels);
+  const game = new Game(
+    app,
+    playerModel,
+    zombieModels,
+    vehicleModels,
+    buildingModels,
+    naiwaModel ?? playerModel,
+  );
   loading.remove();
   game.start();
   if (import.meta.env.DEV) {

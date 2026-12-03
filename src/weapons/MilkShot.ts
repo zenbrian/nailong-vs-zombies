@@ -1,21 +1,24 @@
 import { CONFIG } from '../config';
 import type { ProjectileSystem } from '../entities/ProjectileSystem';
 
-/** 主武器：奶泡彈。給它方向和「要不要開火」，它負責冷卻與發射。 */
+/** 主武器：奶泡彈（支援手槍、衝鋒槍、霰彈槍的射速、散布、彈丸數與擊退參數）。 */
 export class MilkShot {
   private cooldown = 0;
 
-  /** owner：誰射的（0 = 奶蛙、1 = 粉色夥伴），決定曳光彈顏色 */
+  /** owner：誰射的（0 = 玩家、1 = 粉色夥伴），決定曳光彈顏色 */
   constructor(private readonly owner = 0) {}
 
-  /** 執行期數值：由 Abilities.recomputeStats 根據能力等級重算 */
+  /** 執行期數值：由 Abilities.recomputeStats 根據角色武器與能力等級重算 */
   readonly stats = {
     interval: CONFIG.milkShot.interval as number,
     speed: CONFIG.milkShot.speed as number,
     life: CONFIG.milkShot.life as number,
     damage: CONFIG.milkShot.damage as number,
-    shots: 1, // 每次發射幾顆（散射）
+    shots: 1, // 每次發射幾顆（散射／霰彈丸數）
     pierce: 0, // 每顆可穿透幾隻
+    spreadRad: CONFIG.projectile.spreadRad as number, // 多發時每顆之間的基準夾角
+    randomSpread: 0, // 單發隨機散布（衝鋒槍微抖、霰彈微隨機）
+    knockbackMul: 1, // 命中擊退倍率（霰彈槍特別沉重）
   };
 
   reset(): void {
@@ -37,14 +40,25 @@ export class MilkShot {
     if (!firing || this.cooldown > 0) return false;
 
     const s = this.stats;
-    // 散射：以瞄準方向為中心，左右對稱展開
-    const spread = CONFIG.projectile.spreadRad;
+    // 散射：以瞄準方向為中心，左右對稱展開（並可疊加武器自然散布）
     const base = Math.atan2(dirX, dirZ);
     for (let k = 0; k < s.shots; k++) {
-      const a = base + (k - (s.shots - 1) / 2) * spread;
+      const jitter = s.randomSpread > 0 ? (Math.random() * 2 - 1) * s.randomSpread : 0;
+      const a = base + (k - (s.shots - 1) / 2) * s.spreadRad + jitter;
       const dx = Math.sin(a);
       const dz = Math.cos(a);
-      projectiles.spawn(fromX + dx * off, fromZ + dz * off, dx, dz, s.speed, s.life, s.damage, s.pierce, this.owner);
+      projectiles.spawn(
+        fromX + dx * off,
+        fromZ + dz * off,
+        dx,
+        dz,
+        s.speed,
+        s.life,
+        s.damage,
+        s.pierce,
+        this.owner,
+        s.knockbackMul,
+      );
     }
     this.cooldown += s.interval;
     return true;

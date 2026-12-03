@@ -10,6 +10,7 @@ export interface ShotAudioOpts {
   berserk?: boolean;
   shots?: number;
   buddy?: boolean;
+  weapon?: 'pistol' | 'smg' | 'shotgun' | 'fanwave';
 }
 
 export type CardPickKind = 'normal' | 'heal' | 'gold' | 'red';
@@ -315,7 +316,7 @@ export class SoundEngine {
   // 一、武器與戰鬥（寫實打擊感）
   // ═══════════════════════════════════════════════
 
-  /** 主武器開槍：依狙擊、狂暴、散射數量與是否為夥伴動態塑形 */
+  /** 主武器開槍：依武器種類（手槍／衝鋒槍／霰彈槍／扇形光波）、狙擊、狂暴與是否為夥伴動態塑形 */
   shot(opts: ShotAudioOpts = {}): void {
     const ctx = this.ready();
     if (!ctx) return;
@@ -324,52 +325,97 @@ export class SoundEngine {
     const isSniper = !!opts.sniper;
     const isBerserk = !!opts.berserk;
     const shots = opts.shots ?? 1;
+    const weapon = opts.weapon ?? 'pistol';
+
+    // 奶蛋專屬：扇形光波（聖奶能量擴散音：雙諧波上升下滑＋清亮氣流掃頻）
+    if (weapon === 'fanwave' && !isBuddy) {
+      const outW = isBerserk && this.driveNode ? this.driveNode : this.sfxGain!;
+      const dur = isSniper ? 0.28 : 0.22;
+      const osc1 = ctx.createOscillator();
+      osc1.type = 'triangle';
+      osc1.frequency.setValueAtTime(jitter(isBerserk ? 680 : 540, 0.06), now);
+      osc1.frequency.exponentialRampToValueAtTime(isSniper ? 160 : 210, now + dur);
+      const g1 = ctx.createGain();
+      g1.gain.setValueAtTime(0.001, now);
+      g1.gain.linearRampToValueAtTime(0.32, now + 0.018);
+      g1.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc1.connect(g1).connect(outW);
+      osc1.start(now);
+      osc1.stop(now + dur + 0.02);
+
+      const osc2 = ctx.createOscillator();
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(jitter(isBerserk ? 1320 : 1080, 0.06), now);
+      osc2.frequency.exponentialRampToValueAtTime(420, now + dur * 0.85);
+      const g2 = ctx.createGain();
+      g2.gain.setValueAtTime(0.001, now);
+      g2.gain.linearRampToValueAtTime(0.18, now + 0.015);
+      g2.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.9);
+      osc2.connect(g2).connect(this.sfxGain!);
+      osc2.start(now);
+      osc2.stop(now + dur);
+
+      const whoosh = this.makeNoise(this.pinkNoise!);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 1.4;
+      bp.frequency.setValueAtTime(2200, now);
+      bp.frequency.exponentialRampToValueAtTime(520, now + dur);
+      const wg = ctx.createGain();
+      wg.gain.setValueAtTime(0.24, now);
+      wg.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      whoosh.connect(bp).connect(wg).connect(this.sfxGain!);
+      whoosh.start(now, Math.random() * 0.7, dur + 0.02);
+      return;
+    }
 
     // 夥伴開槍稍微輕一點、音高高一點，層次分明不搶戲
-    const volScale = isBuddy ? 0.42 : 1;
-    const pitchBase = isBuddy ? 1.24 : isSniper ? 0.72 : 1;
-    const spreadBoost = Math.min(0.28, (shots - 1) * 0.07);
-    const out = isBerserk && !isBuddy && this.driveNode ? this.driveNode : this.sfxGain!;
+    const isSmg = weapon === 'smg' && !isBuddy;
+    const isShotgun = weapon === 'shotgun' && !isBuddy;
+    const volScale = isBuddy ? 0.42 : isSmg ? 0.72 : isShotgun ? 1.18 : 1;
+    const pitchBase = isBuddy ? 1.24 : isShotgun ? 0.66 : isSmg ? 1.32 : isSniper ? 0.72 : 1;
+    const spreadBoost = isShotgun ? 0.25 : Math.min(0.28, (shots - 1) * 0.07);
+    const out = (isBerserk || isShotgun) && !isBuddy && this.driveNode ? this.driveNode : this.sfxGain!;
 
     // 1. 槍口爆裂瞬態（帶通＋高通噪聲）
-    const crackDur = isSniper ? 0.14 : isBerserk ? 0.055 : 0.075;
-    const noise = this.makeNoise(this.whiteNoise!);
+    const crackDur = isShotgun ? 0.17 : isSniper ? 0.14 : isSmg ? 0.042 : isBerserk ? 0.055 : 0.075;
+    const noise = this.makeNoise(isShotgun ? this.pinkNoise! : this.whiteNoise!);
     const hp = ctx.createBiquadFilter();
     hp.type = 'bandpass';
-    hp.frequency.setValueAtTime(jitter((isSniper ? 1400 : isBerserk ? 2400 : 1900) * pitchBase, 0.1), now);
-    hp.Q.value = isSniper ? 0.65 : 0.9;
+    hp.frequency.setValueAtTime(jitter((isShotgun ? 1150 : isSniper ? 1400 : isSmg ? 2550 : isBerserk ? 2400 : 1900) * pitchBase, 0.1), now);
+    hp.Q.value = isShotgun ? 0.55 : isSniper ? 0.65 : isSmg ? 1.15 : 0.9;
     const nGain = ctx.createGain();
-    const crackPeak = (isSniper ? 0.56 : 0.36 + spreadBoost * 0.4) * volScale;
+    const crackPeak = (isShotgun ? 0.62 : isSniper ? 0.56 : 0.36 + spreadBoost * 0.4) * volScale;
     nGain.gain.setValueAtTime(crackPeak, now);
     nGain.gain.exponentialRampToValueAtTime(0.001, now + crackDur);
     noise.connect(hp).connect(nGain).connect(out);
     noise.start(now, Math.random() * 0.9, crackDur + 0.02);
 
     // 2. 槍身低頻衝擊（快速下掃的打擊感）
-    const bodyDur = isSniper ? 0.16 : isBerserk ? 0.065 : 0.08;
+    const bodyDur = isShotgun ? 0.2 : isSniper ? 0.16 : isSmg ? 0.045 : isBerserk ? 0.065 : 0.08;
     const osc = ctx.createOscillator();
-    osc.type = isBerserk ? 'sawtooth' : 'triangle';
-    const fStart = jitter((isSniper ? 165 : isBerserk ? 260 : 225) * pitchBase, 0.07);
-    const fEnd = (isSniper ? 36 : 54) * pitchBase;
+    osc.type = isBerserk || isShotgun ? 'sawtooth' : 'triangle';
+    const fStart = jitter((isShotgun ? 145 : isSniper ? 165 : isSmg ? 280 : isBerserk ? 260 : 225) * pitchBase, 0.07);
+    const fEnd = (isShotgun ? 32 : isSniper ? 36 : isSmg ? 72 : 54) * pitchBase;
     osc.frequency.setValueAtTime(fStart, now);
     osc.frequency.exponentialRampToValueAtTime(fEnd, now + bodyDur);
     const bGain = ctx.createGain();
-    bGain.gain.setValueAtTime((isSniper ? 0.52 : 0.34 + spreadBoost * 0.35) * volScale, now);
+    bGain.gain.setValueAtTime((isShotgun ? 0.58 : isSniper ? 0.52 : 0.34 + spreadBoost * 0.35) * volScale, now);
     bGain.gain.exponentialRampToValueAtTime(0.001, now + bodyDur);
     osc.connect(bGain).connect(out);
     osc.start(now);
     osc.stop(now + bodyDur + 0.01);
 
-    // 3. 狙擊加成：厚重氣浪尾音與金屬擊發聲
-    if (isSniper && !isBuddy) {
-      const tailDur = 0.24;
+    // 3. 霰彈槍／狙擊加成：厚重氣浪尾音與機械清脆聲
+    if ((isSniper || isShotgun) && !isBuddy) {
+      const tailDur = isShotgun ? 0.26 : 0.24;
       const tail = this.makeNoise(this.pinkNoise!);
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(1100, now);
-      lp.frequency.exponentialRampToValueAtTime(220, now + tailDur);
+      lp.frequency.setValueAtTime(isShotgun ? 920 : 1100, now);
+      lp.frequency.exponentialRampToValueAtTime(190, now + tailDur);
       const tGain = ctx.createGain();
-      tGain.gain.setValueAtTime(0.32, now + 0.01);
+      tGain.gain.setValueAtTime(isShotgun ? 0.38 : 0.32, now + 0.01);
       tGain.gain.exponentialRampToValueAtTime(0.001, now + tailDur);
       tail.connect(lp).connect(tGain).connect(this.sfxGain!);
       tail.start(now, Math.random() * 0.8, tailDur + 0.02);
@@ -377,14 +423,14 @@ export class SoundEngine {
       // 輕微滑套清脆機械聲
       const click = ctx.createOscillator();
       click.type = 'square';
-      click.frequency.setValueAtTime(jitter(isBerserk ? 3400 : 2900, 0.1), now);
-      click.frequency.exponentialRampToValueAtTime(900, now + 0.018);
+      click.frequency.setValueAtTime(jitter(isSmg ? 3600 : isBerserk ? 3400 : 2900, 0.1), now);
+      click.frequency.exponentialRampToValueAtTime(950, now + 0.016);
       const cGain = ctx.createGain();
-      cGain.gain.setValueAtTime(0.065, now);
-      cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.02);
+      cGain.gain.setValueAtTime(isSmg ? 0.05 : 0.065, now);
+      cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
       click.connect(cGain).connect(this.sfxGain!);
       click.start(now);
-      click.stop(now + 0.022);
+      click.stop(now + 0.02);
     }
   }
 

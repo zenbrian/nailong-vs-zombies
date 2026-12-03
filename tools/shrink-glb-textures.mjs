@@ -10,6 +10,9 @@ import { join } from 'node:path';
 
 const DEFAULT_JOBS = [
   ['public/models/naiwa.glb', 1024],
+  ['public/models/naishu.glb', 1024],
+  ['public/models/sigma_naiwa.glb', 1024],
+  ['public/models/naidan.glb', 1024],
   ['public/models/yellow_dog.glb', 1024],
   ['public/models/star_platinum_naiwa.glb', 1024],
   ['public/models/zombie_1.glb', 512],
@@ -54,6 +57,8 @@ try {
     const doc = await io.read(file);
     let dim = 'none';
     for (const tex of doc.getRoot().listTextures()) {
+      // 略過法線貼圖（維持原始 512px 與切線空間精準度）
+      if ((tex.getName() ?? '').includes('normal')) continue;
       const img = tex.getImage();
       if (!img) continue;
       const inImg = join(tmp, 'in.jpg');

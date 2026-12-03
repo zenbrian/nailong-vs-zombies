@@ -78,6 +78,8 @@ export class EnemySystem {
   readonly state: Uint8Array;
   /** 種類（NORMAL / RUNNER / TANK） */
   readonly kind: Uint8Array;
+  /** 屍潮殭屍（1）：一直知道奶蛙在哪、永不放棄追擊，直到被打死；也不會被遠距回收或滿額清除 */
+  readonly horde: Uint8Array;
   /** 碰撞半徑（坦克比較大） */
   readonly rad: Float32Array;
   private readonly yaw: Float32Array;
@@ -108,6 +110,11 @@ export class EnemySystem {
   /** 這一步衝撞到幾隻（給 Game 播音效、震鏡頭） */
   rammed = 0;
 
+  /** 這一步是否略過互推與建築碰撞（遠處殭屍輪流算，見 CONFIG.enemy.farSimDist） */
+  private readonly skipStep: Uint8Array;
+  /** 邏輯步計數，給遠處殭屍錯開輪到的步 */
+  private simStep = 0;
+
   private readonly neighbors = new Int32Array(128);
   private readonly alertQueue: number[] = [];
 
@@ -133,6 +140,7 @@ export class EnemySystem {
     this.hp = new Float32Array(n);
     this.state = new Uint8Array(n);
     this.kind = new Uint8Array(n);
+    this.horde = new Uint8Array(n);
     this.rad = new Float32Array(n);
     this.yaw = new Float32Array(n);
     this.wanderX = new Float32Array(n);
@@ -148,6 +156,7 @@ export class EnemySystem {
     this.slowT = new Float32Array(n);
     this.slowMul = new Float32Array(n);
     this.touchCd = new Float32Array(n);
+    this.skipStep = new Uint8Array(n);
 
     const e = CONFIG.enemy;
     this.baseColor = new THREE.Color(e.color);
@@ -197,7 +206,7 @@ export class EnemySystem {
     return e.radius * s;
   }
 
-  spawn(x: number, z: number, state: number, hpMul: number, kind: number = NORMAL): boolean {
+  spawn(x: number, z: number, state: number, hpMul: number, kind: number = NORMAL, horde = false): boolean {
     if (this.count >= this.max) return false;
     const i = this.count++;
     const kd = CONFIG.enemy.kinds[kind];
@@ -208,6 +217,7 @@ export class EnemySystem {
     this.hp[i] = Math.max(1, Math.floor(CONFIG.enemy.hp * hpMul * kd.hpMul));
     this.state[i] = state;
     this.kind[i] = kind;
+    this.horde[i] = horde ? 1 : 0;
     this.rad[i] = CONFIG.enemy.radius * kd.scale;
     this.yaw[i] = Math.random() * Math.PI * 2;
     this.wanderTimer[i] = 0;
@@ -236,6 +246,7 @@ export class EnemySystem {
     this.hp[i] = this.hp[l];
     this.state[i] = this.state[l];
     this.kind[i] = this.kind[l];
+    this.horde[i] = this.horde[l];
     this.rad[i] = this.rad[l];
     this.yaw[i] = this.yaw[l];
     this.wanderX[i] = this.wanderX[l];
@@ -282,6 +293,10 @@ export class EnemySystem {
     const r2 = e.radius * 2;
     const r2sq = r2 * r2;
     this.alertQueue.length = 0;
+    // 遠處（畫面外）的殭屍每 farSimInterval 步才算一次互推與建築碰撞，依編號錯開，每步只有約 1/N 的遠處殭屍要算
+    const farSim2 = e.farSimDist * e.farSimDist;
+    const farN = Math.max(1, Math.floor(e.farSimInterval));
+    const step = this.simStep++;
 
     // ── 1. 狀態、想走的速度、分離力（全部用移動前的位置算） ──
     for (let i = 0; i < n; i++) {
@@ -291,6 +306,8 @@ export class EnemySystem {
 
       if (this.state[i] === WANDER) {
         if (d2 < detect2) this.becomeChase(i);
+      } else if (this.horde[i]) {
+        // 屍潮殭屍不看距離，永遠追到死
       } else if (d2 > giveUp2) {
         this.loseTimer[i] += dt;
         if (this.loseTimer[i] > e.giveUpTime) {
@@ -329,6 +346,17 @@ export class EnemySystem {
         this.vz[i] = this.wanderZ[i] * s;
       }
 
+      // 遠處殭屍沒輪到的步：照常移動，但略過互推與建築碰撞
+      const lazy = farN > 1 && d2 > farSim2 && (this.id[i] + step) % farN !== 0;
+      this.skipStep[i] = lazy ? 1 : 0;
+      if (lazy) {
+        this.sx[i] = 0;
+        this.sz[i] = 0;
+        continue;
+      }
+      // 輪到的遠處殭屍一次補上 N 步份量的互推
+      const sepMul = d2 > farSim2 ? farN : 1;
+
       // 分離：重疊越多推越大力；每隻最多看 maxNeighbors 個鄰居。
       // 另外，前方有同伴擋住時，去掉「往同伴身上擠」的速度分量，改成沿著同伴滑過去；
       // 否則幾百隻一起往內推，單靠互推擋不住，會擠成一團。
@@ -365,10 +393,10 @@ export class EnemySystem {
       }
       this.vx[i] = vx;
       this.vz[i] = vz;
-      sx *= e.separation * 0.5; // 兩邊各負責一半
-      sz *= e.separation * 0.5;
+      sx *= e.separation * 0.5 * sepMul; // 兩邊各負責一半
+      sz *= e.separation * 0.5 * sepMul;
       const sl2 = sx * sx + sz * sz;
-      const cap = e.maxSeparationStep;
+      const cap = e.maxSeparationStep * sepMul;
       if (sl2 > cap * cap) {
         const k2 = cap / Math.sqrt(sl2);
         sx *= k2;
@@ -390,7 +418,7 @@ export class EnemySystem {
       this.x[i] += this.vx[i] * dt + this.sx[i];
       this.z[i] += this.vz[i] * dt + this.sz[i];
 
-      if (chunks && chunks.resolveCircle(this.x[i], this.z[i], this.rad[i], this.colPos)) {
+      if (chunks && !this.skipStep[i] && chunks.resolveCircle(this.x[i], this.z[i], this.rad[i], this.colPos)) {
         this.x[i] = this.colPos.x;
         this.z[i] = this.colPos.z;
       }

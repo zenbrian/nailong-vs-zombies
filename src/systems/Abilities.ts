@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import type { Player } from '../entities/Player';
 import type { MilkShot } from '../weapons/MilkShot';
+import type { FanWave } from '../weapons/FanWave';
 import type { OrbitShield } from '../weapons/OrbitShield';
 import type { Shockwave } from '../weapons/Shockwave';
 import type { ChainLightning } from '../weapons/ChainLightning';
@@ -53,6 +54,7 @@ export function createCombatMods(): CombatMods {
 export interface StatTargets {
   player: Player;
   milkShot: MilkShot;
+  fanWave: FanWave;
   orbit: OrbitShield;
   shockwave: Shockwave;
   chain: ChainLightning;
@@ -207,12 +209,18 @@ export function createLevels(): AbilityLevels {
  */
 export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): void {
   const su = CONFIG.specialUpgrades;
-  const ms = CONFIG.milkShot;
-  const mul = t.player.character.multipliers;
+  const ch = t.player.character;
+  const mul = ch.multipliers;
+  const ws = ch.weaponStats;
   const s = t.milkShot.stats;
-  // 順序：基礎值 × 角色倍率 → 普通卡等級 → 金卡倍率 → 紅卡倍率
-  s.damage = ms.damage * mul.damage * (1 + 0.25 * L.dmg);
-  s.interval = ms.interval / (1 + 0.15 * L.rate);
+  // 順序：角色專屬主武器基礎值 × 角色倍率 → 普通卡等級 → 金卡倍率 → 紅卡倍率
+  s.damage = ws.damage * mul.damage * (1 + 0.25 * L.dmg);
+  s.interval = ws.interval / (1 + 0.15 * L.rate);
+  s.speed = ws.speed;
+  s.life = ws.life;
+  s.spreadRad = ws.spreadRad;
+  s.randomSpread = ws.randomSpread;
+  s.knockbackMul = ws.knockbackMul;
   if (fx.has('sniper')) {
     s.damage *= su.sniper.damageMul;
     s.interval *= su.sniper.intervalMul;
@@ -221,8 +229,17 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): 
     s.damage *= su.berserk.damageMul;
     s.interval *= su.berserk.intervalMul;
   }
-  s.shots = 1 + L.multi;
+  s.shots = ws.shots + L.multi * ws.extraShotsPerMulti;
   s.pierce = L.pierce;
+
+  // 奶蛋專屬：扇形光波（散射加寬張角、貫穿加射程與波速、狙擊／狂暴同步加成）
+  const fw = t.fanWave.stats;
+  fw.damage = s.damage;
+  fw.interval = s.interval;
+  fw.arcRad = (((ws.fanArcDeg ?? 68) + L.multi * 14) * Math.PI) / 180;
+  fw.range = (ws.fanRange ?? 7.4) * (1 + 0.18 * L.pierce) * (fx.has('sniper') ? 1.25 : 1);
+  fw.speed = ws.speed * (1 + 0.12 * L.pierce);
+  fw.knockback = ws.fanKnockback ?? 0.62;
 
   const os = CONFIG.orbitShield;
   t.orbit.stats.count = L.orbit > 0 ? os.baseCount + (L.orbit - 1) : 0;
@@ -256,8 +273,8 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): 
   m.critMul = cm.crit.mul + cm.crit.mulPerLevel * up(L.crit);
   m.lastStand = L.lastStand > 0 ? cm.lastStand.maxBonus + cm.lastStand.maxBonusPerLevel * up(L.lastStand) : 0;
 
-  // 帶刺奶皮／衝撞：傷害以主武器單發（含角色倍率、奶泡增量，不含金卡紅卡）為準，跟著成長
-  const baseShot = ms.damage * mul.damage * (1 + 0.25 * L.dmg);
+  // 帶刺奶皮／衝撞：傷害以主武器基準（10 × 角色傷害倍率 × 奶泡增量，不含金卡紅卡）為準，避免不同射速武器失衡
+  const baseShot = CONFIG.milkShot.damage * mul.damage * (1 + 0.25 * L.dmg);
   const ct = t.contact;
   ct.thorns = L.thorns > 0 ? baseShot * (cm.thorns.damageMul + cm.thorns.damageMulPerLevel * up(L.thorns)) : 0;
   ct.thornsKb = cm.thorns.knockback;

@@ -23,7 +23,11 @@ export interface PlayerModel {
  * - 描邊：另一份共用骨架的蒙皮網格，只畫背面，頂點沿法線往外推（蒙皮之後才推，動作時描邊也跟著動）
  * 載入失敗（例如離線）回傳 null，遊戲會退回黃色方塊。
  */
-export async function loadPlayerModel(modelUrl: string = CONFIG.player.modelUrl): Promise<PlayerModel | null> {
+export async function loadPlayerModel(
+  modelUrl: string = CONFIG.player.modelUrl,
+  modelHeight: number = CONFIG.player.modelHeight,
+  outlineDepthPush: number = CONFIG.player.outlineDepthPush,
+): Promise<PlayerModel | null> {
   const c = CONFIG.player;
   let gltf;
   try {
@@ -39,7 +43,7 @@ export async function loadPlayerModel(modelUrl: string = CONFIG.player.modelUrl)
     if ((o as THREE.SkinnedMesh).isSkinnedMesh && !skinned) skinned = o as THREE.SkinnedMesh;
   });
   if (!skinned) {
-    console.warn('奶蛙模型沒有骨架，改用方塊');
+    console.warn('角色模型沒有骨架，改用方塊');
     return null;
   }
   const mesh: THREE.SkinnedMesh = skinned;
@@ -48,12 +52,14 @@ export async function loadPlayerModel(modelUrl: string = CONFIG.player.modelUrl)
   mesh.geometry.computeBoundingBox();
   const bb = mesh.geometry.boundingBox!;
   const height = bb.max.y - bb.min.y;
-  const scale = c.modelHeight / height;
+  const scale = modelHeight / height;
 
-  // 卡通材質
+  // 卡通材質（若模型附帶法線貼圖也保留，讓西格瑪奶蛙等高細節肌肉與下巴輪廓在卡通光影下依然立體）
   const oldMat = mesh.material as THREE.MeshStandardMaterial;
   mesh.material = new THREE.MeshToonMaterial({
     map: oldMat.map,
+    normalMap: oldMat.normalMap,
+    normalScale: oldMat.normalMap ? new THREE.Vector2(0.6, 0.6) : undefined,
     gradientMap: toonGradient(),
   });
   oldMat.dispose();
@@ -62,6 +68,8 @@ export async function loadPlayerModel(modelUrl: string = CONFIG.player.modelUrl)
   // 描邊
   const outlineMat = new THREE.MeshBasicMaterial({ color: CONFIG.pickup.outlineColor, side: THREE.BackSide });
   const outlineModel = c.outlineWidth / scale; // 換算成模型空間的粗細
+  const outlineKey = `player-outline-${outlineModel.toFixed(5)}-${outlineDepthPush.toFixed(3)}`;
+  outlineMat.customProgramCacheKey = () => outlineKey;
   outlineMat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       // 蒙皮之後才沿法線往外推，動作時描邊也跟著動
@@ -70,11 +78,11 @@ export async function loadPlayerModel(modelUrl: string = CONFIG.player.modelUrl)
         `#include <skinning_vertex>\n  transformed += normalize( objectNormal ) * ${outlineModel.toFixed(5)};`,
       )
       // 再把描邊外殼沿著視線往後推一點（螢幕上的位置和大小不變，只有深度變深）：
-      // 輪廓外圍沒有東西擋，描邊照樣看得到；但模型自己的凹摺（腋下、手肘）裡，
+      // 輪廓外圍沒有東西擋，描邊照樣看得到；但模型自己的凹摺（下巴、腋下、手肘）裡，
       // 正面的皮膚會把它蓋住，就不會冒出內部黑線
       .replace(
         '#include <project_vertex>',
-        `#include <project_vertex>\n  mvPosition.xyz += normalize( mvPosition.xyz ) * ${c.outlineDepthPush.toFixed(3)};\n  gl_Position = projectionMatrix * mvPosition;`,
+        `#include <project_vertex>\n  mvPosition.xyz += normalize( mvPosition.xyz ) * ${outlineDepthPush.toFixed(3)};\n  gl_Position = projectionMatrix * mvPosition;`,
       );
   };
   const outline = new THREE.SkinnedMesh(mesh.geometry, outlineMat);
@@ -85,9 +93,12 @@ export async function loadPlayerModel(modelUrl: string = CONFIG.player.modelUrl)
   const bones = new Map<string, THREE.Bone>();
   for (const b of mesh.skeleton.bones) bones.set(b.name, b);
   // 骨頭名稱不能有「.」：GLTFLoader 會把它刪掉（upperArm.L → upperArmL），動畫就找不到骨頭。
-  // 少了任何一根就印警告，避免手腳默默不動。
-  const missing = REQUIRED_BONES.filter((nm) => !bones.has(nm));
-  if (missing.length) console.warn('奶蛙模型缺少骨頭，對應部位不會動：', missing.join(', '));
+  // 蛋形角色只需要 hips / spine / head；人形角色則檢查完整 13 根骨頭。
+  const isEggRig = bones.size <= 4 && bones.has('hips') && bones.has('spine') && bones.has('head');
+  if (!isEggRig) {
+    const missing = REQUIRED_BONES.filter((nm) => !bones.has(nm));
+    if (missing.length) console.warn(`角色模型 (${modelUrl}) 缺少骨頭，對應部位不會動：`, missing.join(', '));
+  }
 
   // 縮放到遊戲尺寸，腳底對齊 y=0
   const root = new THREE.Group();

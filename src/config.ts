@@ -9,6 +9,7 @@ export const CONFIG = {
   render: {
     maxPixelRatio: 1.5, // 桌機像素比上限
     mobileMaxPixelRatio: 1.0, // 手機像素比上限（少 55% 像素填充，搭像素霓虹風依然銳利）
+    mobileMaxFps: 60, // 手機畫面更新上限（120Hz 螢幕也只畫 60 幀，省電、降溫）；0 = 不限制
     background: 0x2a1438, // 遠處霧色：配合 90s 霓虹 UI 改成暗紫色
     fogNear: 30,
     fogFar: 60,
@@ -71,7 +72,7 @@ export const CONFIG = {
   milkShot: {
     interval: 0.25, // 連射間隔（秒）
     speed: 20,
-    life: 1.2, // 飛行多久後回收
+    life: 0.75, // 飛行多久後回收；射程 ≈ 20 × 0.75 = 15（原 1.2 ≈ 24，遠超出畫面）
     damage: 10,
     spawnOffset: 0.7, // 從奶蛙身前多遠射出（沒有槍時）
     height: 0.6, // 子彈高度（沒有槍時）；拿槍時改用槍口高度
@@ -80,8 +81,8 @@ export const CONFIG = {
 
   projectile: {
     max: 300,
-    radius: 0.18, // 命中判定半徑
-    spriteSize: 0.2, // 曳光彈圖片的高（世界單位）
+    radius: 0.28, // 命中判定半徑（原 0.18）
+    spriteSize: 0.3, // 曳光彈圖片的高（世界單位；原 0.2）
     spriteStretch: 5, // 沿飛行方向拉長的倍率（光尾長度）
     spreadRad: 0.18, // 散射時每顆子彈之間的夾角（約 10 度）
   },
@@ -112,7 +113,7 @@ export const CONFIG = {
   shockwave: {
     cooldown: 3, // 秒；之後每級 -10%
     radius: 3.5, // 之後每級 +15%
-    damage: 8, // 殭屍基礎血量 10：前期要兩下才殺得死，偏控場
+    damage: 8, // 殭屍基礎血量 15：前期要兩下才殺得死，偏控場
     knockback: 1.2,
     color: 0xffe082,
   },
@@ -203,7 +204,7 @@ export const CONFIG = {
     swayAngle: 0.5, // 搖擺角度（弧度，約 ±30 度）
     scatter: 1.3, // 一次掉多顆時散開的半徑
     // 掉落：主要靠跑圖撿（鼓勵探索），殺殭屍是次要來源
-    chunkChance: 0.36, // 每個新區塊有機率出現 1 顆（跟愛心一樣）
+    chunkChance: 0.72, // 每個新區塊有機率出現 1 顆（原 0.36，地圖奶糖加倍）
     killChance: 0.03, // 一般／快速殭屍：約 33 隻掉一顆
     tankMin: 3, // 坦克必掉 3～5 顆
     tankMax: 5,
@@ -251,7 +252,7 @@ export const CONFIG = {
     redDuration: 30, // 紅卡效果秒數
     redBlinkAt: 5, // 剩幾秒時 HUD 圖示開始閃
     // 吸血：每殺一隻回最大血量的比例；每秒最多回 maxPctPerSec（殺再快也不會無敵）
-    lifesteal: { healPct: 0.01, tankHealPct: 0.06, maxPctPerSec: 0.04 },
+    lifesteal: { healPct: 0.01, tankHealPct: 0.06, behemothHealPct: 0.1, maxPctPerSec: 0.04 },
     sniper: { intervalMul: 1 / 0.6, damageMul: 2.5, tracerLen: 1.8 }, // 狙擊：攻速 -40%、傷害 ×2.5
     adrenaline: { damageTakenMul: 0.7 }, // 腎上腺素：奔跑不耗能量、受傷 -30%
     berserk: { damageMul: 1.3, intervalMul: 1 / 1.8 }, // 狂暴：傷害 +30%、攻速 +80%
@@ -403,11 +404,11 @@ export const CONFIG = {
   },
 
   enemy: {
-    max: 400, // 場上數量上限
+    max: 800, // 場上數量上限
     size: 0.9,
     radius: 0.45,
     color: 0x4caf50,
-    hp: 10, // 基礎血量（乘上難度表的血量倍率）
+    hp: 15, // 基礎血量（乘上難度表的血量倍率）；原本 10，整體 ×1.5，開局奶泡彈要兩發
     speed: 3.3, // 比奶蛙走路 3.0 快，比奔跑 5.0 慢
     contactDamage: 10,
     xp: 1,
@@ -417,14 +418,17 @@ export const CONFIG = {
     wanderChangeMax: 4,
     wanderIdleChance: 0.3, // 換方向時有機率乾脆站著
     // 追擊
-    detectRadius: 14, // 玩家進入這個距離就開始追
-    alertRadius: 5, // 開始追時，附近閒晃的同伴也跟著追
+    detectRadius: 9, // 玩家進入這個距離就開始追（約在 16:9 畫面前方 10.7／左右 11.6 之內，避免畫面外的殭屍先醒）
+    alertRadius: 3, // 開始追時，附近閒晃的同伴也跟著追（只傳一層，實際影響範圍 ≈ detect + alert = 12）
     giveUpRadius: 30, // 玩家跑出這個距離……
     giveUpTime: 3, // ……超過這麼久就放棄，回到閒晃
     // 群體
     separation: 0.6, // 互推強度（0~1；1 = 每步把重疊完全推開）。實測 0.6 最穩、不抖
     maxSeparationStep: 0.08, // 每步互推位移上限，避免擠成一團時抖動
     maxNeighbors: 12, // 每隻最多看幾個鄰居
+    // 遠處省運算（所有平台）：離奶蛙超過這個距離的殭屍，每 farSimInterval 步才算一次互推與建築碰撞，其他步照常移動
+    farSimDist: 24, // 要大於畫面最遠角落（約 19～20.5），玩家看不到差別
+    farSimInterval: 3, // 1 = 不省
     // 受擊
     knockback: 0.25,
     flashTime: 0.1,
@@ -438,16 +442,18 @@ export const CONFIG = {
     outlineDepthPush: 0.11, // 描邊外殼往後推的距離
     strideLength: 1.45, // 走一個步態循環前進的距離
     mobileOutline: true, // 手機（觸控螢幕）也畫殭屍描邊；手機卡頓時改成 false，可省下近處殭屍一半的頂點運算
-    outlineDist: 11, // 離奶蛙這個距離內畫描邊；目前與 lodFarDist 相同 = 近處模型一律有描邊（調小可省效能：後排改成不描邊）
+    outlineDist: 16, // 離奶蛙這個距離內畫描邊；目前與 lodFarDist 相同 = 近處模型一律有描邊（調小可省效能：後排改成不描邊）。原 11，16:9 畫面兩側看得到約 15.6，改 16 讓畫面內一律有描邊
     animFrameLerp: false, // 動畫格與格之間內插：開了更滑順，但殭屍的頂點運算加倍
-    lodFarDist: 11, // 離奶蛙超過這個距離，改用低面數、無描邊的遠處模型（畫面邊緣附近）
-    // 殭屍種類（索引 = 種類編號：0 一般、1 快速、2 坦克）；數值都是乘在上面的基礎值上
+    lodFarDist: 16, // 離奶蛙超過這個距離，改用低面數、無描邊的遠處模型。原 11 時畫面兩側看得到遠處模型（貼圖模糊、沒描邊），改 16 = 只在畫面外使用
+    // 殭屍種類（索引 = 種類編號：0 一般、1 快速、2 坦克、3 巨石巨屍）；數值都是乘在上面的基礎值上
     kinds: [
       { name: '一般', speedMul: 1, hpMul: 1, damageMul: 1, scale: 1, knockbackMul: 1, xp: 1 },
       // 快速型：接近奶蛙奔跑速度（5.0），血少；身上偏紅
       { name: '快速', speedMul: 1.4, hpMul: 0.5, damageMul: 0.8, scale: 0.92, knockbackMul: 1.2, xp: 1 },
       // 坦克：體型大、很耐打、撞到很痛、幾乎擊不退；身上偏暗
       { name: '坦克', speedMul: 0.72, hpMul: 10, damageMul: 2, scale: 1.4, knockbackMul: 0.15, xp: 10 },
+      // 巨石巨屍：2:00 起屍潮登場，血量比巨人更高、能高拋巨石越障並留下持續地形傷害區（反死路龜點）
+      { name: '巨石巨屍', speedMul: 0.56, hpMul: 22, damageMul: 2.8, scale: 1.85, knockbackMul: 0.04, xp: 25 },
     ] as readonly {
       name: string;
       speedMul: number;
@@ -459,22 +465,53 @@ export const CONFIG = {
     }[],
   },
 
+  /** 巨石巨屍（反死路龜點頭目）：2:00 起隨屍潮登場，高拋巨石＋持續地形範圍傷害 */
+  behemoth: {
+    modelUrl: 'models/zombie_behemoth.glb',
+    spawnMinTime: 120, // 2:00 起屍潮才出現
+    maxAlive: 3, // 場上同時存活上限（避免紅圈淹滿全圖）
+    maxPerWave: 3, // 單波屍潮最多刷新幾隻
+    outlineWidth: 0.022,
+    outlineDepthPush: 0.1,
+    // 拋石 AI
+    throwMinDist: 4.5, // 太近直接近戰壓迫，不拋石
+    throwMaxDist: 17, // 拋投最大距離（涵蓋死路與轉角）
+    throwCooldown: 6.0, // 兩次拋石間隔（秒）
+    firstThrowDelay: 1.8, // 進場後稍微走出來再開始第一次拋石
+    windupTime: 1.1, // 蓄力舉石時間（同時顯示地面預警紅圈）
+    flightTime: 0.95, // 巨石空中飛行時間（依距離微調）
+    recoverTime: 0.5, // 拋出後收勢硬直
+    leadFactor: 0.35, // 對移動中玩家的輕微預判係數（原地龜點則正中腳下）
+    arcHeight: 7.5, // 高拋頂點高度（高於 5.1m 最高建築，可越牆砸入死路）
+    boulderRadius: 0.62, // 巨石外觀半徑
+    // 砸地爆發
+    impactRadius: 2.6,
+    impactDamage: 22,
+    impactTrauma: 0.45,
+    // 殘留裂地持續傷害區
+    hazardRadius: 2.5,
+    hazardDuration: 6.5,
+    hazardTickInterval: 0.55,
+    hazardTickDamage: 8,
+    hazardSlowMul: 0.8, // 區內移動緩速 20%
+    maxHazards: 8, // 最多同時保留幾塊地形傷害區
+    // 擊殺獎勵
+    candyDrops: 3,
+  },
+
   spawner: {
     chunkCooldown: 45, // 同一區塊多久內不重刷（秒）
     chunkMemory: 200, // 最多記住幾個區塊的刷怪時間
-    minPlayerDist: 18, // 刷怪點與奶蛙的最小距離
-    offscreenMarginNdc: 0.2, // 判斷「畫面外」時多留的邊（螢幕座標比例）
+    minPlayerDist: 22, // 刷怪點與奶蛙的最小距離；只看距離不看鏡頭。16:9 畫面最遠角落約 19（奔跑往前看時約 20.5），22 確保在畫面外
+    offscreenMarginNdc: 0.2, // 滿額清除時判斷「畫面外」多留的邊（螢幕座標比例）
     pointRetries: 6,
     groupRadius: 3.5, // 同一群殭屍散開的半徑
-    openingFactor: 0.5, // 開局周圍區塊的刷怪數量倍率
-    // 隨時間生成（防止站著不動就沒有新殭屍）
-    timedRadiusMin: 22,
-    timedRadiusMax: 26,
-    timedForwardBiasDeg: 60, // 移動中時，偏向前方 ±60 度生成
+    openingFactor: 1, // 開局周圍區塊的刷怪數量倍率（原 0.5；開局殭屍太少找不到，改成跟一般區塊一樣）
+    chunkMin: 2, // 每個新區塊至少刷幾隻（原本 0 起跳，約 1/6 的區塊會空空的）
     // 屍潮
     waveInterval: 60, // 每 60 秒一次
     waveWarning: 3, // 來襲前幾秒開始警告
-    waveRadius: 20, // 包圍圈半徑（若該點在畫面內會再往外推）
+    waveRadius: 22, // 包圍圈半徑（該點在建築裡會再往外推）；跟 minPlayerDist 一樣確保在畫面外
   },
 
   // 難度時間表（兩點之間線性插值；最後一點之後依 perMinute 繼續成長）
@@ -482,15 +519,15 @@ export const CONFIG = {
     // 前 45 秒熱身；1:00 起殭屍要兩槍才死、數量明顯變多；之後血量成長跟得上能力升級
     // 血量加速成長（跟得上玩家傷害 × 攻速 × 多發的相乘成長）：1:00 13、3:00 32、5:00 60、7:00 110
     // runner = 快速型殭屍佔比（1:00 起出現）；tanks = 每波屍潮帶幾隻坦克
-    // chunkMax = 進入新區塊時每塊最多刷幾隻：開局就有一定數量（5），之後平緩成長（5:00 為 14，之後每分鐘 +1.6）
+    // chunkMax = 進入新區塊時每塊最多刷幾隻（最少 spawner.chunkMin）：開局就有一定數量（8，原 5），之後平緩成長（5:00 為 14，之後每分鐘 +1.6）
     table: [
-      { t: 0, chunkMax: 5, perSec: 0.3, wave: 15, hpMul: 1.0, runner: 0, tanks: 0 },
-      { t: 45, chunkMax: 6.5, perSec: 0.6, wave: 22, hpMul: 1.05, runner: 0, tanks: 1 },
-      { t: 90, chunkMax: 8.5, perSec: 1.0, wave: 32, hpMul: 1.8, runner: 0.15, tanks: 1 },
-      { t: 180, chunkMax: 11, perSec: 1.6, wave: 45, hpMul: 3.2, runner: 0.2, tanks: 2 },
-      { t: 300, chunkMax: 14, perSec: 2.2, wave: 60, hpMul: 6.0, runner: 0.25, tanks: 3 },
+      { t: 0, chunkMax: 8, wave: 15, hpMul: 1.0, runner: 0, tanks: 0 },
+      { t: 45, chunkMax: 9, wave: 22, hpMul: 1.05, runner: 0, tanks: 1 },
+      { t: 90, chunkMax: 10, wave: 32, hpMul: 1.8, runner: 0.15, tanks: 1 },
+      { t: 180, chunkMax: 11, wave: 45, hpMul: 3.2, runner: 0.2, tanks: 2 },
+      { t: 300, chunkMax: 14, wave: 60, hpMul: 6.0, runner: 0.25, tanks: 3 },
     ],
-    perMinute: { chunkMax: 1.6, perSec: 0.3, wave: 8, hpMul: 2.5, runner: 0.02, tanks: 0.5 },
+    perMinute: { chunkMax: 1.6, wave: 8, hpMul: 2.5, runner: 0.02, tanks: 0.5 },
     runnerMax: 0.35, // 快速型佔比上限
     tanksMax: 8, // 每波坦克上限
   },

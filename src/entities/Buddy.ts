@@ -81,14 +81,17 @@ export class Buddy {
     const c = CONFIG.specialUpgrades.buddy;
     const b = this.body;
 
-    // 主武器：跟奶蛙一樣（含所有普通卡、狙擊、狂暴），只有傷害、射速打折
+    // 主武器：跟主角的彈藥升級同步（含所有普通卡、狙擊、狂暴），只有傷害、射速打折
     const src = playerGun.stats;
     const s = this.gun.stats;
     s.interval = src.interval * c.intervalMul;
     s.speed = src.speed;
-    s.life = src.life;
-    s.shots = src.shots;
+    s.life = Math.max(0.7, src.life);
+    s.shots = Math.min(src.shots, 5);
     s.pierce = src.pierce;
+    s.spreadRad = src.spreadRad;
+    s.randomSpread = src.randomSpread;
+    s.knockbackMul = src.knockbackMul;
     s.damage = src.damage * c.damageMul;
     // 速度比奶蛙快一點才追得上（奶蛙的移動速度升級也會跟著）
     b.stats.walkSpeed = player.stats.walkSpeed * c.speedMul;

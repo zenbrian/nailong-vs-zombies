@@ -6,19 +6,18 @@ import type { Player } from '../entities/Player';
 import type { DifficultyParams } from './Difficulty';
 
 /**
- * 殭屍生成，三個來源（優先順序：屍潮 > 區塊刷怪 > 隨時間生成）：
+ * 殭屍生成，兩個來源（優先順序：屍潮 > 區塊刷怪），數量都隨難度表成長：
  *
- * (A) 區塊刷怪：區塊被載入時排進佇列，下一步刷 0～chunkMax 隻閒晃殭屍。同一區塊冷卻期間不重刷。
- * (B) 隨時間生成：依難度表每秒生成數，在奶蛙周圍畫面外生出追擊中的殭屍（滿額時直接跳過）。
- * (C) 屍潮：每 60 秒在奶蛙周圍圍一圈追擊中的殭屍，來襲前 3 秒警告。
+ * (A) 區塊刷怪：區塊被載入時排進佇列，下一步刷 chunkMin～chunkMax 隻閒晃殭屍。同一區塊冷卻期間不重刷。
+ * (C) 屍潮：每 60 秒在奶蛙周圍圍一圈追擊中的殭屍，來襲前 3 秒警告；屍潮殭屍追到死為止。
  *
- * 所有生成點一定在畫面外；滿額時只為 (A)(C) 清掉遠處、畫面外的殭屍騰位置。
+ * 生成點只用「離奶蛙的距離」判斷（≥ minPlayerDist，已超出正常鏡頭範圍），不看鏡頭，除錯縮放不影響刷怪。
+ * 滿額時清掉遠處、畫面外的非屍潮殭屍騰位置（這裡仍看鏡頭，避免玩家看到殭屍憑空消失）。
  */
 export class Spawner {
   private readonly pending: number[] = []; // [cx, cz, cx, cz, ...]
   private readonly lastSpawnAt = new Map<string, number>();
   private readonly pt = { x: 0, z: 0 };
-  private timedAcc = 0;
   private waveTimer: number = CONFIG.spawner.waveInterval;
 
   /** 距離下一波屍潮還有幾秒 */
@@ -34,7 +33,6 @@ export class Spawner {
   /** 除錯統計 */
   readonly stats = {
     chunkSpawned: 0,
-    timedSpawned: 0,
     waveSpawned: 0,
     tanksSpawned: 0,
     culled: 0,
@@ -53,7 +51,6 @@ export class Spawner {
   reset(): void {
     this.pending.length = 0;
     this.lastSpawnAt.clear();
-    this.timedAcc = 0;
     this.waveTimer = CONFIG.spawner.waveInterval;
     this.wavesSpawned = 0;
     for (const k of Object.keys(this.stats) as (keyof typeof this.stats)[]) this.stats[k] = 0;
@@ -68,34 +65,6 @@ export class Spawner {
     }
     // (A) 區塊刷怪
     this.processChunks(time, p, diff);
-    // (B) 隨時間生成
-    this.timedAcc += diff.perSec * dt;
-    while (this.timedAcc >= 1) {
-      this.timedAcc -= 1;
-      this.spawnTimed(p, diff);
-    }
-  }
-
-  private spawnTimed(p: Player, diff: DifficultyParams): void {
-    if (this.enemies.count >= this.enemies.max) {
-      this.stats.skippedFull++;
-      return;
-    }
-    const s = CONFIG.spawner;
-    const moving = p.moveX !== 0 || p.moveZ !== 0;
-    const forward = Math.atan2(p.moveX, p.moveZ);
-    const bias = (s.timedForwardBiasDeg * Math.PI) / 180;
-    for (let t = 0; t < s.pointRetries; t++) {
-      const a = moving ? forward + (Math.random() * 2 - 1) * bias : Math.random() * Math.PI * 2;
-      const r = s.timedRadiusMin + Math.random() * (s.timedRadiusMax - s.timedRadiusMin);
-      const x = p.x + Math.sin(a) * r;
-      const z = p.z + Math.cos(a) * r;
-      if (this.rig.isOnScreen(x, z, s.offscreenMarginNdc)) continue;
-      if (this.chunks.isBlocked(x, z, CONFIG.enemy.radius + 0.2)) continue;
-      this.enemies.spawn(x, z, CHASE, diff.hpMul, this.rollKind(diff));
-      this.stats.timedSpawned++;
-      return;
-    }
   }
 
   private spawnWave(p: Player, diff: DifficultyParams): void {
@@ -124,7 +93,6 @@ export class Spawner {
         for (let r = s.waveRadius; r <= s.waveRadius + 24; r += 1.5) {
           x = p.x + Math.sin(a) * r;
           z = p.z + Math.cos(a) * r;
-          if (this.rig.isOnScreen(x, z, s.offscreenMarginNdc)) continue;
           if (this.chunks.isBlocked(x, z, rad + 0.2)) continue;
           ok = true;
           break;
@@ -135,7 +103,7 @@ export class Spawner {
         this.stats.skippedFull++;
         return;
       }
-      this.enemies.spawn(x, z, CHASE, diff.hpMul, kind);
+      this.enemies.spawn(x, z, CHASE, diff.hpMul, kind, true);
       this.stats.waveSpawned++;
       if (kind === TANK) this.stats.tanksSpawned++;
     }
@@ -159,6 +127,7 @@ export class Spawner {
     const e = this.enemies;
     const d2max = CONFIG.enemy.despawnDist ** 2;
     for (let i = e.count - 1; i >= 0; i--) {
+      if (e.horde[i]) continue; // 屍潮殭屍追到死，不回收
       const dx = e.x[i] - p.x;
       const dz = e.z[i] - p.z;
       if (dx * dx + dz * dz > d2max) {
@@ -175,8 +144,9 @@ export class Spawner {
     if (last !== undefined && time - last < s.chunkCooldown) return;
     this.remember(key, time);
 
-    // 0～chunkMax：上限不先取整，小數部分讓多刷一隻的機率隨時間慢慢變大，數量平滑成長、不會整數跳階
-    let n = Math.floor(Math.random() * (diff.chunkMax + 1));
+    // chunkMin～chunkMax：上限不先取整，小數部分讓多刷一隻的機率隨時間慢慢變大，數量平滑成長、不會整數跳階
+    const lo = Math.min(s.chunkMin, diff.chunkMax);
+    let n = lo + Math.floor(Math.random() * (diff.chunkMax - lo + 1));
     if (opening) n = Math.round(n * s.openingFactor);
     if (n === 0) return;
 
@@ -214,6 +184,7 @@ export class Spawner {
     let best = -1;
     let bestScore = -1;
     for (let i = 0; i < e.count; i++) {
+      if (e.horde[i]) continue; // 屍潮殭屍追到死，不清除
       const dx = e.x[i] - p.x;
       const dz = e.z[i] - p.z;
       const d2 = dx * dx + dz * dz;
@@ -265,9 +236,9 @@ export class Spawner {
     const s = CONFIG.spawner;
     const dx = x - p.x;
     const dz = z - p.z;
+    // 只看距離、不看鏡頭：minPlayerDist 已大於正常鏡頭看得到的最遠處，除錯縮放也不影響刷怪
     if (dx * dx + dz * dz < s.minPlayerDist ** 2) return false;
-    if (this.chunks.isBlocked(x, z, CONFIG.enemy.radius + 0.2)) return false;
-    return !this.rig.isOnScreen(x, z, s.offscreenMarginNdc);
+    return !this.chunks.isBlocked(x, z, CONFIG.enemy.radius + 0.2);
   }
 
   private remember(key: string, time: number): void {

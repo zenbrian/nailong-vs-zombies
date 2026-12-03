@@ -1,24 +1,48 @@
 import { CONFIG } from '../config';
 
+export type WeaponType = 'pistol' | 'smg' | 'shotgun' | 'fanwave';
+export type RigStyle = 'naiwa' | 'naishu' | 'sigma' | 'egg';
+
+export interface CharacterWeaponStats {
+  interval: number;
+  damage: number;
+  speed: number;
+  life: number;
+  shots: number;
+  /** 每次選「散射」卡多加幾發彈丸（霰彈槍一次 +2 顆更爽） */
+  extraShotsPerMulti: number;
+  spreadRad: number;
+  randomSpread: number;
+  knockbackMul: number;
+  /** 扇形光波專用：基礎張角（度）、射程、擊退 */
+  fanArcDeg?: number;
+  fanRange?: number;
+  fanKnockback?: number;
+}
+
 /**
  * 玩家角色定義（資料驅動）：
- * 日後新角色（豆奶、奶蛋、奶鼠等）綁完骨架後，只需把對應欄位的 comingSoon 改為 false
- * 並填入 modelUrl 與數值倍率，主畫面選擇、奶糖解鎖與開局套用皆會自動生效。
+ * 每個角色皆可自訂 3D 模型、骨架動畫風格、身高、專屬主武器數值與能力倍率。
  */
 export interface CharacterDef {
   id: string;
   name: string;
   tag: string;
+  weapon: WeaponType;
   weaponLabel: string;
   desc: string;
   modelUrl: string | null;
+  modelHeight: number;
+  rigStyle: RigStyle;
+  /** 描邊外殼沿視線往後推的距離（突出方下巴角色設大一點可完全消除下巴內側黑線） */
+  outlineDepthPush?: number;
   /** 用永久奶糖解鎖所需數量（0 = 預設免費） */
   unlockCost: number;
   /** 尚未開放（主畫面顯示為「敬請期待」鎖定格子） */
   comingSoon?: boolean;
   /** 角色主題強調色（選中框與標籤用） */
   accent: string;
-  /** 主畫面顯示用的 1~5 格能力條（spd 目前先不顯示，之後有速度不同的角色再加回 TitleScreen） */
+  /** 主畫面顯示用的 1~5 格能力條 */
   bars: { hp: number; spd: number; en: number };
   /** 實際套用到 recomputeStats 的基礎倍率 */
   multipliers: {
@@ -27,6 +51,8 @@ export interface CharacterDef {
     energy: number;
     damage: number;
   };
+  /** 主武器基礎數值（會再乘上角色 damage 倍率與各種升級卡） */
+  weaponStats: CharacterWeaponStats;
 }
 
 export const CHARACTERS: readonly CharacterDef[] = [
@@ -34,52 +60,109 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: 'naiwa',
     name: '奶蛙',
     tag: '均衡生存者',
+    weapon: 'pistol',
     weaponLabel: '手槍（奶泡彈）',
     desc: '靈活好上手的標準戰力，走位與火力均衡。',
     modelUrl: CONFIG.player.modelUrl,
+    modelHeight: CONFIG.player.modelHeight,
+    rigStyle: 'naiwa',
     unlockCost: 0,
     accent: '#ffd23f',
     bars: { hp: 3, spd: 3, en: 3 },
     multipliers: { hp: 1, speed: 1, energy: 1, damage: 1 },
+    weaponStats: {
+      interval: CONFIG.milkShot.interval,
+      damage: CONFIG.milkShot.damage,
+      speed: CONFIG.milkShot.speed,
+      life: CONFIG.milkShot.life,
+      shots: 1,
+      extraShotsPerMulti: 1,
+      spreadRad: CONFIG.projectile.spreadRad,
+      randomSpread: 0,
+      knockbackMul: 1,
+    },
   },
   {
-    id: 'coming_1',
-    name: '神秘夥伴 I',
-    tag: '敬請期待',
-    weaponLabel: '未公開',
-    desc: '新角色準備中，敬請期待！',
-    modelUrl: null,
+    id: 'naishu',
+    name: '奶鼠',
+    tag: '高速連射',
+    weapon: 'smg',
+    weaponLabel: '衝鋒槍（連發奶彈）',
+    desc: '嬌小敏捷的大耳射手，靠超快射速與高機動壓制屍潮。',
+    modelUrl: 'models/naishu.glb',
+    modelHeight: 1.48,
+    rigStyle: 'naishu',
     unlockCost: 0,
-    comingSoon: true,
-    accent: '#7c6f96',
-    bars: { hp: 0, spd: 0, en: 0 },
-    multipliers: { hp: 1, speed: 1, energy: 1, damage: 1 },
+    accent: '#ffe04d',
+    bars: { hp: 2, spd: 4, en: 4 },
+    multipliers: { hp: 0.85, speed: 1.12, energy: 1.15, damage: 1 },
+    weaponStats: {
+      interval: 0.105,
+      damage: 4.8,
+      speed: 23,
+      life: 0.65, // 射程 ≈ 23 × 0.65 ≈ 15（原 1.05 ≈ 24，遠超出畫面）
+      shots: 1,
+      extraShotsPerMulti: 1,
+      spreadRad: 0.13,
+      randomSpread: 0.08,
+      knockbackMul: 0.65,
+    },
   },
   {
-    id: 'coming_2',
-    name: '神秘夥伴 II',
-    tag: '敬請期待',
-    weaponLabel: '未公開',
-    desc: '新角色準備中，敬請期待！',
-    modelUrl: null,
+    id: 'sigma_naiwa',
+    name: '西格瑪奶蛙',
+    tag: '近戰重砲',
+    weapon: 'shotgun',
+    weaponLabel: '霰彈槍（重裝散彈）',
+    desc: '肌肉爆棚的真男人，近距離五連散彈轟飛整排殭屍。',
+    modelUrl: 'models/sigma_naiwa.glb',
+    modelHeight: 1.92,
+    rigStyle: 'sigma',
+    outlineDepthPush: 0.25,
     unlockCost: 0,
-    comingSoon: true,
-    accent: '#7c6f96',
-    bars: { hp: 0, spd: 0, en: 0 },
-    multipliers: { hp: 1, speed: 1, energy: 1, damage: 1 },
+    accent: '#ff9234',
+    bars: { hp: 5, spd: 2, en: 2 },
+    multipliers: { hp: 1.35, speed: 0.94, energy: 0.9, damage: 1 },
+    weaponStats: {
+      interval: 0.78,
+      damage: 6.8,
+      speed: 22,
+      life: 0.56,
+      shots: 5,
+      extraShotsPerMulti: 3, // 原 2（5→7 只 +40%，比手槍的 +100% 吃虧）；改 3 後第一張 +60%
+      spreadRad: 0.125,
+      randomSpread: 0.04,
+      knockbackMul: 2.1,
+    },
   },
   {
-    id: 'coming_3',
-    name: '神秘夥伴 III',
-    tag: '敬請期待',
-    weaponLabel: '未公開',
-    desc: '新角色準備中，敬請期待！',
-    modelUrl: null,
+    id: 'naidan',
+    name: '奶蛋',
+    tag: '範圍清場',
+    weapon: 'fanwave',
+    weaponLabel: '扇形光波（聖奶光弧）',
+    desc: '軟萌彈性蛋身，釋放穿透全場的寬幅扇形光波橫掃屍群。',
+    modelUrl: 'models/naidan.glb',
+    modelHeight: 1.38,
+    rigStyle: 'egg',
     unlockCost: 0,
-    comingSoon: true,
-    accent: '#7c6f96',
-    bars: { hp: 0, spd: 0, en: 0 },
-    multipliers: { hp: 1, speed: 1, energy: 1, damage: 1 },
+    accent: '#7ef3ff',
+    bars: { hp: 4, spd: 3, en: 5 },
+    multipliers: { hp: 1.1, speed: 1.0, energy: 1.25, damage: 1 },
+    weaponStats: {
+      interval: 0.6,
+      damage: 18,
+      speed: 19,
+      life: 0.42,
+      shots: 1,
+      extraShotsPerMulti: 1,
+      spreadRad: 0.18,
+      randomSpread: 0,
+      knockbackMul: 1,
+      fanArcDeg: 68,
+      fanRange: 7.4,
+      fanKnockback: 0.62,
+    },
   },
 ];
 

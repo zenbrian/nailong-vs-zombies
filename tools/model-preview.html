@@ -92,10 +92,11 @@
       if (mixer) mixer.clipAction(gltf.animations[0]).play();
       const clock = new THREE.Clock();
 
-      // 動作測試：同步遊戲內 Player.ts / ZombieModels.ts 的動作參數與步頻（並支援四足與替身骨架）
+      // 動作測試：同步遊戲內 Player.ts / ZombieModels.ts 的動作參數與步頻（並支援四足、替身與巨石巨屍骨架）
       const isQuadruped = !!root.getObjectByName('frontUpper_L');
       const isStand = /star_platinum/i.test(file);
-      const isZombie = /zombie/i.test(file) && !isQuadruped && !isStand;
+      const isBehemoth = /behemoth/i.test(file);
+      const isZombie = /zombie/i.test(file) && !isQuadruped && !isStand && !isBehemoth;
       const bone = (nm) => root.getObjectByName(nm);
       const rot = (nm, x, y = 0, z = 0) => bone(nm)?.rotation.set(x, y, z);
       const hipsBone = bone('hips');
@@ -196,6 +197,83 @@
           }
           return;
         }
+        if (isBehemoth) {
+          if (mode === 'run') {
+            // 丟巨石循環（0..2π）：彎腰掘石 → 雙手高舉蓄力後仰 → 猛力前甩拋出 → 收勢回穩
+            const u = ((t * 0.35) % (Math.PI * 2) + Math.PI * 2) / (Math.PI * 2) % 1;
+            const smooth = (a, b, x) => {
+              const k = Math.max(0, Math.min(1, (x - a) / (b - a)));
+              return k * k * (3 - 2 * k);
+            };
+            let armX = 0, armZ = 0.08, elbowX = -0.25, spineX = 0.1, headX = -0.05, squat = 0;
+            if (u < 0.25) {
+              // 1. 彎腰掘地抓起巨石
+              const k = smooth(0, 0.25, u);
+              armX = -0.75 * k;
+              armZ = 0.08 - 0.14 * k;
+              elbowX = -0.25 - 0.35 * k;
+              spineX = 0.1 + 0.42 * k;
+              headX = -0.05 - 0.25 * k;
+              squat = 0.055 * k;
+            } else if (u < 0.62) {
+              // 2. 雙手高舉過頭、胸膛後仰蓄力（預警紅圈階段）
+              const k = smooth(0.25, 0.62, u);
+              const shake = Math.sin(u * 90) * 0.03 * k;
+              armX = -0.75 - 1.95 * k + shake;
+              armZ = -0.06 + 0.12 * k;
+              elbowX = -0.6 - 0.15 * k;
+              spineX = 0.52 - 0.72 * k;
+              headX = -0.3 + 0.22 * k;
+              squat = 0.055 * (1 - k);
+            } else if (u < 0.78) {
+              // 3. 爆發猛甩拋出巨石
+              const k = smooth(0.62, 0.78, u);
+              armX = -2.7 + 2.15 * k;
+              armZ = 0.06 + 0.1 * k;
+              elbowX = -0.75 + 0.55 * k;
+              spineX = -0.2 + 0.58 * k;
+              headX = -0.08 - 0.18 * k;
+              squat = 0.03 * k;
+            } else {
+              // 4. 拋石收勢回站姿
+              const k = smooth(0.78, 1, u);
+              armX = -0.55 * (1 - k);
+              armZ = 0.16 - 0.08 * k;
+              elbowX = -0.2 - 0.05 * k;
+              spineX = 0.38 - 0.28 * k;
+              headX = -0.26 + 0.21 * k;
+              squat = 0.03 * (1 - k);
+            }
+            rot('upperArm_L', armX, 0, armZ);
+            rot('upperArm_R', armX, 0, -armZ);
+            rot('lowerArm_L', elbowX);
+            rot('lowerArm_R', elbowX);
+            rot('hips', 0, 0, 0);
+            rot('spine', spineX, 0, 0);
+            rot('head', headX, 0, 0);
+            rot('thigh_L', -squat * 6, 0, 0);
+            rot('thigh_R', -squat * 6, 0, 0);
+            rot('shin_L', squat * 10, 0, 0);
+            rot('shin_R', squat * 10, 0, 0);
+            rot('foot_L', -squat * 4, 0, 0);
+            rot('foot_R', -squat * 4, 0, 0);
+            if (hipsBone) hipsBone.position.y = hipsBaseY - squat;
+          } else {
+            // 沉重踏步逼近：跨步穩重、左右微微晃肩、雙臂外擺不內縮避免撞肚子
+            rot('thigh_L', -sn * 0.46); rot('thigh_R', sn * 0.46);
+            rot('shin_L', Math.max(0, sn) * 0.56); rot('shin_R', Math.max(0, -sn) * 0.56);
+            rot('foot_L', -Math.max(0, sn) * 0.24); rot('foot_R', -Math.max(0, -sn) * 0.24);
+            rot('upperArm_L', -0.18 + sn * 0.32, 0, 0.06);
+            rot('upperArm_R', -0.18 - sn * 0.32, 0, -0.06);
+            rot('lowerArm_L', -0.22 - Math.max(0, -sn) * 0.18);
+            rot('lowerArm_R', -0.22 - Math.max(0, sn) * 0.18);
+            rot('hips', 0, sn * 0.07, cs * 0.07);
+            rot('spine', 0.1 + Math.abs(cs) * 0.03, -sn * 0.12, -cs * 0.05);
+            rot('head', -0.08 + cs * 0.03, sn * 0.08, -cs * 0.04);
+            if (hipsBone) hipsBone.position.y = hipsBaseY + Math.abs(cs) * 0.028;
+          }
+          return;
+        }
         if (isZombie) {
           if (mode === 'run') {
             rot('thigh_L', -sn * 0.72); rot('thigh_R', sn * 0.72);
@@ -241,6 +319,10 @@
         if (hipsBone) hipsBone.position.y = hipsBaseY;
       };
       if (isZombie) document.getElementById('run').textContent = '追擊測試';
+      if (isBehemoth) {
+        document.getElementById('walk').textContent = '重步逼近';
+        document.getElementById('run').textContent = '丟巨石測試';
+      }
       if (isStand) {
         document.getElementById('walk').textContent = '漂浮移動';
         document.getElementById('run').textContent = '白金連拳';
@@ -261,12 +343,16 @@
       renderer.setAnimationLoop(() => {
         const dt = clock.getDelta();
         if (animMode !== 'idle') {
-          const speed = isZombie
-            ? animMode === 'run' ? CONFIG.enemy.speed : CONFIG.enemy.speed * CONFIG.enemy.wanderSpeedMul
-            : animMode === 'run' ? CONFIG.player.runSpeed : CONFIG.player.walkSpeed;
-          const stride = isZombie
-            ? CONFIG.enemy.strideLength
-            : animMode === 'run' ? CONFIG.player.runStrideLength : CONFIG.player.strideLength;
+          const speed = isBehemoth
+            ? animMode === 'run' ? 2.6 : 1.9
+            : isZombie
+              ? animMode === 'run' ? CONFIG.enemy.speed : CONFIG.enemy.speed * CONFIG.enemy.wanderSpeedMul
+              : animMode === 'run' ? CONFIG.player.runSpeed : CONFIG.player.walkSpeed;
+          const stride = isBehemoth
+            ? 2.2
+            : isZombie
+              ? CONFIG.enemy.strideLength
+              : animMode === 'run' ? CONFIG.player.runStrideLength : CONFIG.player.strideLength;
           walkT += ((speed * dt) / stride) * Math.PI * 2;
           posePhase(walkT, animMode);
         }

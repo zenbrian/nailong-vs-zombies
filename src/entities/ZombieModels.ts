@@ -8,6 +8,10 @@ import { REQUIRED_BONES } from './PlayerModel';
 export const ZOMBIE_CLIP_FRAMES = 48;
 export const ZOMBIE_WANDER_BASE = 0;
 export const ZOMBIE_CHASE_BASE = ZOMBIE_CLIP_FRAMES;
+/** 巨石巨屍 3 段專屬動作（重步逼近 / 舉石蓄力 / 拋石收勢） */
+export const BEHEMOTH_WALK_BASE = 0;
+export const BEHEMOTH_WINDUP_BASE = ZOMBIE_CLIP_FRAMES;
+export const BEHEMOTH_THROW_BASE = ZOMBIE_CLIP_FRAMES * 2;
 
 export interface ZombieLodAsset {
   geometry: THREE.BufferGeometry;
@@ -23,6 +27,7 @@ export interface ZombieVariantAsset {
 
 export interface ZombieModelSet {
   variants: ZombieVariantAsset[];
+  behemoth: ZombieLodAsset | null;
 }
 
 /**
@@ -295,18 +300,296 @@ async function loadOneVariant(url: string, maxInstances: number, enableOutline: 
 }
 
 /**
- * 載入所有殭屍款式（近處＋遠處 LOD）並烘焙輕量 3×4 HalfFloat GPU 骨架動畫。
+ * 巨石巨屍 3 段動作烘焙：
+ * - clip 0（重步逼近）：穩重跨步＋外擺雙臂不撞肚子
+ * - clip 1（蓄力舉石 0..1）：彎腰掘地 → 雙手高舉巨石過頭蓄力後仰
+ * - clip 2（猛甩拋出 0..1）：爆發前甩拋出巨石 → 收勢回穩
+ */
+function poseBehemothBones(
+  bones: Map<string, THREE.Bone>,
+  hipsBaseY: number,
+  u: number,
+  clip: 0 | 1 | 2,
+): void {
+  const rot = (name: string, x: number, y = 0, z = 0): void => {
+    bones.get(name)?.rotation.set(x, y, z);
+  };
+  const hips = bones.get('hips');
+  const smooth = (a: number, b: number, x: number): number => {
+    const k = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return k * k * (3 - 2 * k);
+  };
+
+  if (clip === 0) {
+    const phase = u * Math.PI * 2;
+    const sn = Math.sin(phase);
+    const cs = Math.cos(phase);
+    rot('thigh_L', -sn * 0.46);
+    rot('thigh_R', sn * 0.46);
+    rot('shin_L', Math.max(0, sn) * 0.56);
+    rot('shin_R', Math.max(0, -sn) * 0.56);
+    rot('foot_L', -Math.max(0, sn) * 0.24);
+    rot('foot_R', -Math.max(0, -sn) * 0.24);
+    rot('upperArm_L', -0.18 + sn * 0.32, 0, 0.06);
+    rot('upperArm_R', -0.18 - sn * 0.32, 0, -0.06);
+    rot('lowerArm_L', -0.22 - Math.max(0, -sn) * 0.18);
+    rot('lowerArm_R', -0.22 - Math.max(0, sn) * 0.18);
+    rot('hips', 0, sn * 0.07, cs * 0.07);
+    rot('spine', 0.1 + Math.abs(cs) * 0.03, -sn * 0.12, -cs * 0.05);
+    rot('head', -0.08 + cs * 0.03, sn * 0.08, -cs * 0.04);
+    if (hips) hips.position.y = hipsBaseY + Math.abs(cs) * 0.028;
+    return;
+  }
+
+  let armX = 0;
+  let armZ = 0.08;
+  let elbowX = -0.25;
+  let spineX = 0.1;
+  let headX = -0.05;
+  let squat = 0;
+
+  if (clip === 1) {
+    // 蓄力舉石：前 35% 彎腰掘地抓起，後 65% 雙手高舉過頭後仰蓄力
+    if (u < 0.35) {
+      const k = smooth(0, 0.35, u);
+      armX = -0.78 * k;
+      armZ = 0.08 - 0.14 * k;
+      elbowX = -0.25 - 0.35 * k;
+      spineX = 0.1 + 0.4 * k;
+      headX = -0.05 - 0.25 * k;
+      squat = 0.055 * k;
+    } else {
+      const k = smooth(0.35, 1, u);
+      const shake = Math.sin(u * 48) * 0.035 * k;
+      armX = -0.78 - 1.92 * k + shake;
+      armZ = -0.06 + 0.12 * k;
+      elbowX = -0.6 - 0.15 * k;
+      spineX = 0.5 - 0.72 * k;
+      headX = -0.3 + 0.22 * k;
+      squat = 0.055 * (1 - k);
+    }
+  } else {
+    // 猛甩拋出：前 38% 爆發前甩，後 62% 收勢回站姿
+    if (u < 0.38) {
+      const k = smooth(0, 0.38, u);
+      armX = -2.7 + 2.15 * k;
+      armZ = 0.06 + 0.12 * k;
+      elbowX = -0.75 + 0.55 * k;
+      spineX = -0.22 + 0.6 * k;
+      headX = -0.08 - 0.18 * k;
+      squat = 0.035 * k;
+    } else {
+      const k = smooth(0.38, 1, u);
+      armX = -0.55 * (1 - k);
+      armZ = 0.18 - 0.1 * k;
+      elbowX = -0.2 - 0.05 * k;
+      spineX = 0.38 - 0.28 * k;
+      headX = -0.26 + 0.21 * k;
+      squat = 0.035 * (1 - k);
+    }
+  }
+
+  rot('upperArm_L', armX, 0, armZ);
+  rot('upperArm_R', armX, 0, -armZ);
+  rot('lowerArm_L', elbowX);
+  rot('lowerArm_R', elbowX);
+  rot('hips', 0, 0, 0);
+  rot('spine', spineX, 0, 0);
+  rot('head', headX, 0, 0);
+  rot('thigh_L', -squat * 5.5, 0, 0);
+  rot('thigh_R', -squat * 5.5, 0, 0);
+  rot('shin_L', squat * 9.5, 0, 0);
+  rot('shin_R', squat * 9.5, 0, 0);
+  rot('foot_L', -squat * 4, 0, 0);
+  rot('foot_R', -squat * 4, 0, 0);
+  if (hips) hips.position.y = hipsBaseY - squat;
+}
+
+/** 烘焙巨石巨屍 3 段 GPU 骨架矩陣貼圖（walk / windup / throw） */
+function bakeBehemothBoneTexture(
+  scene: THREE.Object3D,
+  mesh: THREE.SkinnedMesh,
+  bones: Map<string, THREE.Bone>,
+  scale: number,
+  yMin: number,
+): THREE.DataTexture {
+  const skeleton = mesh.skeleton;
+  const numBones = skeleton.bones.length;
+  const totalFrames = ZOMBIE_CLIP_FRAMES * 3;
+  const width = numBones * 3;
+  const data = new Uint16Array(width * totalFrames * 4);
+  const toHalf = THREE.DataUtils.toHalfFloat;
+
+  const normMat = new THREE.Matrix4().compose(
+    new THREE.Vector3(0, -yMin * scale, 0),
+    new THREE.Quaternion(),
+    new THREE.Vector3(scale, scale, scale),
+  );
+  const m = new THREE.Matrix4();
+  const bindInv = mesh.bindMatrixInverse;
+  const bindMat = mesh.bindMatrix;
+
+  const hips = bones.get('hips');
+  const hipsBaseY = hips ? hips.position.y : 0;
+
+  for (let clip = 0 as 0 | 1 | 2; clip < 3; clip = (clip + 1) as 0 | 1 | 2) {
+    const rowBase = clip * ZOMBIE_CLIP_FRAMES;
+    for (let f = 0; f < ZOMBIE_CLIP_FRAMES; f++) {
+      // walk 為循環動畫用 f/N；windup / throw 為單次進度用 f/(N-1) 讓末幀剛好停在終點
+      const u = clip === 0 ? f / ZOMBIE_CLIP_FRAMES : f / (ZOMBIE_CLIP_FRAMES - 1);
+      poseBehemothBones(bones, hipsBaseY, u, clip);
+      scene.updateMatrixWorld(true);
+
+      const row = rowBase + f;
+      for (let b = 0; b < numBones; b++) {
+        m.copy(normMat)
+          .multiply(bindInv)
+          .multiply(skeleton.bones[b].matrixWorld)
+          .multiply(skeleton.boneInverses[b])
+          .multiply(bindMat);
+        const e = m.elements;
+        const off = (row * width + b * 3) * 4;
+        data[off] = toHalf(e[0]);
+        data[off + 1] = toHalf(e[4]);
+        data[off + 2] = toHalf(e[8]);
+        data[off + 3] = toHalf(e[12]);
+        data[off + 4] = toHalf(e[1]);
+        data[off + 5] = toHalf(e[5]);
+        data[off + 6] = toHalf(e[9]);
+        data[off + 7] = toHalf(e[13]);
+        data[off + 8] = toHalf(e[2]);
+        data[off + 9] = toHalf(e[6]);
+        data[off + 10] = toHalf(e[10]);
+        data[off + 11] = toHalf(e[14]);
+      }
+    }
+  }
+
+  for (const b of skeleton.bones) b.rotation.set(0, 0, 0);
+  if (hips) hips.position.y = hipsBaseY;
+  scene.updateMatrixWorld(true);
+
+  const tex = new THREE.DataTexture(data, width, totalFrames, THREE.RGBAFormat, THREE.HalfFloatType);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** 載入巨石巨屍專屬模型（保留原貼圖原色、不染暗，支援冰緩與受擊閃白） */
+async function loadBehemothModel(enableOutline: boolean): Promise<ZombieLodAsset | null> {
+  const e = CONFIG.enemy;
+  const bh = CONFIG.behemoth;
+  let gltf;
+  try {
+    gltf = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + bh.modelUrl);
+  } catch (err) {
+    console.warn(`巨石巨屍模型載入失敗：${bh.modelUrl}`, err);
+    return null;
+  }
+
+  const scene = gltf.scene;
+  let skinned: THREE.SkinnedMesh | null = null;
+  scene.traverse((o) => {
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh && !skinned) skinned = o as THREE.SkinnedMesh;
+  });
+  if (!skinned) {
+    console.warn(`巨石巨屍模型沒有骨架：${bh.modelUrl}`);
+    return null;
+  }
+  const mesh: THREE.SkinnedMesh = skinned;
+  mesh.geometry.computeBoundingBox();
+  const bb = mesh.geometry.boundingBox!;
+  const height = bb.max.y - bb.min.y;
+  const scale = e.modelHeight / height;
+
+  const bones = new Map<string, THREE.Bone>();
+  for (const b of mesh.skeleton.bones) bones.set(b.name, b);
+  const missing = REQUIRED_BONES.filter((nm) => !bones.has(nm));
+  if (missing.length) console.warn(`巨石巨屍模型缺少骨頭：`, missing.join(', '));
+
+  const boneTex = bakeBehemothBoneTexture(scene, mesh, bones, scale, bb.min.y);
+
+  const maxInst = Math.max(8, bh.maxAlive + 4);
+  const geometry = mesh.geometry.clone();
+  const animAttr = new THREE.InstancedBufferAttribute(new Float32Array(maxInst * 3), 3);
+  animAttr.setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('aZombieAnim', animAttr);
+
+  const oldMat = mesh.material as THREE.MeshStandardMaterial;
+  const bodyMaterial = new THREE.MeshToonMaterial({
+    map: oldMat.map,
+    gradientMap: toonGradient(),
+  });
+  oldMat.dispose();
+
+  bodyMaterial.customProgramCacheKey = () => 'behemoth-instanced-toon-v1';
+  bodyMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uBoneTex = { value: boneTex };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${GPU_SKIN_PARS}\nvarying float vZombieFlash;`)
+      .replace(
+        '#include <beginnormal_vertex>',
+        `vec4 zR0, zR1, zR2;\n  computeZombieSkinRows(zR0, zR1, zR2);\n  vec3 objectNormal = normalize( vec3( dot( zR0.xyz, normal ), dot( zR1.xyz, normal ), dot( zR2.xyz, normal ) ) );\n  vZombieFlash = aZombieAnim.z;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `vec4 zPos4 = vec4( position, 1.0 );\n  vec3 transformed = vec3( dot( zR0, zPos4 ), dot( zR1, zPos4 ), dot( zR2, zPos4 ) );`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying float vZombieFlash;`)
+      .replace(
+        '#include <opaque_fragment>',
+        // 巨石巨屍保留原始貼圖配色，僅疊加冰緩（bit 8）與受擊閃白（bit 1）
+        `float zSlow = step( 7.5, vZombieFlash );\n` +
+          `  float zFlash = clamp( mod( vZombieFlash, 2.0 ), 0.0, 1.0 );\n` +
+          `  outgoingLight = mix( outgoingLight, outgoingLight * vec3( 0.55, 0.85, 1.35 ) + vec3( 0.04, 0.1, 0.2 ), zSlow * 0.8 );\n` +
+          `  outgoingLight = mix( outgoingLight, vec3( 1.0 ), zFlash );\n  #include <opaque_fragment>`,
+      );
+  };
+
+  let outlineMaterial: THREE.MeshBasicMaterial | null = null;
+  if (enableOutline) {
+    outlineMaterial = new THREE.MeshBasicMaterial({
+      color: CONFIG.pickup.outlineColor,
+      side: THREE.BackSide,
+    });
+    outlineMaterial.customProgramCacheKey = () => 'behemoth-instanced-outline-v1';
+    outlineMaterial.onBeforeCompile = (shader) => {
+      shader.uniforms.uBoneTex = { value: boneTex };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\n${GPU_SKIN_PARS}`)
+        .replace(
+          '#include <begin_vertex>',
+          `vec4 zR0, zR1, zR2;\n  computeZombieSkinRows(zR0, zR1, zR2);\n  vec4 zPos4 = vec4( position, 1.0 );\n  vec3 zNrm = normalize( vec3( dot( zR0.xyz, normal ), dot( zR1.xyz, normal ), dot( zR2.xyz, normal ) ) );\n  vec3 transformed = vec3( dot( zR0, zPos4 ), dot( zR1, zPos4 ), dot( zR2, zPos4 ) ) + zNrm * ${bh.outlineWidth.toFixed(5)};`,
+        )
+        .replace(
+          '#include <project_vertex>',
+          `#include <project_vertex>\n  mvPosition.xyz += normalize( mvPosition.xyz ) * ${bh.outlineDepthPush.toFixed(3)};\n  gl_Position = projectionMatrix * mvPosition;`,
+        );
+    };
+  }
+
+  return { geometry, bodyMaterial, outlineMaterial, animAttr };
+}
+
+/**
+ * 載入所有殭屍款式（近處＋遠處 LOD ＋ 巨石巨屍專屬模型）並烘焙輕量 3×4 HalfFloat GPU 骨架動畫。
  * 手機端（觸控裝置）是否畫殭屍描邊由 CONFIG.enemy.mobileOutline 決定；關掉可省下近處殭屍一半頂點成本。
  */
 export async function loadZombieModels(): Promise<ZombieModelSet | null> {
   const max = CONFIG.enemy.max;
   const isMobile = window.matchMedia('(pointer: coarse)').matches;
   const enableOutline = !isMobile || CONFIG.enemy.mobileOutline;
-  const loaded = await Promise.all(CONFIG.enemy.modelUrls.map((url) => loadOneVariant(url, max, enableOutline)));
+  const [loaded, behemoth] = await Promise.all([
+    Promise.all(CONFIG.enemy.modelUrls.map((url) => loadOneVariant(url, max, enableOutline))),
+    loadBehemothModel(enableOutline),
+  ]);
   const variants = loaded.filter((v): v is ZombieVariantAsset => v !== null);
   if (variants.length === 0) {
     console.warn('全部殭屍模型載入失敗，退回綠色方塊');
     return null;
   }
-  return { variants };
+  return { variants, behemoth };
 }

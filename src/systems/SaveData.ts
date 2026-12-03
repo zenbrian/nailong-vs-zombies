@@ -4,6 +4,8 @@
  * - 集中管理最佳存活時間、單局最高擊殺、永久奶糖存款、已解鎖／選中角色，方便日後擴充商店與多角色。
  */
 
+import { CHARACTERS } from './Characters';
+
 const BEST_TIME_KEY = 'nailong-vs-zombies.bestTime';
 const BEST_KILLS_KEY = 'nailong-vs-zombies.bestKills';
 const CANDY_BANK_KEY = 'nailong-vs-zombies.candyBank';
@@ -45,17 +47,23 @@ function writeStr(key: string, val: string): void {
   }
 }
 
+function defaultUnlockedIds(): string[] {
+  const free = CHARACTERS.filter((c) => !c.comingSoon && c.unlockCost <= 0).map((c) => c.id);
+  return free.length ? free : [DEFAULT_CHAR];
+}
+
 function readUnlocked(): string[] {
+  const base = defaultUnlockedIds();
   try {
     const raw = localStorage.getItem(UNLOCKED_CHARS_KEY);
-    if (!raw) return [DEFAULT_CHAR];
+    if (!raw) return base;
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [DEFAULT_CHAR];
-    const set = new Set<string>([DEFAULT_CHAR]);
+    if (!Array.isArray(parsed)) return base;
+    const set = new Set<string>(base);
     for (const id of parsed) if (typeof id === 'string' && id) set.add(id);
     return [...set];
   } catch {
-    return [DEFAULT_CHAR];
+    return base;
   }
 }
 
