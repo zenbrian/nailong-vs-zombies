@@ -83,6 +83,11 @@ export class SoundEngine {
   private bgmSource: AudioBufferSourceNode | null = null;
   private bgmWanted = true;
 
+  // 升級奶蛙大笑音檔（開局預載原始位元組，AudioContext 建立後即時解碼）
+  private levelUpRaw: ArrayBuffer | null = null;
+  private levelUpBuf: AudioBuffer | null = null;
+  private levelUpSrc: AudioBufferSourceNode | null = null;
+
   // 高頻事件節流計時（ms，performance.now）
   private readonly lastPlayed: Record<string, number> = {};
   // 連續撿奶糖時的音高連段計數
@@ -101,6 +106,7 @@ export class SoundEngine {
     window.addEventListener('pointerdown', this.onUnlockBound, opts);
     window.addEventListener('touchstart', this.onUnlockBound, opts);
     window.addEventListener('keydown', this.onUnlockBound, opts);
+    void this.prefetchLevelUpLaugh();
   }
 
   get sfxMuted(): boolean {
@@ -114,6 +120,7 @@ export class SoundEngine {
   setSfxMuted(muted: boolean): void {
     this._sfxMuted = muted;
     saveBool(SFX_MUTE_KEY, muted);
+    if (muted) this.stopLevelUpLaugh();
     this.syncGains();
     if (!muted) this.unlock();
   }
@@ -608,7 +615,7 @@ export class SoundEngine {
     rattle.stop(now + dur + 0.03);
   }
 
-  /** 副武器：環繞護盾撞擊殭屍 */
+  /** 副武器：電漿球電到殭屍 */
   orbitHit(): void {
     const ctx = this.ready();
     if (!ctx) return;
@@ -891,28 +898,44 @@ export class SoundEngine {
     this.tone(520, 840, 0.09, 'sine', 0.075, now);
   }
 
-  /** 升級彈窗出現：經典 90s 街機升級號角（若有金卡／紅卡加入對應點綴） */
+  /** 升級彈窗出現：播放奶蛙招牌大笑（載入失敗時退回 90s 街機升級號角；金／紅卡保留點綴） */
   levelUp(specialTier: 'gold' | 'red' | null = null): void {
     const ctx = this.ready();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const arp = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
-    arp.forEach((hz, idx) => {
-      const t = now + idx * 0.055;
-      const last = idx === arp.length - 1;
-      const dur = last ? 0.34 : 0.1;
-      this.arcadeNote(hz, dur, 'square', last ? 0.12 : 0.1, t);
-      this.arcadeNote(hz * 1.006, dur, 'triangle', last ? 0.18 : 0.13, t);
-    });
+
+    if (this.levelUpBuf) {
+      this.stopLevelUpLaugh();
+      const src = ctx.createBufferSource();
+      src.buffer = this.levelUpBuf;
+      src.playbackRate.value = jitter(1, 0.025); // 微幅音高浮動，連升多級聽起來更生動
+      const g = ctx.createGain();
+      g.gain.value = CONFIG.audio.levelUpLaughVolume;
+      src.connect(g).connect(this.sfxGain!);
+      src.onended = () => {
+        if (this.levelUpSrc === src) this.levelUpSrc = null;
+      };
+      src.start(now);
+      this.levelUpSrc = src;
+    } else {
+      const arp = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
+      arp.forEach((hz, idx) => {
+        const t = now + idx * 0.055;
+        const last = idx === arp.length - 1;
+        const dur = last ? 0.34 : 0.1;
+        this.arcadeNote(hz, dur, 'square', last ? 0.12 : 0.1, t);
+        this.arcadeNote(hz * 1.006, dur, 'triangle', last ? 0.18 : 0.13, t);
+      });
+    }
 
     if (specialTier === 'gold') {
       // 傳說金卡現身：高音清脆星光和弦
       [1318.5, 1567.98, 2093].forEach((hz, idx) => {
-        this.arcadeNote(hz, 0.38, 'sine', 0.11, now + 0.2 + idx * 0.045);
+        this.arcadeNote(hz, 0.38, 'sine', 0.11, now + 0.08 + idx * 0.045);
       });
     } else if (specialTier === 'red') {
       // 限時紅卡現身：低沉脈衝電音張力
-      this.tone(130.8, 261.6, 0.28, 'sawtooth', 0.13, now + 0.14);
+      this.tone(130.8, 261.6, 0.28, 'sawtooth', 0.13, now + 0.06);
     }
   }
 
@@ -1073,6 +1096,7 @@ export class SoundEngine {
   /** 遊戲結束（打破紀錄會多一段閃亮彩蛋音） */
   gameOver(isNewBest = false): void {
     this.stopWaveAlarm();
+    this.stopLevelUpLaugh();
     const ctx = this.ready();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -1095,6 +1119,7 @@ export class SoundEngine {
   /** 再來一局 */
   restart(): void {
     this.stopWaveAlarm();
+    this.stopLevelUpLaugh();
     this.candyCombo = 0;
     const ctx = this.ready();
     if (!ctx) return;
@@ -1116,6 +1141,42 @@ export class SoundEngine {
   // ═══════════════════════════════════════════════
   // 內部工具
   // ═══════════════════════════════════════════════
+
+  /** 開局先抓升級大笑音檔的原始位元組（不需要等 AudioContext 解鎖） */
+  private async prefetchLevelUpLaugh(): Promise<void> {
+    try {
+      const res = await fetch(import.meta.env.BASE_URL + CONFIG.audio.levelUpLaughUrl);
+      if (!res.ok) return;
+      this.levelUpRaw = await res.arrayBuffer();
+      this.decodeLevelUpLaugh();
+    } catch {
+      // 載入失敗時升級會自動退回街機合成音
+    }
+  }
+
+  private decodeLevelUpLaugh(): void {
+    const ctx = this.ctx;
+    const raw = this.levelUpRaw;
+    if (!ctx || !raw || this.levelUpBuf) return;
+    this.levelUpRaw = null;
+    ctx
+      .decodeAudioData(raw.slice(0))
+      .then((buf) => {
+        this.levelUpBuf = buf;
+      })
+      .catch(() => {});
+  }
+
+  private stopLevelUpLaugh(): void {
+    if (!this.levelUpSrc) return;
+    try {
+      this.levelUpSrc.stop();
+      this.levelUpSrc.disconnect();
+    } catch {
+      // 已結束
+    }
+    this.levelUpSrc = null;
+  }
 
   private ensureContext(): AudioContext | null {
     if (this.ctx) return this.ctx;
@@ -1155,6 +1216,7 @@ export class SoundEngine {
     this.whiteNoise = this.buildNoiseBuffer(ctx, false);
     this.pinkNoise = this.buildNoiseBuffer(ctx, true);
     this.bgmSeq.attach(ctx, bgm, this.whiteNoise);
+    this.decodeLevelUpLaugh();
     this.syncGains();
     return ctx;
   }

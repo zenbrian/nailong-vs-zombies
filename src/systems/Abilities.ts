@@ -49,10 +49,10 @@ export const ABILITIES: readonly AbilityDef[] = [
   { id: 'pierce', name: '貫穿', category: '攻擊', icon: '🎯', describe: () => '奶泡可多穿透 1 隻殭屍' },
   {
     id: 'orbit',
-    name: '環繞護盾',
+    name: '電漿球',
     category: '攻擊',
-    icon: '🛡️',
-    describe: (lv) => (lv === 1 ? `取得 ${CONFIG.orbitShield.baseCount} 顆繞著你轉的護盾` : '護盾 +1 顆、傷害 +20%'),
+    icon: '🔮',
+    describe: (lv) => (lv === 1 ? `取得 ${CONFIG.orbitShield.baseCount} 顆繞著你轉的電漿球，碰到殭屍就電` : '電漿球 +1 顆、傷害 +20%'),
   },
   {
     id: 'shock',

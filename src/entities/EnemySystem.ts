@@ -92,7 +92,7 @@ export class EnemySystem {
   /** 每隻殭屍的唯一編號（陣列位置會因刪除而變動，這個不會）；給子彈穿透時避免重複命中 */
   readonly id: Uint32Array;
   private nextId = 1;
-  /** 環繞護盾的命中冷卻 */
+  /** 電漿球的命中冷卻 */
   readonly orbCooldown: Float32Array;
 
   private readonly neighbors = new Int32Array(128);
@@ -173,7 +173,7 @@ export class EnemySystem {
     return c;
   }
 
-  /** 最大的碰撞半徑（給子彈 / 護盾 / 震波查詢範圍用） */
+  /** 最大的碰撞半徑（給子彈 / 電漿球 / 震波查詢範圍用） */
   static get maxRadius(): number {
     const e = CONFIG.enemy;
     let s = 1;

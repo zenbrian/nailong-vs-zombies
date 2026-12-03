@@ -86,16 +86,26 @@ export const CONFIG = {
     spreadRad: 0.18, // 散射時每顆子彈之間的夾角（約 10 度）
   },
 
-  // 副武器：環繞護盾
+  // 副武器：電漿球（原「環繞護盾」，只有攻擊、不擋東西，所以改成電漿球）
   orbitShield: {
     baseCount: 2, // 取得時的顆數，之後每級 +1
     radius: 2.0, // 繞行半徑
     angularSpeed: 3.2, // 弧度 / 秒
-    size: 0.45,
+    size: 0.45, // 核心直徑
+    height: 0.6, // 離地高度
     hitRadius: 0.45,
     damage: 8, // 之後每級 +20%
-    hitCooldown: 0.5, // 同一隻殭屍多久才會再被護盾打一次
-    color: 0x7fd8ff,
+    hitCooldown: 0.5, // 同一隻殭屍多久才會再被電一次
+    color: 0x7fd8ff, // 光暈顏色
+    coreColor: 0xeafcff, // 核心（接近白的淡藍）
+    glowScale: 2.4, // 光暈比核心大幾倍
+    glowOpacity: 1.1, // 光暈中心亮度（往邊緣自然淡掉）
+    flicker: 0.12, // 核心不規則跳動幅度
+    flashTime: 0.15, // 命中後閃光秒數
+    flashGlow: 0.6, // 命中時光暈放大比例
+    trailCount: 5, // 拖尾節數（和光暈同一次 draw call）
+    trailStep: 0.13, // 每節往後差幾弧度
+    trailBrightness: 0.7, // 第一節拖尾的亮度（之後越來越淡）
   },
 
   // 副武器：震波
@@ -197,7 +207,7 @@ export const CONFIG = {
     // 吸血：每殺一隻回最大血量的比例；每秒最多回 maxPctPerSec（殺再快也不會無敵）
     lifesteal: { healPct: 0.01, tankHealPct: 0.06, maxPctPerSec: 0.04 },
     sniper: { intervalMul: 1 / 0.6, damageMul: 2.5, tracerLen: 1.8 }, // 狙擊：攻速 -40%、傷害 ×2.5
-    adrenaline: { damageTakenMul: 0.5 }, // 腎上腺素：奔跑不耗能量、受傷 -50%
+    adrenaline: { damageTakenMul: 0.7 }, // 腎上腺素：奔跑不耗能量、受傷 -30%
     berserk: { damageMul: 1.3, intervalMul: 1 / 1.8 }, // 狂暴：傷害 +30%、攻速 +80%
     // 奶粉！：粉色奶蛙夥伴，主武器狀態跟奶蛙相同、傷害打折；不會受傷，殭屍不會追它
     buddy: {
@@ -524,8 +534,10 @@ export const CONFIG = {
   audio: {
     masterVolume: 0.72, // 主音量（0~1）
     sfxVolume: 0.9, // 音效匯流排音量
-    bgmVolume: 0.45, // 預留 BGM 匯流排音量
+    bgmVolume: 0.45, // BGM 匯流排音量
     bgmDuckRatio: 0.35, // 暫停／升級選卡時 BGM 壓低比例
+    levelUpLaughUrl: 'audio/levelup_laugh.mp3', // 升級時奶蛙大笑音效
+    levelUpLaughVolume: 0.9, // 升級大笑音量（相對 SFX 匯流排）
     // 節流冷卻（毫秒）：避免散射／貫穿／大量同時擊殺造成相位疊加爆音
     throttleMs: {
       hit: 36,

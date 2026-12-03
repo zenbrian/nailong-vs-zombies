@@ -281,26 +281,10 @@ export const ROAD_TEMPLATES: readonly RoadTemplate[] = [
       { x: 0, z: -4.5, w: 5.5, d: 2.24, h: 2.48, role: 'obstacle', solid: true, vehicle: 'truck' },
     ],
   },
-  // #06 街區內部／廣場（0 主幹道，四角偏矮建築＋兩台廢棄車輛）
-  {
-    id: 5,
-    code: '06 PLZ',
-    name: '街區廣場',
-    floorTextureUrls: [
-      'textures/roads/floor_06_plz.jpg',
-      'textures/roads/floor_06_plz_v2.jpg',
-      'textures/roads/floor_06_plz_v3.jpg',
-    ],
-    baseMask: 0,
-    boxes: [
-      ...cornerBuildings(3.0, 'low'),
-      { x: -3.5, z: -2.8, w: 4.1, d: 2.0, h: 1.5, role: 'obstacle', solid: true, vehicle: 'sedan' },
-      { x: 4.2, z: 3.2, w: 2.24, d: 5.5, h: 2.48, role: 'obstacle', solid: true, vehicle: 'any' },
-    ],
-  },
+  // #06 街區廣場（floor_06_plz*.jpg 檔案保留於 public/textures/roads/，但因 0 出口無法進入，目前不參與地圖生成）
 ];
 
-/** 邊緣決定性雜湊（type=0 水平邊 E/W，type=1 垂直邊 S/N） */
+/** 邊緣決定性雜湊（type=0 水平邊 E/W，type=1 垂直邊 S/N，type=2 孤島救援方向） */
 function edgeHash(ax: number, az: number, type: number, seed = 0): number {
   let h =
     (Math.imul(ax, 374761393) ^
@@ -316,18 +300,49 @@ function edgeHash(ax: number, az: number, type: number, seed = 0): number {
   return h >>> 0;
 }
 
-/** 區塊 (cx, cz) 與 (cx+1, cz) 之間的東西向邊是否開路 */
-export function hasEastRoad(cx: number, cz: number, seed = 0): boolean {
+/** 原始東西向邊開路判定（未含孤島救援） */
+function rawEastRoad(cx: number, cz: number, seed: number): boolean {
   if (cz === 0 && (cx === 0 || cx === -1)) return true; // 開局 (0,0) 四邊全開
   const prob = (cz & 1) === 0 ? 0.78 : 0.36;
   return edgeHash(cx, cz, 0, seed) / 0x100000000 < prob;
 }
 
-/** 區塊 (cx, cz) 與 (cx, cz+1) 之間的南北向邊是否開路 */
-export function hasSouthRoad(cx: number, cz: number, seed = 0): boolean {
+/** 原始南北向邊開路判定（未含孤島救援） */
+function rawSouthRoad(cx: number, cz: number, seed: number): boolean {
   if (cx === 0 && (cz === 0 || cz === -1)) return true;
   const prob = (cx & 1) === 0 ? 0.78 : 0.36;
   return edgeHash(cx, cz, 1, seed) / 0x100000000 < prob;
+}
+
+/** 區塊 (cx, cz) 在原始邊緣下是否四邊全閉（會產生無法進入的 #06） */
+function isRawIsolated(cx: number, cz: number, seed: number): boolean {
+  return (
+    !rawSouthRoad(cx, cz - 1, seed) &&
+    !rawEastRoad(cx, cz, seed) &&
+    !rawSouthRoad(cx, cz, seed) &&
+    !rawEastRoad(cx - 1, cz, seed)
+  );
+}
+
+/** 奇數列孤立區塊的救援方向：必接往相鄰偶數列（北或南），與偶數列固定往東救援構成無環圖，杜絕孤島 */
+function rescueOddRowDir(cx: number, cz: number, seed: number): number {
+  return (edgeHash(cx, cz, 2, seed) & 1) === 0 ? BIT_N : BIT_S;
+}
+
+/** 區塊 (cx, cz) 與 (cx+1, cz) 之間的東西向邊是否開路（保證任一區塊至少有 1 條出口且相鄰 100% 一致） */
+export function hasEastRoad(cx: number, cz: number, seed = 0): boolean {
+  if (rawEastRoad(cx, cz, seed)) return true;
+  // 偶數列若四邊全閉，固定往東打通一條出口
+  return (cz & 1) === 0 && isRawIsolated(cx, cz, seed);
+}
+
+/** 區塊 (cx, cz) 與 (cx, cz+1) 之間的南北向邊是否開路（保證任一區塊至少有 1 條出口且相鄰 100% 一致） */
+export function hasSouthRoad(cx: number, cz: number, seed = 0): boolean {
+  if (rawSouthRoad(cx, cz, seed)) return true;
+  // 奇數列若四邊全閉，往北或往南打通至相鄰偶數列主幹道
+  if ((cz & 1) !== 0 && isRawIsolated(cx, cz, seed) && rescueOddRowDir(cx, cz, seed) === BIT_S) return true;
+  if (((cz + 1) & 1) !== 0 && isRawIsolated(cx, cz + 1, seed) && rescueOddRowDir(cx, cz + 1, seed) === BIT_N) return true;
+  return false;
 }
 
 /** 對應 Three.js rotation.y = +90° 的出口遮罩旋轉（N→W, E→N, S→E, W→S） */
@@ -351,7 +366,7 @@ export interface ChunkRoadChoice {
   mask: number;
 }
 
-/** 決定性算出任意區塊 (cx, cz) 的道路模板（0..5）與合法旋轉角，保證四邊 100% 不撞牆 */
+/** 決定性算出任意區塊 (cx, cz) 的道路模板（0..4，不含 #06）與合法旋轉角，保證四邊 100% 不撞牆 */
 export function pickChunkRoad(cx: number, cz: number, cellHash: number, seed = 0): ChunkRoadChoice {
   const mask =
     (hasSouthRoad(cx, cz - 1, seed) ? BIT_N : 0) |
@@ -369,8 +384,7 @@ export function pickChunkRoad(cx: number, cz: number, cellHash: number, seed = 0
   if (count === 4) templateId = 1; // 十字
   else if (count === 3) templateId = 2; // T 字
   else if (count === 2) templateId = mask === (BIT_E | BIT_W) || mask === (BIT_N | BIT_S) ? 0 : 3; // 直路 / L 轉角
-  else if (count === 1) templateId = 4; // 死巷
-  else templateId = 5; // 街區廣場
+  else templateId = 4; // 死巷（count 恆 ≥ 1，絕不產生 #06）
 
   const rots = validRotations(ROAD_TEMPLATES[templateId].baseMask, mask);
   const rotation = rots[((cellHash >>> 8) % rots.length + rots.length) % rots.length];

@@ -1,20 +1,16 @@
 /**
- * 16-bit 復古街機熱血動作風 BGM 即時合成器（D 小調，138 BPM，16 小節完整曲式）。
+ * 16-bit 重金屬街機動作風 BGM 即時合成器（Drop-C 降調 C 小調，138 BPM，16 小節完整曲式）。
  *
- * 曲式結構（256 個十六分音符，約 27.8 秒循環一次，避免短循環聽覺疲勞）：
- * - 第  1～4  小節（A  段）：Dm → Bb → C  → A7（招牌洗腦街機主旋律）
- * - 第  5～8  小節（A' 段）：Dm → Bb → Gm → A7（高音推進＋鼓組過門）
- * - 第  9～12 小節（B  段）：Bb → C  → Dm → F （熱血副歌過橋，拉開聽覺空間）
- * - 第 13～16 小節（C  段）：Gm → Am → Bb → A7（層層爬升張力＋過門回到 A 段）
+ * 保留原本 16 小節熱血主旋律結構（A → A' → B → C），將音域全面下沉並改為重金屬編制：
+ * - **失真主奏電吉他**：旋律移低至厚實中低音域（Drop-C），雙鋸齒波送進吉他破音箱＋4x12 音箱模擬濾波
+ * - **悶音強力和弦節奏吉他（Power Chords）**：根音＋五度同時進破音產生經典互調咆哮，走金屬切分闷音（chug）
+ * - **重低音金屬貝斯**：低沉鋸齒波＋純超低音正弦，緊咬大鼓
+ * - **重金屬雙踏鼓組**：帶鼓槌擊點的沉重大鼓（高張力啟動 16 分雙踏）、厚實軍鼓、區段強音鈸（Crash）
  *
  * 動態張力（intensity 0 / 1 / 2）：
- * - 0（一般）：主旋律＋推進貝斯＋街機鼓組
- * - 1（混戰）：加入 16 分音符電音琶音與雙倍 Hi-Hat
- * - 2（屍潮／狂暴／腎上腺素）：全開！主旋律疊八度光澤、濾波全開、密集推進鼓點
- *
- * 效能設計：
- * - 採用 Lookahead 排程（每 50ms 預排未來 120ms），完全不隨 3D 幀率抖動，幾乎不吃 CPU
- * - 靜音／暫停時停止計時器，零背景耗電
+ * - 0（一般）：深沉失真主旋律＋悶音節奏吉他＋重低音貝斯＋重金屬鼓組
+ * - 1（混戰）：節奏吉他加速成密集 16 分悶音連刷＋加入雙踏大鼓
+ * - 2（屍潮／狂暴／腎上腺素）：全開！破音更兇、雙踏連踩、主旋律疊高八度咆哮和聲
  */
 
 const BPM = 138;
@@ -23,81 +19,100 @@ const LOOKAHEAD_MS = 50;
 const SCHEDULE_AHEAD_SEC = 0.13;
 const TOTAL_STEPS = 256; // 16 小節 × 16 步
 
+/** 整體移調（-2 半音：D 小調 → Drop-C C 小調，更有重金屬低沉壓迫感） */
+const KEY_SHIFT = -2;
+/** 主奏電吉他再降一個八度，落在厚實咆哮的中低音吉他音域 */
+const LEAD_OCTAVE_SHIFT = -12;
+
 /** MIDI 音高轉頻率（A4 = 69 = 440Hz） */
 function midi(note: number): number {
   return 440 * Math.pow(2, (note - 69) / 12);
 }
 
-// ── 16 小節和弦進行（每小節 1 個和弦：[根音低八度, 根音, 三音, 五音]） ──
-// D minor: D=62, E=64, F=65, G=67, A=69, Bb=70, C=72, C#=73
+/** 建立重金屬電吉他破音曲線（非對稱真空管削波，飽滿不單薄） */
+function makeMetalDistCurve(drive: number): Float32Array<ArrayBuffer> {
+  const n = 512;
+  const curve = new Float32Array(new ArrayBuffer(n * 4));
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / (n - 1) - 1;
+    // 輕微非對稱偏移加入偶次諧波，更像實體真空管吉他音箱
+    const biased = x + 0.08 * x * x;
+    curve[i] = Math.tanh(biased * drive);
+  }
+  return curve;
+}
+
+// ── 16 小節和弦進行（原 D 小調資料，實際演奏時套用 KEY_SHIFT 變成 Drop-C 小調） ──
+// 每小節：[貝斯根音, 強力和弦根音, 三音, 五音]
 const CHORDS: readonly [number, number, number, number][] = [
-  // A 段：Dm, Bb, C, A7
-  [38, 62, 65, 69],
-  [34, 58, 62, 65],
-  [36, 60, 64, 67],
-  [33, 57, 61, 67],
-  // A' 段：Dm, Bb, Gm, A7
-  [38, 62, 65, 69],
-  [34, 58, 62, 65],
-  [43, 67, 70, 74],
-  [33, 57, 61, 67],
-  // B 段（副歌拉開）：Bb, C, Dm, F
-  [34, 58, 62, 65],
-  [36, 60, 64, 67],
-  [38, 62, 65, 69],
-  [41, 65, 69, 72],
-  // C 段（爬升衝刺）：Gm, Am, Bb, A7
-  [43, 67, 70, 74],
-  [45, 69, 72, 76],
-  [46, 70, 74, 77],
-  [45, 69, 73, 76],
+  // A 段：Cm, Ab, Bb, G7（移調後）
+  [38, 50, 53, 57],
+  [34, 46, 50, 53],
+  [36, 48, 52, 55],
+  [33, 45, 49, 55],
+  // A' 段：Cm, Ab, Fm, G7
+  [38, 50, 53, 57],
+  [34, 46, 50, 53],
+  [43, 43, 46, 50],
+  [33, 45, 49, 55],
+  // B 段（副歌拉開）：Ab, Bb, Cm, Eb
+  [34, 46, 50, 53],
+  [36, 48, 52, 55],
+  [38, 50, 53, 57],
+  [41, 41, 45, 48],
+  // C 段（爬升衝刺）：Fm, Gm, Ab, G7
+  [43, 43, 46, 50],
+  [45, 45, 48, 52],
+  [46, 46, 50, 53],
+  [45, 45, 49, 52],
 ];
 
-// ── 主旋律（每小節 16 步：0 = 休止，正數 = MIDI 音高，-1 = 延音） ──
+// ── 主旋律（保留原本 16 小節洗腦旋律，演奏時降八度＋移調成深沉電吉他主奏） ──
 // prettier-ignore
 const LEAD_BARS: readonly (readonly number[])[] = [
-  // Bar 1 (Dm): 招牌開場切分鉤子
+  // Bar 1
   [74, 0, 74, 77, 81, -1, 79, 0, 77, 0, 74, 0, 72, -1, 74, 0],
-  // Bar 2 (Bb): 回應下行再反彈
+  // Bar 2
   [70, 0, 70, 74, 77, -1, 74, 0, 72, 0, 70, 0, 69, -1, 0, 0],
-  // Bar 3 (C): 熱血上衝
+  // Bar 3
   [72, 0, 72, 76, 79, -1, 76, 0, 74, 0, 72, 0, 76, -1, 79, 0],
-  // Bar 4 (A7): 張力導音（C#）拉回 Dm
+  // Bar 4
   [81, -1, 79, 0, 77, 0, 76, 0, 73, -1, -1, 0, 76, 0, 79, 0],
 
-  // Bar 5 (Dm): A' 段升高熱血度
+  // Bar 5
   [81, 0, 81, 82, 86, -1, 84, 0, 81, 0, 77, 0, 79, -1, 81, 0],
-  // Bar 6 (Bb): 俐落高音跳動
+  // Bar 6
   [82, 0, 82, 81, 77, -1, 74, 0, 77, 0, 79, 0, 81, -1, 0, 0],
-  // Bar 7 (Gm): 轉暗再起勢
+  // Bar 7
   [79, 0, 79, 77, 74, -1, 70, 0, 74, 0, 77, 0, 79, -1, 82, 0],
-  // Bar 8 (A7): 經典街機關卡衝鋒過門
+  // Bar 8
   [81, -1, 79, 0, 76, 0, 73, 0, 69, -1, 73, 0, 76, 0, 81, 0],
 
-  // Bar 9 (Bb): B 段副歌開闊長音
+  // Bar 9
   [82, -1, -1, 0, 81, 0, 77, 0, 74, -1, 77, 0, 82, -1, 0, 0],
-  // Bar 10 (C): 明亮對比
+  // Bar 10
   [84, -1, -1, 0, 82, 0, 79, 0, 76, -1, 79, 0, 84, -1, 0, 0],
-  // Bar 11 (Dm): 高潮落點
+  // Bar 11
   [86, -1, 84, 0, 81, -1, 77, 0, 74, 0, 77, 0, 81, -1, 84, 0],
-  // Bar 12 (F): 英雄昂揚感
+  // Bar 12
   [81, -1, -1, 0, 79, 0, 77, 0, 72, -1, 77, 0, 81, -1, 0, 0],
 
-  // Bar 13 (Gm): C 段節奏加快爬升
+  // Bar 13
   [79, 0, 74, 79, 82, 0, 79, 0, 77, 0, 74, 77, 79, -1, 0, 0],
-  // Bar 14 (Am): 再高一階
+  // Bar 14
   [81, 0, 76, 81, 84, 0, 81, 0, 79, 0, 76, 79, 81, -1, 0, 0],
-  // Bar 15 (Bb): 衝向頂點
+  // Bar 15
   [82, 0, 77, 82, 86, -1, 84, 0, 82, 0, 81, 0, 79, 0, 77, 0],
-  // Bar 16 (A7): 急速蓄力回 A 段
+  // Bar 16
   [76, 0, 79, 0, 81, 0, 85, -1, 85, 0, 81, 0, 79, 0, 76, 0],
 ];
 
-// ── 推進貝斯節奏型（每 16 步的八度跳動：0 = 休止, 1 = 根音, 2 = 高八度, 3 = 五音） ──
-const BASS_PATTERN = [1, 0, 1, 2, 1, 0, 3, 2, 1, 0, 1, 2, 3, 2, 1, 2] as const;
+// ── 重金屬貝斯疾走節奏型（0 = 休止, 1 = 低根音, 2 = 悶音切分根音, 3 = 低五度/八度） ──
+const BASS_PATTERN = [1, 2, 1, 2, 1, 0, 1, 2, 1, 2, 1, 2, 3, 2, 1, 2] as const;
 
-// ── 琶音順序（和弦陣列索引 1..3：根、三、五、高八度根） ──
-const ARP_ORDER = [1, 2, 3, 2, 1, 3, 2, 3] as const;
+// ── 節奏吉他悶音強力和弦節奏型（0 = 休止, 1 = 緊實悶音 chug, 2 = 放開重刷 CHUG!） ──
+const CHUG_NORMAL = [2, 0, 1, 1, 2, 0, 1, 0, 2, 0, 1, 1, 2, 0, 1, 1] as const;
+const CHUG_HEAVY = [2, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 2, 1, 2, 1] as const;
 
 export class BgmSequencer {
   private running = false;
@@ -108,22 +123,69 @@ export class BgmSequencer {
   private ducked = false;
 
   private ctx: AudioContext | null = null;
-  private out: AudioNode | null = null;
+  private masterOut: AudioNode | null = null;
+  private guitarIn: GainNode | null = null;
+  private leadIn: GainNode | null = null;
   private filter: BiquadFilterNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
 
-  /** 綁定到 SoundEngine 的 BGM 匯流排（由 SoundEngine 呼叫） */
+  /** 綁定到 SoundEngine 的 BGM 匯流排，並建好重金屬吉他音箱鏈（只建一次） */
   attach(ctx: AudioContext, destination: AudioNode, whiteNoise: AudioBuffer): void {
     if (this.ctx === ctx) return;
     this.ctx = ctx;
     this.noiseBuf = whiteNoise;
-    // 專用 BGM 濾波器：暫停／升級選卡時柔化高頻（經典復古悶音感），狂暴／屍潮時全開
+
+    // 總 BGM 低通濾波（暫停／升級選卡時柔化悶音）
     const flt = ctx.createBiquadFilter();
     flt.type = 'lowpass';
-    flt.frequency.value = 14000;
+    flt.frequency.value = 11000;
     flt.connect(destination);
     this.filter = flt;
-    this.out = flt;
+    this.masterOut = flt;
+
+    // ── 節奏吉他破音音箱鏈（強力和弦進破音 → 4x12 音箱模擬低通＋中頻凹槽） ──
+    const rIn = ctx.createGain();
+    rIn.gain.value = 1.6;
+    const rDist = ctx.createWaveShaper();
+    rDist.curve = makeMetalDistCurve(5.5);
+    rDist.oversample = '2x';
+    const rHp = ctx.createBiquadFilter();
+    rHp.type = 'highpass';
+    rHp.frequency.value = 105; // 清出最底層讓貝斯與大鼓站穩
+    const rScoop = ctx.createBiquadFilter();
+    rScoop.type = 'peaking';
+    rScoop.frequency.value = 620;
+    rScoop.Q.value = 1.1;
+    rScoop.gain.value = -3.5; // 經典金屬音箱中頻微凹，低頻兇、高頻脆
+    const rCab = ctx.createBiquadFilter();
+    rCab.type = 'lowpass';
+    rCab.frequency.value = 2450; // 4x12 吉他箱體滾降，去掉刺耳毛邊
+    rCab.Q.value = 1.2;
+    const rTrim = ctx.createGain();
+    rTrim.gain.value = 0.24;
+    rIn.connect(rDist).connect(rHp).connect(rScoop).connect(rCab).connect(rTrim).connect(flt);
+    this.guitarIn = rIn;
+
+    // ── 主奏電吉他破音鏈（中頻更集中突出，旋律清楚有穿透力） ──
+    const lIn = ctx.createGain();
+    lIn.gain.value = 1.75;
+    const lDist = ctx.createWaveShaper();
+    lDist.curve = makeMetalDistCurve(4.2);
+    lDist.oversample = '2x';
+    const lMid = ctx.createBiquadFilter();
+    lMid.type = 'peaking';
+    lMid.frequency.value = 1050;
+    lMid.Q.value = 1.2;
+    lMid.gain.value = 4.5;
+    const lCab = ctx.createBiquadFilter();
+    lCab.type = 'lowpass';
+    lCab.frequency.value = 2900;
+    lCab.Q.value = 1.0;
+    const lTrim = ctx.createGain();
+    lTrim.gain.value = 0.28;
+    lIn.connect(lDist).connect(lMid).connect(lCab).connect(lTrim).connect(flt);
+    this.leadIn = lIn;
+
     this.applyFilter();
   }
 
@@ -131,14 +193,14 @@ export class BgmSequencer {
     return this.running;
   }
 
-  /** 動態張力：0 = 一般、1 = 混戰升溫、2 = 屍潮／狂暴／腎上腺素全開 */
+  /** 動態張力：0 = 一般重金屬、1 = 混戰疾走雙踏、2 = 屍潮／狂暴全開咆哮 */
   setIntensity(level: 0 | 1 | 2): void {
     if (this.intensity === level) return;
     this.intensity = level;
     this.applyFilter();
   }
 
-  /** 升級選卡／暫停時柔化 BGM 高頻，退回遊戲時恢復明亮 */
+  /** 升級選卡／暫停時柔化 BGM 高頻，退回遊戲時恢復厚重清晰 */
   setDucked(ducked: boolean): void {
     if (this.ducked === ducked) return;
     this.ducked = ducked;
@@ -146,7 +208,7 @@ export class BgmSequencer {
   }
 
   start(fromBeginning = false): void {
-    if (!this.ctx || !this.out) return;
+    if (!this.ctx || !this.masterOut) return;
     if (fromBeginning) this.stepIdx = 0;
     if (this.running) return;
     this.running = true;
@@ -167,7 +229,7 @@ export class BgmSequencer {
   private applyFilter(): void {
     if (!this.ctx || !this.filter) return;
     const now = this.ctx.currentTime;
-    const targetHz = this.ducked ? 980 : this.intensity === 2 ? 16000 : this.intensity === 1 ? 11500 : 8800;
+    const targetHz = this.ducked ? 780 : this.intensity === 2 ? 12000 : this.intensity === 1 ? 8500 : 6200;
     this.filter.frequency.cancelScheduledValues(now);
     this.filter.frequency.setTargetAtTime(targetHz, now, 0.09);
   }
@@ -175,7 +237,6 @@ export class BgmSequencer {
   private schedule(): void {
     const ctx = this.ctx;
     if (!this.running || !ctx || ctx.state !== 'running') return;
-    // 若切回分頁造成時間落後太多，直接對齊當下時間，不一口氣補播一堆音符
     if (this.nextNoteTime < ctx.currentTime - 0.2) {
       this.nextNoteTime = ctx.currentTime + 0.03;
     }
@@ -192,243 +253,317 @@ export class BgmSequencer {
     const chord = CHORDS[bar];
     const leadRow = LEAD_BARS[bar];
 
-    // 1. 主旋律（計算延音長度，讓長音自然延展並加微顫音）
+    // 1. 重金屬失真電吉他主旋律（降八度＋Drop-C 移調）
     const note = leadRow[beatStep];
     if (note > 0) {
       let lenSteps = 1;
       for (let k = beatStep + 1; k < 16 && leadRow[k] === -1; k++) lenSteps++;
-      this.playLead(midi(note), lenSteps * STEP_SEC, time);
+      this.playLeadGuitar(midi(note + KEY_SHIFT + LEAD_OCTAVE_SHIFT), lenSteps * STEP_SEC, time);
     }
 
-    // 2. 推進貝斯（永遠穩健驅動節奏）
+    // 2. 悶音強力和弦節奏吉他（根音＋五度同時進破音箱）
+    const chugPat = this.intensity >= 1 ? CHUG_HEAVY : CHUG_NORMAL;
+    const chug = chugPat[beatStep];
+    if (chug > 0) {
+      const rootMidi = chord[1] + KEY_SHIFT;
+      const accent = chug === 2;
+      this.playPowerChord(rootMidi, accent ? STEP_SEC * 1.45 : STEP_SEC * 0.62, time, accent);
+    }
+
+    // 3. 重低音金屬貝斯（低沉厚重、緊貼大鼓）
     const bassKind = BASS_PATTERN[beatStep];
     if (bassKind > 0) {
-      const root = chord[0];
-      const n = bassKind === 1 ? root : bassKind === 2 ? root + 12 : root + 7;
-      this.playBass(midi(n), STEP_SEC * 0.92, time);
+      const root = chord[0] + KEY_SHIFT;
+      const n = bassKind === 3 ? root + 7 : root;
+      this.playMetalBass(midi(n), bassKind === 2 ? STEP_SEC * 0.68 : STEP_SEC * 0.95, time, bassKind === 1);
     }
 
-    // 3. 16-bit 琶音伴奏（張力 >= 1 或 B/C 段啟動，張力 2 更亮更密）
-    if (this.intensity >= 1 || bar >= 8) {
-      const playArp = this.intensity === 2 || beatStep % 2 === 0;
-      if (playArp) {
-        const arpSlot = ARP_ORDER[(beatStep >> (this.intensity === 2 ? 0 : 1)) % ARP_ORDER.length];
-        const arpMidi = chord[arpSlot] + (this.intensity === 2 && beatStep % 4 === 3 ? 12 : 0);
-        this.playArp(midi(arpMidi), STEP_SEC * 0.78, time);
-      }
+    // 4. 重金屬雙踏鼓組
+    // 每 4 小節開頭敲一記重音鈸（Crash）
+    if (bar % 4 === 0 && beatStep === 0) {
+      this.playCrash(time);
     }
 
-    // 4. 16-bit 電子鼓組（每 4 小節結尾加俐落過門）
     const isFill = bar % 4 === 3 && beatStep >= 12;
     if (isFill) {
-      // 熱血通鼓過門：高 → 中 → 低 → 大鼓＋小鼓
-      if (beatStep === 12) this.playTom(195, time);
-      else if (beatStep === 13) this.playTom(160, time);
-      else if (beatStep === 14) this.playTom(125, time);
-      else if (beatStep === 15) {
-        this.playSnare(time, 1.15);
-        this.playKick(time);
+      // 低沉雙通鼓＋重軍鼓過門
+      if (beatStep === 12) this.playTom(145, time);
+      else if (beatStep === 13) this.playTom(115, time);
+      else if (beatStep === 14) {
+        this.playTom(88, time);
+        this.playKick(time, 0.9);
+      } else if (beatStep === 15) {
+        this.playSnare(time, 1.2);
+        this.playKick(time, 1.15);
       }
     } else {
-      // 大鼓：強勁四拍＋切分反拍（熱血動作節奏）
-      if (beatStep === 0 || beatStep === 6 || beatStep === 8 || (this.intensity >= 1 && beatStep === 14)) {
-        this.playKick(time);
+      // 大鼓：一般用重金屬切分雙連踩；張力 2（屍潮／狂暴）啟動高速 16 分雙踏！
+      const kickNormal = beatStep === 0 || beatStep === 2 || beatStep === 6 || beatStep === 8 || beatStep === 10;
+      const kickRush =
+        this.intensity === 2
+          ? beatStep % 2 === 0 || beatStep === 1 || beatStep === 9 || beatStep === 15
+          : kickNormal || (this.intensity === 1 && (beatStep === 14 || beatStep === 15));
+      if (kickRush) {
+        const accent = beatStep === 0 || beatStep === 8 ? 1.05 : 0.82;
+        this.playKick(time, accent);
       }
-      // 小鼓：2、4 拍紮實反拍
+      // 重軍鼓：2、4 拍紮實重擊
       if (beatStep === 4 || beatStep === 12) {
-        this.playSnare(time, 1);
+        this.playSnare(time, 1.05);
       }
     }
 
-    // Hi-Hat：一般走八分音符，混戰／屍潮變十六分高速推進
+    // 較暗沉厚實的金屬鈸／Hi-Hat
     if (this.intensity >= 1 || beatStep % 2 === 0) {
-      const open = beatStep === 10 || (this.intensity === 2 && beatStep === 14);
-      const accent = beatStep % 4 === 0 ? 1 : 0.62;
+      const open = beatStep === 6 || beatStep === 14;
+      const accent = beatStep % 4 === 0 ? 1 : 0.65;
       this.playHat(time, open, accent);
     }
   }
 
-  /** 16-bit 雙震盪器主旋律（微失諧方波＋鋸齒波＋動態低通包絡） */
-  private playLead(hz: number, dur: number, time: number): void {
+  /** 深沉失真主奏電吉他（雙微失諧鋸齒波進破音箱＋金屬推弦顫音） */
+  private playLeadGuitar(hz: number, dur: number, time: number): void {
     const ctx = this.ctx!;
-    const out = this.out!;
-    const hold = Math.max(0.06, dur * 0.92);
+    const out = this.leadIn!;
+    const hold = Math.max(0.075, dur * 0.96);
 
     const osc1 = ctx.createOscillator();
-    osc1.type = 'square';
+    osc1.type = 'sawtooth';
     osc1.frequency.setValueAtTime(hz, time);
 
     const osc2 = ctx.createOscillator();
     osc2.type = 'sawtooth';
-    osc2.frequency.setValueAtTime(hz * 1.0045, time); // +7 cents 經典 16-bit 厚實微合唱感
+    osc2.frequency.setValueAtTime(hz * 1.006, time); // +10 cents 雙軌重疊電吉他厚度
 
-    // 長音加一點復古英雄顫音
-    if (hold >= 0.24) {
+    // 長音加重金屬手腕顫音
+    if (hold >= 0.22) {
       const vib = ctx.createOscillator();
-      vib.frequency.value = 5.8;
+      vib.frequency.value = 5.4;
       const vGain = ctx.createGain();
       vGain.gain.setValueAtTime(0, time);
-      vGain.gain.linearRampToValueAtTime(hz * 0.011, time + 0.14);
+      vGain.gain.linearRampToValueAtTime(hz * 0.014, time + 0.12);
       vib.connect(vGain);
       vGain.connect(osc1.frequency);
       vGain.connect(osc2.frequency);
       vib.start(time);
-      vib.stop(time + hold + 0.03);
+      vib.stop(time + hold + 0.04);
     }
 
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.Q.value = 1.6;
-    lp.frequency.setValueAtTime(this.intensity === 2 ? 4200 : 3200, time);
-    lp.frequency.exponentialRampToValueAtTime(1650, time + hold);
-
     const g = ctx.createGain();
-    const peak = this.intensity === 2 ? 0.135 : 0.115;
+    const peak = this.intensity === 2 ? 0.52 : 0.44;
     g.gain.setValueAtTime(0.0001, time);
-    g.gain.linearRampToValueAtTime(peak, time + 0.008);
-    g.gain.setValueAtTime(peak * 0.72, time + hold * 0.65);
-    g.gain.exponentialRampToValueAtTime(0.0008, time + hold + 0.025);
+    g.gain.linearRampToValueAtTime(peak, time + 0.007);
+    g.gain.setValueAtTime(peak * 0.8, time + hold * 0.72);
+    g.gain.exponentialRampToValueAtTime(0.001, time + hold + 0.035);
 
-    osc1.connect(lp);
-    osc2.connect(lp);
-    lp.connect(g).connect(out);
+    osc1.connect(g);
+    osc2.connect(g);
+    g.connect(out);
     osc1.start(time);
     osc2.start(time);
-    osc1.stop(time + hold + 0.03);
-    osc2.stop(time + hold + 0.03);
+    osc1.stop(time + hold + 0.04);
+    osc2.stop(time + hold + 0.04);
 
-    // 張力滿點（屍潮／狂暴／腎上腺素）：再疊一層輕盈高八度熱血和聲
+    // 張力滿點（屍潮／狂暴／腎上腺素）：疊一層高八度金屬雙吉他飆奏和聲
     if (this.intensity === 2) {
       const hi = ctx.createOscillator();
-      hi.type = 'triangle';
+      hi.type = 'sawtooth';
       hi.frequency.setValueAtTime(hz * 2, time);
       const hg = ctx.createGain();
       hg.gain.setValueAtTime(0.0001, time);
-      hg.gain.linearRampToValueAtTime(0.055, time + 0.008);
-      hg.gain.exponentialRampToValueAtTime(0.0008, time + hold + 0.02);
+      hg.gain.linearRampToValueAtTime(0.22, time + 0.008);
+      hg.gain.exponentialRampToValueAtTime(0.001, time + hold + 0.03);
       hi.connect(hg).connect(out);
       hi.start(time);
-      hi.stop(time + hold + 0.03);
+      hi.stop(time + hold + 0.04);
     }
   }
 
-  /** 16-bit 彈跳推進貝斯 */
-  private playBass(hz: number, dur: number, time: number): void {
+  /** 悶音強力和弦（根音＋純五度同時送進破音箱，產生真實重金屬互調咆哮） */
+  private playPowerChord(rootMidi: number, dur: number, time: number, accent: boolean): void {
     const ctx = this.ctx!;
-    const out = this.out!;
+    const out = this.guitarIn!;
+    const rootHz = midi(rootMidi);
+    const fifthHz = midi(rootMidi + 7);
 
-    const osc = ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(hz, time);
+    const o1 = ctx.createOscillator();
+    o1.type = 'sawtooth';
+    o1.frequency.setValueAtTime(rootHz, time);
 
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.Q.value = 2.4;
-    lp.frequency.setValueAtTime(this.intensity === 2 ? 1250 : 880, time);
-    lp.frequency.exponentialRampToValueAtTime(240, time + dur);
+    const o2 = ctx.createOscillator();
+    o2.type = 'sawtooth';
+    o2.frequency.setValueAtTime(fifthHz * 1.002, time);
+
+    // 悶音時把濾波壓低，重刷拍（accent）放開濾波咆哮！
+    const palm = ctx.createBiquadFilter();
+    palm.type = 'lowpass';
+    palm.Q.value = accent ? 1.4 : 2.2;
+    palm.frequency.setValueAtTime(accent ? 2200 : 780, time);
+    palm.frequency.exponentialRampToValueAtTime(accent ? 680 : 280, time + dur);
 
     const g = ctx.createGain();
+    const peak = (accent ? 0.56 : 0.36) * (this.intensity === 2 ? 1.15 : 1);
     g.gain.setValueAtTime(0.0001, time);
-    g.gain.linearRampToValueAtTime(0.18, time + 0.006);
+    g.gain.linearRampToValueAtTime(peak, time + 0.005);
     g.gain.exponentialRampToValueAtTime(0.001, time + dur);
 
-    osc.connect(lp).connect(g).connect(out);
-    osc.start(time);
-    osc.stop(time + dur + 0.015);
+    o1.connect(palm);
+    o2.connect(palm);
+    palm.connect(g).connect(out);
+    o1.start(time);
+    o2.start(time);
+    o1.stop(time + dur + 0.015);
+    o2.stop(time + dur + 0.015);
   }
 
-  /** 復古街機和弦琶音襯底 */
-  private playArp(hz: number, dur: number, time: number): void {
+  /** 深沉重金屬貝斯（厚實鋸齒波＋超低音正弦打底） */
+  private playMetalBass(hz: number, dur: number, time: number, accent: boolean): void {
     const ctx = this.ctx!;
-    const out = this.out!;
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(hz, time);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, time);
-    g.gain.linearRampToValueAtTime(this.intensity === 2 ? 0.075 : 0.055, time + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.0008, time + dur);
-    osc.connect(g).connect(out);
-    osc.start(time);
-    osc.stop(time + dur + 0.012);
+    const out = this.masterOut!;
+
+    // 撥片鋸齒波咬弦感
+    const grit = ctx.createOscillator();
+    grit.type = 'sawtooth';
+    grit.frequency.setValueAtTime(hz, time);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = 1.8;
+    lp.frequency.setValueAtTime(accent ? 540 : 380, time);
+    lp.frequency.exponentialRampToValueAtTime(140, time + dur);
+    const gg = ctx.createGain();
+    gg.gain.setValueAtTime(0.0001, time);
+    gg.gain.linearRampToValueAtTime(accent ? 0.22 : 0.16, time + 0.005);
+    gg.gain.exponentialRampToValueAtTime(0.001, time + dur);
+    grit.connect(lp).connect(gg).connect(out);
+    grit.start(time);
+    grit.stop(time + dur + 0.015);
+
+    // 超低音正弦打底，讓整首曲子沉穩有力
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(hz, time);
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.0001, time);
+    sg.gain.linearRampToValueAtTime(accent ? 0.2 : 0.14, time + 0.006);
+    sg.gain.exponentialRampToValueAtTime(0.001, time + dur);
+    sub.connect(sg).connect(out);
+    sub.start(time);
+    sub.stop(time + dur + 0.015);
   }
 
-  /** 緊實 16-bit 大鼓 */
-  private playKick(time: number): void {
+  /** 重金屬大鼓（深沉低頻＋俐落鼓槌擊點，雙踏時顆粒分明不糊） */
+  private playKick(time: number, scale = 1): void {
     const ctx = this.ctx!;
-    const out = this.out!;
+    const out = this.masterOut!;
     const osc = ctx.createOscillator();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(145, time);
-    osc.frequency.exponentialRampToValueAtTime(42, time + 0.095);
+    osc.frequency.setValueAtTime(132, time);
+    osc.frequency.exponentialRampToValueAtTime(36, time + 0.095);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.28, time);
-    g.gain.exponentialRampToValueAtTime(0.001, time + 0.11);
+    g.gain.setValueAtTime(0.32 * scale, time);
+    g.gain.exponentialRampToValueAtTime(0.001, time + 0.115);
     osc.connect(g).connect(out);
     osc.start(time);
-    osc.stop(time + 0.12);
+    osc.stop(time + 0.125);
+
+    // 金屬大鼓招牌的塑膠鼓槌「噠」瞬態
+    if (this.noiseBuf) {
+      const click = ctx.createBufferSource();
+      click.buffer = this.noiseBuf;
+      click.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 2400;
+      bp.Q.value = 1.6;
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.085 * scale, time);
+      cg.gain.exponentialRampToValueAtTime(0.001, time + 0.016);
+      click.connect(bp).connect(cg).connect(out);
+      click.start(time, Math.random() * 0.9, 0.022);
+    }
   }
 
-  /** 俐落街機小鼓 */
+  /** 厚重金屬軍鼓（較低沉的鼓肚＋強勁響弦） */
   private playSnare(time: number, scale = 1): void {
     const ctx = this.ctx!;
-    const out = this.out!;
+    const out = this.masterOut!;
     if (this.noiseBuf) {
       const n = ctx.createBufferSource();
       n.buffer = this.noiseBuf;
       n.loop = true;
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = 1850;
-      bp.Q.value = 0.85;
+      bp.frequency.value = 1450;
+      bp.Q.value = 0.75;
       const ng = ctx.createGain();
-      ng.gain.setValueAtTime(0.16 * scale, time);
-      ng.gain.exponentialRampToValueAtTime(0.001, time + 0.11);
+      ng.gain.setValueAtTime(0.19 * scale, time);
+      ng.gain.exponentialRampToValueAtTime(0.001, time + 0.13);
       n.connect(bp).connect(ng).connect(out);
-      n.start(time, Math.random() * 0.9, 0.13);
+      n.start(time, Math.random() * 0.9, 0.15);
     }
     const body = ctx.createOscillator();
     body.type = 'triangle';
-    body.frequency.setValueAtTime(195, time);
-    body.frequency.exponentialRampToValueAtTime(95, time + 0.055);
+    body.frequency.setValueAtTime(165, time);
+    body.frequency.exponentialRampToValueAtTime(72, time + 0.07);
     const bg = ctx.createGain();
-    bg.gain.setValueAtTime(0.14 * scale, time);
-    bg.gain.exponentialRampToValueAtTime(0.001, time + 0.065);
+    bg.gain.setValueAtTime(0.19 * scale, time);
+    bg.gain.exponentialRampToValueAtTime(0.001, time + 0.085);
     body.connect(bg).connect(out);
     body.start(time);
-    body.stop(time + 0.075);
+    body.stop(time + 0.095);
   }
 
-  /** 通鼓過門 */
+  /** 低沉金屬通鼓過門 */
   private playTom(hz: number, time: number): void {
     const ctx = this.ctx!;
-    const out = this.out!;
+    const out = this.masterOut!;
     const osc = ctx.createOscillator();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(hz, time);
-    osc.frequency.exponentialRampToValueAtTime(hz * 0.52, time + 0.11);
+    osc.frequency.exponentialRampToValueAtTime(hz * 0.45, time + 0.14);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.18, time);
-    g.gain.exponentialRampToValueAtTime(0.001, time + 0.12);
+    g.gain.setValueAtTime(0.24, time);
+    g.gain.exponentialRampToValueAtTime(0.001, time + 0.16);
     osc.connect(g).connect(out);
     osc.start(time);
-    osc.stop(time + 0.13);
+    osc.stop(time + 0.17);
   }
 
-  /** 高頻電子 Hi-Hat */
-  private playHat(time: number, open: boolean, accent: number): void {
+  /** 區段重音鈸（Crash） */
+  private playCrash(time: number): void {
     const ctx = this.ctx!;
-    const out = this.out!;
+    const out = this.masterOut!;
     if (!this.noiseBuf) return;
-    const dur = open ? 0.11 : 0.032;
     const n = ctx.createBufferSource();
     n.buffer = this.noiseBuf;
     n.loop = true;
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
-    hp.frequency.value = 7200;
+    hp.frequency.value = 3400;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 7800;
     const g = ctx.createGain();
-    g.gain.setValueAtTime((open ? 0.075 : 0.052) * accent, time);
+    g.gain.setValueAtTime(0.12, time);
+    g.gain.exponentialRampToValueAtTime(0.0008, time + 0.48);
+    n.connect(hp).connect(lp).connect(g).connect(out);
+    n.start(time, Math.random() * 0.7, 0.52);
+  }
+
+  /** 暗沉厚實的金屬鈸／Hi-Hat */
+  private playHat(time: number, open: boolean, accent: number): void {
+    const ctx = this.ctx!;
+    const out = this.masterOut!;
+    if (!this.noiseBuf) return;
+    const dur = open ? 0.13 : 0.036;
+    const n = ctx.createBufferSource();
+    n.buffer = this.noiseBuf;
+    n.loop = true;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 5000;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime((open ? 0.075 : 0.05) * accent, time);
     g.gain.exponentialRampToValueAtTime(0.0008, time + dur);
     n.connect(hp).connect(g).connect(out);
     n.start(time, Math.random() * 0.9, dur + 0.01);

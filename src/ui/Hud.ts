@@ -15,11 +15,15 @@ import { ALL_SPECIALS, type RedId, type Specials } from '../systems/Specials';
 /** HTML 疊加層 HUD。只在數值變化時更新 DOM，避免每幀重排。 */
 export class Hud {
   private readonly hpFill: HTMLElement;
-  private readonly hpText: HTMLElement;
+  private readonly hpTrail: HTMLElement;
+  private readonly hpCur: HTMLElement;
+  private readonly hpMax: HTMLElement;
   private readonly enBar: HTMLElement;
   private readonly enFill: HTMLElement;
-  private readonly enText: HTMLElement;
+  private readonly enCur: HTMLElement;
+  private readonly enMax: HTMLElement;
   private readonly xpFill: HTMLElement;
+  private readonly xpText: HTMLElement;
   private readonly timeText: HTMLElement;
   private readonly levelText: HTMLElement;
   private readonly killText: HTMLElement;
@@ -160,21 +164,24 @@ export class Hud {
   private last = { hp: -1, maxHp: -1, en: -1, maxEn: -1, exhausted: false, sec: -1, level: -1, kills: -1, candies: -1, xp: -1 };
 
   constructor(root: HTMLElement) {
+    const enThreshPct = Math.round(CONFIG.energy.exhaustRecoverRatio * 100);
     root.insertAdjacentHTML(
       'beforeend',
       `<div id="hud">
         <div class="hud-row">
-          <div class="hud-left px-box">
-            <div class="stat hp">${ICON_HEART}<div class="bar"><div class="fill"></div></div><span class="num"></span></div>
-            <div class="stat en">${ICON_BOLT}<div class="bar"><div class="fill"></div></div><span class="num"></span></div>
+          <div class="hud-left-group">
+            <div class="hud-left px-box">
+              <div class="hud-lv"><span class="lv-lbl">LV</span><b class="level">1</b></div>
+              <div class="hud-bars">
+                <div class="stat hp">${ICON_HEART}<div class="bar"><div class="trail"></div><div class="fill"></div></div><span class="num"><b class="cur"></b><small class="max"></small></span></div>
+                <div class="stat en">${ICON_BOLT}<div class="bar"><div class="fill"></div><span class="en-thresh" style="left:${enThreshPct}%" aria-hidden="true"></span></div><span class="num"><b class="cur"></b><small class="max"></small></span></div>
+                <div class="xp-row"><span class="xp-lbl">XP</span><div class="xp-bar"><div class="fill"></div></div><span class="xp-pct">0%</span></div>
+              </div>
+            </div>
             <div class="hud-buffs empty"></div>
           </div>
           <div class="hud-center">
             <div class="time px-title">00:00</div>
-            <div class="xp-row">
-              <span class="level">LV 1</span>
-              <div class="xp-bar"><div class="xp-fill"></div></div>
-            </div>
           </div>
           <div class="hud-right-group">
             <div class="hud-right px-box">${ICON_SKULL}<span class="kills">0</span>${ICON_CANDY}<span class="candies">0</span></div>
@@ -196,11 +203,15 @@ export class Hud {
     this.adrenEl = root.querySelector<HTMLElement>('#adrenaline-fx')!;
     this.buffsEl = q('#hud .hud-buffs');
     this.hpFill = q('#hud .hp .fill');
-    this.hpText = q('#hud .hp .num');
+    this.hpTrail = q('#hud .hp .trail');
+    this.hpCur = q('#hud .hp .num .cur');
+    this.hpMax = q('#hud .hp .num .max');
     this.enBar = q('#hud .en');
     this.enFill = q('#hud .en .fill');
-    this.enText = q('#hud .en .num');
-    this.xpFill = q('#hud .xp-fill');
+    this.enCur = q('#hud .en .num .cur');
+    this.enMax = q('#hud .en .num .max');
+    this.xpFill = q('#hud .xp-bar .fill');
+    this.xpText = q('#hud .xp-row .xp-pct');
     this.timeText = q('#hud .time');
     this.levelText = q('#hud .level');
     this.killText = q('#hud .kills');
@@ -225,8 +236,11 @@ export class Hud {
     if (hp !== L.hp || p.maxHp !== L.maxHp) {
       L.hp = hp;
       L.maxHp = p.maxHp;
-      this.hpFill.style.transform = `scaleX(${p.hp / p.maxHp})`;
-      this.hpText.textContent = `${hp}/${p.maxHp}`;
+      const frac = `scaleX(${p.hp / p.maxHp})`;
+      this.hpFill.style.transform = frac;
+      this.hpTrail.style.transform = frac;
+      this.hpCur.textContent = String(hp);
+      this.hpMax.textContent = `/${p.maxHp}`;
       // 低血量：畫面邊緣隨心跳持續泛紅
       const low = p.hp > 0 && p.hp / p.maxHp < CONFIG.player.lowHpRatio;
       if (low !== this.lowHpShown) {
@@ -242,7 +256,13 @@ export class Hud {
       L.en = en;
       L.maxEn = p.maxEnergy;
       this.enFill.style.transform = `scaleX(${p.energy / p.maxEnergy})`;
-      this.enText.textContent = enFree ? '∞' : `${Math.floor(p.energy)}/${p.maxEnergy}`;
+      if (enFree) {
+        this.enCur.textContent = '∞';
+        this.enMax.textContent = '';
+      } else {
+        this.enCur.textContent = String(Math.floor(p.energy));
+        this.enMax.textContent = `/${p.maxEnergy}`;
+      }
     }
     if (p.exhausted !== L.exhausted) {
       L.exhausted = p.exhausted;
@@ -257,7 +277,7 @@ export class Hud {
     }
     if (level !== L.level) {
       L.level = level;
-      this.levelText.textContent = `LV ${level}`;
+      this.levelText.textContent = String(level);
     }
     if (kills !== L.kills) {
       L.kills = kills;
@@ -278,6 +298,7 @@ export class Hud {
     if (xp !== L.xp) {
       L.xp = xp;
       this.xpFill.style.transform = `scaleX(${xpFrac})`;
+      this.xpText.textContent = `${Math.min(99, Math.floor(xpFrac * 100))}%`;
     }
   }
 }
