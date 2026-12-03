@@ -86,6 +86,9 @@ export class Game {
   private readonly player: Player;
   private readonly particles: ParticleSystem; // 2D 卡通特效（命中、死亡、槍口火光、揚塵、閃光）
   private dustTimer = 0;
+  /** 腎上腺素心跳：距離下一下還有幾秒、這是第幾下（一次心跳「咚咚」兩下） */
+  private beatTimer = 0;
+  private beatStep = 0;
   private readonly projectiles: ProjectileSystem;
   private readonly enemies: EnemySystem;
   private readonly hash: SpatialHash;
@@ -482,6 +485,14 @@ export class Game {
       this.applySpecialVisuals();
       const p = this.player;
       this.particles.sparkle(p.x, 1.0, p.z, c.def.tier === 'gold' ? 0xffd23f : 0xff3b4f);
+      if (c.def.id === 'adrenaline') {
+        // 腎上腺素注入：紅光爆開、鏡頭咚一下、畫面紅閃
+        this.particles.adrenalineBurst(p.x, p.z);
+        this.rig.addTrauma(CONFIG.camera.hurtTrauma * 0.8);
+        this.hud.adrenalineRush();
+        this.beatTimer = 0.35;
+        this.beatStep = 0;
+      }
       if (c.def.tier === 'red') {
         this.rig.toScreen(p.x, 2.2, p.z, this.screenPt);
         const sec = CONFIG.specialUpgrades.redDuration;
@@ -563,14 +574,33 @@ export class Game {
     this.projectiles.render(a);
     this.orbit.render(a, p.viewX, p.viewZ);
     this.shockwave.render(p.viewX, p.viewZ, dt);
-    // 奔跑時腳後方揚起一團團塵土
+    // 奔跑時腳後方揚起一團團塵土；腎上腺素時換成紅色發光殘影
+    const adrenaline = this.progression.specials.has('adrenaline');
     if (p.running && playing) {
       this.dustTimer -= dt;
       if (this.dustTimer <= 0) {
-        this.dustTimer = 0.07;
-        this.particles.dust(p.viewX - p.moveX * 0.35, p.viewZ - p.moveZ * 0.35);
+        const bx = p.viewX - p.moveX * 0.35;
+        const bz = p.viewZ - p.moveZ * 0.35;
+        if (adrenaline) {
+          this.dustTimer = 0.04;
+          this.particles.adrenalineTrail(bx, bz);
+        } else {
+          this.dustTimer = 0.07;
+          this.particles.dust(bx, bz);
+        }
       }
     }
+    // 腎上腺素心跳：每 0.8 秒「咚咚」兩下光環（奔跑時跳快一點）
+    if (adrenaline && playing) {
+      this.beatTimer -= dt;
+      if (this.beatTimer <= 0) {
+        const first = this.beatStep === 0;
+        this.particles.adrenalineBeat(p.viewX, p.viewZ, first);
+        this.beatStep = first ? 1 : 0;
+        this.beatTimer = first ? 0.16 : p.running ? 0.5 : 0.64;
+      }
+    }
+    this.hud.setAdrenaline(adrenaline && this.state === 'playing', p.running);
     this.particles.update(dt);
     this.rig.update(p.viewX, p.viewZ, p.moveX, p.moveZ, p.running, frameDt);
     this.moveStick.setVisual(p.running, p.exhausted);

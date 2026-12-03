@@ -103,6 +103,30 @@ export class Hud {
 
   private readonly hpStat: HTMLElement;
 
+  /** 腎上腺素：畫面邊緣跟著心跳泛紅光，奔跑時更強 */
+  private readonly adrenEl: HTMLElement;
+  private adrenOn = false;
+  private adrenRun = false;
+  setAdrenaline(on: boolean, running: boolean): void {
+    if (on !== this.adrenOn) {
+      this.adrenOn = on;
+      this.adrenEl.classList.toggle('visible', on);
+    }
+    const run = on && running;
+    if (run !== this.adrenRun) {
+      this.adrenRun = run;
+      this.adrenEl.classList.toggle('run', run);
+    }
+  }
+
+  /** 選到腎上腺素的瞬間：整個畫面紅閃一下 */
+  adrenalineRush(): void {
+    const el = this.adrenEl;
+    el.classList.remove('rush');
+    void el.offsetWidth;
+    el.classList.add('rush');
+  }
+
   private last = { hp: -1, maxHp: -1, en: -1, maxEn: -1, exhausted: false, sec: -1, level: -1, kills: -1, candies: -1, xp: -1 };
 
   constructor(root: HTMLElement) {
@@ -127,6 +151,7 @@ export class Hud {
       </div>
       <div id="wave-warning"><div class="wave-text px-title">!! 屍潮來襲 !!</div></div>
       <div id="lowhp-vignette"></div>
+      <div id="adrenaline-fx"><div class="adr-pulse"></div><div class="adr-lines"></div><div class="adr-rush"></div></div>
       <div id="hurt-flash"></div>`,
     );
     this.hurtEl = root.querySelector<HTMLElement>('#hurt-flash')!;
@@ -134,6 +159,7 @@ export class Hud {
     this.waveEl = root.querySelector<HTMLElement>('#wave-warning')!;
     const q = (sel: string) => root.querySelector<HTMLElement>(sel)!;
     this.hpStat = q('#hud .hp');
+    this.adrenEl = root.querySelector<HTMLElement>('#adrenaline-fx')!;
     this.buffsEl = q('#hud .hud-buffs');
     this.hpFill = q('#hud .hp .fill');
     this.hpText = q('#hud .hp .num');

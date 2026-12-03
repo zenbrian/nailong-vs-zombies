@@ -12,6 +12,8 @@ const COLOR = {
   dust: 0x8f8170,
   fire: 0xffffff, // 火光、火花圖片本身已是橘紅漸層，不再染色
   spark: 0xffc070,
+  adrenaline: 0xff3b4f, // 腎上腺素：心跳光環、殘影
+  adrenalineHot: 0xffa0a8,
 };
 
 /**
@@ -242,6 +244,61 @@ export class ParticleSystem {
       COLOR.dust,
       { drag: 3, alpha: 0.7 },
     );
+  }
+
+  /** 腎上腺素：心跳一下，身上擴散一圈紅色光環（strong = 心跳的第一下，比較大） */
+  adrenalineBeat(x: number, z: number, strong: boolean): void {
+    const s = strong ? 1 : 0.75;
+    this.spawn(SPRITE.RING, x, 0.8, z, 0, 0, 0, 0.5, 0.7 * s, 3.2 * s, COLOR.adrenaline, { glow: true });
+  }
+
+  /** 腎上腺素奔跑：腳後方的紅色發光殘影＋往上飄的火星 */
+  adrenalineTrail(x: number, z: number): void {
+    this.spawn(
+      SPRITE.DUST,
+      x + (Math.random() - 0.5) * 0.25,
+      0.25,
+      z + (Math.random() - 0.5) * 0.25,
+      0,
+      0.4,
+      0,
+      0.45,
+      0.6,
+      0.3,
+      COLOR.adrenaline,
+      { drag: 3, alpha: 0.85 },
+    );
+    this.spawn(SPRITE.DUST, x, 0.3, z, 0, 0.3, 0, 0.3, 0.45, 0.15, COLOR.adrenalineHot, { glow: true, drag: 3 });
+    if (Math.random() < 0.7) {
+      this.spawn(
+        SPRITE.SPARKLE,
+        x + (Math.random() - 0.5) * 0.5,
+        0.3 + Math.random() * 0.5,
+        z + (Math.random() - 0.5) * 0.5,
+        (Math.random() - 0.5) * 0.6,
+        1.4 + Math.random(),
+        (Math.random() - 0.5) * 0.6,
+        0.5,
+        0.26,
+        0.05,
+        COLOR.adrenalineHot,
+        { glow: true, drag: 2, spin: 4 },
+      );
+    }
+  }
+
+  /** 選到腎上腺素：兩圈紅光環＋往外噴一圈火星 */
+  adrenalineBurst(x: number, z: number): void {
+    this.spawn(SPRITE.RING, x, 0.9, z, 0, 0, 0, 0.35, 0.4, 3.2, COLOR.adrenaline, { glow: true });
+    this.spawn(SPRITE.RING, x, 0.9, z, 0, 0, 0, 0.55, 0.3, 4.6, COLOR.adrenalineHot, { glow: true, alpha: 0.6 });
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      this.spawn(SPRITE.SPARKLE, x, 0.9, z, Math.sin(a) * 4, 1 + Math.random() * 1.5, Math.cos(a) * 4, 0.5, 0.36, 0.06, COLOR.adrenalineHot, {
+        glow: true,
+        drag: 3,
+        spin: 5,
+      });
+    }
   }
 
   /** 撿到補給：一圈光環＋往外噴的閃光（發光疊加） */
