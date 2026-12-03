@@ -8,8 +8,10 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const JOBS = [
+const DEFAULT_JOBS = [
   ['public/models/naiwa.glb', 1024],
+  ['public/models/yellow_dog.glb', 1024],
+  ['public/models/star_platinum_naiwa.glb', 1024],
   ['public/models/zombie_1.glb', 512],
   ['public/models/zombie_2.glb', 512],
   ['public/models/zombie_3.glb', 512],
@@ -17,6 +19,7 @@ const JOBS = [
   ['public/models/zombie_2_far.glb', 256],
   ['public/models/zombie_3_far.glb', 256],
 ];
+const JOBS = process.argv[2] ? [[process.argv[2], Number(process.argv[3] ?? 1024)]] : DEFAULT_JOBS;
 
 const tmp = mkdtempSync(join(tmpdir(), 'glb-tex-'));
 const psResize = join(tmp, 'resize.ps1');

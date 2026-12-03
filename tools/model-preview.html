@@ -92,8 +92,10 @@
       if (mixer) mixer.clipAction(gltf.animations[0]).play();
       const clock = new THREE.Clock();
 
-      // 動作測試：同步遊戲內 Player.ts / ZombieModels.ts 的動作參數與步頻
-      const isZombie = /zombie/i.test(file);
+      // 動作測試：同步遊戲內 Player.ts / ZombieModels.ts 的動作參數與步頻（並支援四足與替身骨架）
+      const isQuadruped = !!root.getObjectByName('frontUpper_L');
+      const isStand = /star_platinum/i.test(file);
+      const isZombie = /zombie/i.test(file) && !isQuadruped && !isStand;
       const bone = (nm) => root.getObjectByName(nm);
       const rot = (nm, x, y = 0, z = 0) => bone(nm)?.rotation.set(x, y, z);
       const hipsBone = bone('hips');
@@ -111,6 +113,89 @@
       const posePhase = (t, mode = animMode === 'run' ? 'run' : 'walk') => {
         const sn = Math.sin(t);
         const cs = Math.cos(t);
+        if (isStand) {
+          const hover = Math.sin(t * 0.65);
+          if (mode === 'run') {
+            // 白金連拳（歐拉連拳）：高速雙手交替直拳 + 軀幹扭轉發力 + 空中懸浮
+            const pT = t * 2.4;
+            const pL = Math.max(0, Math.sin(pT));
+            const pR = Math.max(0, -Math.sin(pT));
+            const punchL = pL ** 0.7;
+            const punchR = pR ** 0.7;
+            const twist = punchL - punchR;
+            // 補償 A 字站姿手臂自然下垂約 28°，出拳時把拳頭水平抬高至胸口高度往前直轟
+            rot('upperArm_L', -0.05 - punchL * 0.25, -0.52 - punchL * 0.96, -0.08 + punchL * 0.62);
+            rot('lowerArm_L', 0, -1.1 + punchL * 1.0, 0);
+            rot('upperArm_R', -0.05 - punchR * 0.25, 0.52 + punchR * 0.96, 0.08 - punchR * 0.62);
+            rot('lowerArm_R', 0, 1.1 - punchR * 1.0, 0);
+            rot('hips', 0.14, twist * 0.12, hover * 0.03);
+            rot('spine', 0.1, -twist * 0.34, -hover * 0.02);
+            rot('head', -0.18, twist * 0.22, 0);
+            rot('thigh_L', -0.22 + hover * 0.05, 0, 0.06);
+            rot('shin_L', 0.55 - hover * 0.05);
+            rot('foot_L', 0.38);
+            rot('thigh_R', 0.24 - hover * 0.05, 0, -0.06);
+            rot('shin_R', 0.68 + hover * 0.05);
+            rot('foot_R', 0.44);
+            if (hipsBone) hipsBone.position.y = hipsBaseY + 0.24 + hover * 0.07;
+          } else {
+            // 漂浮移動：離地懸浮、雙腿微屈後拖、前傾戰鬥警戒架勢
+            rot('hips', 0.18 + hover * 0.03, 0, hover * 0.04);
+            rot('spine', 0.08, 0, -hover * 0.02);
+            rot('head', -0.22 - hover * 0.02, 0, 0);
+            rot('upperArm_L', 0.12 + hover * 0.04, -0.78, -0.28 - hover * 0.04);
+            rot('lowerArm_L', 0, -0.75, 0);
+            rot('upperArm_R', 0.12 - hover * 0.04, 0.78, 0.28 + hover * 0.04);
+            rot('lowerArm_R', 0, 0.75, 0);
+            rot('thigh_L', -0.24 + hover * 0.06, 0, 0.05);
+            rot('shin_L', 0.54 - hover * 0.06);
+            rot('foot_L', 0.36);
+            rot('thigh_R', 0.24 - hover * 0.06, 0, -0.05);
+            rot('shin_R', 0.7 + hover * 0.06);
+            rot('foot_R', 0.45);
+            if (hipsBone) hipsBone.position.y = hipsBaseY + 0.24 + hover * 0.1;
+          }
+          return;
+        }
+        if (isQuadruped) {
+          if (mode === 'run') {
+            // 飛奔（前後腿交替跨步 + 脊椎微彎 + 開心搖尾）
+            const snB = Math.sin(t + Math.PI * 0.85);
+            rot('frontUpper_L', -sn * 0.68);
+            rot('frontUpper_R', -Math.sin(t + 0.35) * 0.68);
+            rot('frontLower_L', Math.max(0, sn) * 0.65);
+            rot('frontLower_R', Math.max(0, Math.sin(t + 0.35)) * 0.65);
+            rot('backUpper_L', -snB * 0.72);
+            rot('backUpper_R', -Math.sin(t + Math.PI * 0.85 + 0.35) * 0.72);
+            rot('backLower_L', -Math.max(0, -snB) * 0.6);
+            rot('backLower_R', -Math.max(0, -Math.sin(t + Math.PI * 0.85 + 0.35)) * 0.6);
+            rot('hips', cs * 0.1, 0, sn * 0.04);
+            rot('spine', -cs * 0.14, 0, 0);
+            rot('neck', cs * 0.08, 0, 0);
+            rot('head', -cs * 0.06, 0, -sn * 0.04);
+            rot('tail_1', 0.12 + cs * 0.08, Math.sin(t * 2) * 0.45, 0);
+            rot('tail_2', cs * 0.06, Math.sin(t * 2 - 0.6) * 0.55, 0);
+            if (hipsBone) hipsBone.position.y = hipsBaseY + Math.abs(sn) * 0.11;
+          } else {
+            // 輕快對角小跑（左前＋右後同相、右前＋左後反相）
+            rot('frontUpper_L', -sn * 0.48);
+            rot('frontUpper_R', sn * 0.48);
+            rot('frontLower_L', Math.max(0, sn) * 0.42);
+            rot('frontLower_R', Math.max(0, -sn) * 0.42);
+            rot('backUpper_L', sn * 0.48);
+            rot('backUpper_R', -sn * 0.48);
+            rot('backLower_L', -Math.max(0, sn) * 0.36);
+            rot('backLower_R', -Math.max(0, -sn) * 0.36);
+            rot('hips', 0, sn * 0.05, cs * 0.06);
+            rot('spine', 0, -sn * 0.07, -cs * 0.03);
+            rot('neck', Math.abs(cs) * 0.04, sn * 0.04, 0);
+            rot('head', -Math.abs(cs) * 0.03, sn * 0.05, -cs * 0.05);
+            rot('tail_1', 0.06, Math.sin(t * 1.5) * 0.38, 0);
+            rot('tail_2', 0.04, Math.sin(t * 1.5 - 0.5) * 0.45, 0);
+            if (hipsBone) hipsBone.position.y = hipsBaseY + Math.abs(cs) * 0.045;
+          }
+          return;
+        }
         if (isZombie) {
           if (mode === 'run') {
             rot('thigh_L', -sn * 0.72); rot('thigh_R', sn * 0.72);
@@ -156,6 +241,10 @@
         if (hipsBone) hipsBone.position.y = hipsBaseY;
       };
       if (isZombie) document.getElementById('run').textContent = '追擊測試';
+      if (isStand) {
+        document.getElementById('walk').textContent = '漂浮移動';
+        document.getElementById('run').textContent = '白金連拳';
+      }
       document.getElementById('walk').addEventListener('click', () => {
         animMode = animMode === 'walk' ? 'idle' : 'walk';
         if (animMode === 'idle') resetPose();

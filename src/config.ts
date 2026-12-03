@@ -216,6 +216,134 @@ export const CONFIG = {
       brightness: 1.05,
       color: 0xff7ad9, // 出場閃光、HUD 等用的粉色
     },
+    // 奶狗！：黃色小狗夥伴（近戰），衝去咬奶蛙附近的殭屍；不會受傷，殭屍不會追它
+    // 傷害、攻速跟著奶蛙的主武器成長：一口 = 奶蛙單發傷害 × damageMul，攻速倍率跟奶蛙射速一樣
+    // 開局：一口 15、每 0.6 秒咬一次（約 25 DPS，奶蛙約 40）；一口只咬一隻
+    dog: {
+      damageMul: 1.5, // 一口 = 奶蛙單發傷害 × 這個倍率
+      interval: 0.6, // 基礎咬人間隔（秒），再乘上奶蛙射速的倍率（連發、狙擊、狂暴）
+      minInterval: 0.25, // 再快也不會快過這個
+      reach: 0.75, // 嘴巴碰得到的距離（從殭屍邊緣算）
+      knockback: 0.8, // 把殭屍撞開的距離
+      engageRange: 6, // 奶蛙這個範圍內的殭屍才會去咬
+      leashDist: 9, // 離奶蛙超過這個距離就放棄目標回來
+      retargetEvery: 0.25,
+      slotBack: 1.0, // 平常跟在奶蛙後方多遠
+      slotSide: 1.2, // 偏到旁邊多遠（跟粉色夥伴相反那側）
+      arriveDist: 0.35,
+      runDist: 2.5,
+      walkSpeedMul: 0.55, // 走路速度 = 奶蛙奔跑速度 × 這個
+      runSpeedMul: 1.2, // 奔跑速度 = 奶蛙奔跑速度 × 這個（比奶蛙快，衝得過去）
+      turnSharpness: 14,
+      teleportDist: 14,
+      radius: 0.3,
+      lungeDist: 0.35, // 撲咬往前衝多遠（只是畫面）
+      modelUrl: 'models/yellow_dog.glb', // 還沒放就用方塊替代小狗
+      modelHeight: 0.8,
+      modelYaw: 0, // 模型朝向修正（弧度）：模型正面不是朝 +Z 時調這個
+      outlineWidth: 0.02,
+      color: 0xffd23f,
+      // 骨頭動畫（角度單位：弧度）
+      anim: {
+        strideWalk: 0.7, // 走路時一個完整腳步循環前進的距離
+        strideRun: 1.2,
+        legSwingWalk: 0.45, // 大腿前後擺動角度
+        legSwingRun: 0.8,
+        kneeBend: 0.7, // 往前收腳時膝蓋彎的角度
+        tailWag: 0.5, // 尾巴左右搖的角度
+        tailWagSpeed: 9,
+        tailUp: 0.35, // 尾巴翹起來的角度
+        biteNeck: 0.35, // 咬人時脖子往下
+        biteHead: 0.45, // 咬人時頭往下
+      },
+    },
+    // 金卡「白金之蛙」：漂浮在奶蛙背後的替身，極近距離連打。範圍很小、單體傷害最高
+    // 開局：一拳 6、每 0.12 秒一拳，每第 8 拳是 ×4 重拳（平均約 69 DPS，奶蛙約 40、小狗約 25）
+    // 但只打得到面前一點點，而且只顧奶蛙身邊 2 以內的殭屍
+    star: {
+      damageMul: 0.6, // 一拳 = 奶蛙單發傷害 × 這個倍率
+      punchInterval: 0.12, // 基礎出拳間隔（秒），再乘上奶蛙射速的倍率（連發、狙擊、狂暴）
+      minPunchInterval: 0.06, // 再快也不會快過這個
+      finisherEvery: 8, // 每第幾拳是重拳
+      finisherMul: 4, // 重拳傷害倍率
+      knockback: 0.12, // 普通拳幾乎不推開（才打得到同一隻）
+      finisherKnockback: 1.8, // 重拳把殭屍轟飛
+      reach: 0.5, // 拳頭碰得到的距離（從殭屍邊緣算）：很短
+      arcDeg: 60, // 目標以外，順便打到的窄扇形
+      engageRange: 2, // 奶蛙這個範圍內的殭屍才會出手（貼身保鑣）
+      leashDist: 3.5, // 離奶蛙超過這個距離就放棄目標回來
+      retargetEvery: 0.2,
+      slotBack: 1.25, // 平常浮在奶蛙正後方多遠（太近會跟奶蛙穿模）
+      minGap: 0.75, // 跟奶蛙中心至少保持「奶蛙半徑 + 這個」的距離，轉身時繞過去不穿過身體
+      followSharpness: 7, // 跟隨的平滑程度：越大跟越緊
+      dashSpeedMul: 1.6, // 飄移速度 = 奶蛙奔跑速度 × 這個
+      turnSharpness: 18,
+      teleportDist: 12,
+      radius: 0.35,
+      modelUrl: 'models/star_platinum_naiwa.glb', // 沒有就用方塊替代
+      modelHeight: 1.85, // 比奶蛙（1.7）高一點
+      modelYaw: 0,
+      outlineWidth: 0.025,
+      color: 0x8a6cff, // 出場、瞬移、重拳的閃光顏色
+      // 替身外觀特效
+      look: {
+        opacity: 0.72, // 身體透明度（1 = 不透明）
+        emissive: 0x6a4cff, // 身體螢光顏色
+        glow: 0.15, // 平常整個身體的螢光強度（太高會把臉洗白）
+        glowPulse: 0.06, // 螢光呼吸的幅度
+        glowRush: 0.15, // 連打時多亮
+        rim: 1.4, // 輪廓光強度（越靠近身體邊緣越亮）
+        rimPower: 2.2, // 輪廓光集中在邊緣的程度：越大越細
+        auraColor: 0x9b7bff, // 輪廓光、外圍光暈顏色
+        auraWidth: 0.035, // 光暈往外擴多寬（世界單位）：太寬會從頭髮、圍巾的凹摺穿出來
+        auraOpacity: 0.22,
+      },
+      // 出拳特效
+      punchFx: {
+        ghostsPerPunch: 2, // 每一拳多冒幾個殘影拳頭
+        ghostLife: 0.16, // 殘影存活秒數
+        ghostSpeed: 7, // 殘影往前飛的速度
+        ghostColor: 0xc9b6ff,
+        burstLife: 0.14, // 命中衝擊光圈存活秒數
+        burstSize: 0.9, // 命中光圈最後的大小
+        finisherBurstSize: 2.4,
+        finisherTrauma: 0.25, // 重拳鏡頭震動
+      },
+      // 骨頭動畫（角度單位：弧度）
+      anim: {
+        hover: 0.28, // 離地多高
+        hoverBob: 0.06, // 上下飄的幅度
+        hoverSpeed: 2.4,
+        moveLean: 0.25, // 移動時身體前傾
+        rushLean: 0.12, // 連打時身體前傾
+        finisherLunge: 0.35, // 重拳往前衝多遠
+        legHang: -0.2, // 漂浮時大腿微微往前
+        legTrail: 0.55, // 移動時腿往後飄
+        kneeBend: 0.55,
+        toePoint: 0.35, // 腳尖朝下
+        armDown: 0.68, // 平常手放下的角度（同奶蛙）
+        rushTwist: 0.3, // 連打時肩膀扭轉
+        // 呼吸（移動時最明顯）
+        breathSpeed: 1.9, // 呼吸快慢（弧度/秒）：1.9 ≈ 3.3 秒一次
+        breathIdle: 0.4, // 待機時的呼吸深度（移動時 = 1）
+        breathBob: 0.05, // 吸氣時整隻浮高多少
+        breathLean: 0.06, // 吸氣時身體往後仰
+        breathChest: 0.08, // 吸氣時挺胸的角度
+        breathSwell: 0.035, // 吸氣時胸口撐大的比例
+        armTrail: 0.3, // 移動時手往後拖的角度
+        armLift: 0.1, // 吸氣時手微微抬起
+        flutter: 0.14, // 移動時兩腳輪流往後撥的角度
+        flutterSpeed: 3.4,
+        punch: {
+          guardUpperY: -0.7, // 連打準備：大臂往前
+          guardUpperZ: -0.35,
+          guardLowerY: -1.4, // 前臂折到胸前
+          upperY: -1.35, // 打出去：整隻手伸到正前方
+          upperZ: -0.12,
+          lowerY: -0.05,
+        },
+      },
+    },
   },
 
   enemy: {

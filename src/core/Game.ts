@@ -8,6 +8,8 @@ import { CHASE, EnemySystem, RUNNER, TANK, WANDER } from '../entities/EnemySyste
 import { CANDY, ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
 import { clonePinkPlayerModel, type PlayerModel } from '../entities/PlayerModel';
 import { Buddy } from '../entities/Buddy';
+import { DogBuddy } from '../entities/DogBuddy';
+import { StarBuddy } from '../entities/StarBuddy';
 import type { ZombieModelSet } from '../entities/ZombieModels';
 import { MilkShot } from '../weapons/MilkShot';
 import { OrbitShield } from '../weapons/OrbitShield';
@@ -92,6 +94,8 @@ export class Game {
   private readonly particles: ParticleSystem; // 2D 卡通特效（命中、死亡、槍口火光、揚塵、閃光）
   private dustTimer = 0;
   private readonly buddy: Buddy;
+  private readonly dog: DogBuddy;
+  private readonly star: StarBuddy;
   private readonly buddyMuzzle = { x: 0, z: 0, dx: 0, dz: 0 };
   /** 腎上腺素心跳：距離下一下還有幾秒、這是第幾下（一次心跳「咚咚」兩下） */
   private beatTimer = 0;
@@ -178,6 +182,9 @@ export class Game {
     this.player = new Player(this.scene, playerModel);
     // 金卡「奶粉！」的粉色夥伴：開局就建好（藏起來），選到卡時才出場，避免當下卡頓
     this.buddy = new Buddy(this.scene, playerModel ? clonePinkPlayerModel(playerModel) : null);
+    // 金卡「奶狗！」的黃色小狗（近戰）
+    this.dog = new DogBuddy(this.scene);
+    this.star = new StarBuddy(this.scene);
     this.particles = new ParticleSystem(this.scene);
     this.projectiles = new ProjectileSystem(this.scene);
     this.enemies = new EnemySystem(this.scene, zombieModels);
@@ -248,9 +255,13 @@ export class Game {
     // GPU 要當場編譯，手機上會卡一下（實測桌機第一次就要 400ms 以上）
     this.shockwave.setVisibleForPrecompile(true);
     this.buddy.setVisibleForPrecompile(true);
+    this.dog.setVisibleForPrecompile(true);
+    this.star.setVisibleForPrecompile(true);
     this.renderer.compile(this.scene, this.rig.camera);
     this.shockwave.setVisibleForPrecompile(false);
     this.buddy.setVisibleForPrecompile(false);
+    this.dog.setVisibleForPrecompile(false);
+    this.star.setVisibleForPrecompile(false);
 
     this.loop = new Loop(this.step, this.render);
   }
@@ -340,6 +351,16 @@ export class Game {
           buddy: true,
         });
       }
+    }
+    // 黃色小狗：衝去咬奶蛙附近的殭屍（死亡在第 6 步統一結算）
+    if (this.dog.active) {
+      const bites = this.dog.update(dt, p, this.milkShot, en, this.hash, this.chunks, this.particles);
+      if (bites > 0) this.audio.dogBite(bites);
+    }
+    if (this.star.active) {
+      const r = this.star.update(dt, p, this.milkShot, en, this.hash, this.chunks, this.particles);
+      if (r.hits > 0) this.audio.hit(r.finisher);
+      if (r.finisher) this.rig.addTrauma(CONFIG.specialUpgrades.star.punchFx.finisherTrauma);
     }
 
     // 4. 刷怪（新殭屍不在本步的雜湊裡，下一步才參與判定）
@@ -648,6 +669,8 @@ export class Game {
       const p = this.player;
       this.particles.sparkle(p.x, 1.0, p.z, c.def.tier === 'gold' ? 0xffd23f : 0xff3b4f);
       if (c.def.id === 'buddy') this.summonBuddy();
+      if (c.def.id === 'dog') this.summonDog();
+      if (c.def.id === 'star') this.summonStar();
       if (c.def.id === 'adrenaline') {
         // 腎上腺素注入：紅光爆開、鏡頭咚一下、畫面紅閃
         this.particles.adrenalineBurst(p.x, p.z);
@@ -717,6 +740,8 @@ export class Game {
     this.zombieVoiceTimer = 1.6;
     this.player.reset();
     this.buddy.reset();
+    this.dog.reset();
+    this.star.reset();
     this.enemies.reset();
     this.projectiles.reset();
     this.pickups.reset();
@@ -750,6 +775,8 @@ export class Game {
 
     p.render(a, dt);
     this.buddy.render(a, dt);
+    this.dog.render(a, dt);
+    this.star.render(a, dt);
     this.enemies.render(a, dt, p.viewX, p.viewZ, this.rig);
     this.pickups.render(a, dt);
     this.projectiles.render(a);
@@ -860,6 +887,16 @@ export class Game {
         this.progression.specials.take(GOLD_SPECIALS.find((d) => d.id === 'buddy')!);
         this.summonBuddy();
       }
+      // 直接召喚黃色小狗
+      if (e.code === 'KeyN' && !this.dog.active) {
+        this.progression.specials.take(GOLD_SPECIALS.find((d) => d.id === 'dog')!);
+        this.summonDog();
+      }
+      // 直接召喚白金之蛙
+      if (e.code === 'KeyJ' && !this.star.active) {
+        this.progression.specials.take(GOLD_SPECIALS.find((d) => d.id === 'star')!);
+        this.summonStar();
+      }
       if (e.code === 'KeyL' && this.state === 'playing') {
         this.progression.addXp(this.progression.xpToNext() - this.progression.xp);
       }
@@ -873,6 +910,22 @@ export class Game {
     const b = this.buddy.body;
     this.particles.sparkle(b.x, 1.0, b.z, CONFIG.specialUpgrades.buddy.color);
     this.particles.sparkle(b.x, 0.5, b.z, 0xffffff);
+  }
+
+  /** 金卡「奶狗！」：黃色小狗閃光出場 */
+  private summonDog(): void {
+    const p = this.player;
+    this.dog.spawn(p.x, p.z, this.chunks);
+    this.particles.sparkle(this.dog.x, 0.6, this.dog.z, CONFIG.specialUpgrades.dog.color);
+    this.particles.sparkle(this.dog.x, 0.3, this.dog.z, 0xffffff);
+    this.audio.dogBark();
+  }
+
+  /** 金卡「白金之蛙」：替身在奶蛙背後閃光出場 */
+  private summonStar(): void {
+    this.star.spawn(this.player, this.chunks);
+    this.particles.sparkle(this.star.x, 1.2, this.star.z, CONFIG.specialUpgrades.star.color);
+    this.particles.sparkle(this.star.x, 0.6, this.star.z, 0xffffff);
   }
 
   /** 特殊卡的外觀：狙擊拉長曳光、狂暴把曳光染紅 */

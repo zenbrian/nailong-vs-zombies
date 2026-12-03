@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 
 /** 金卡：永久，每種一局只會出現一次 */
-export type GoldId = 'lifesteal' | 'sniper' | 'buddy';
+export type GoldId = 'lifesteal' | 'sniper' | 'buddy' | 'dog' | 'star';
 /** 紅卡：限時效果，可以重複出現 */
 export type RedId = 'adrenaline' | 'berserk';
 export type SpecialId = GoldId | RedId;
@@ -47,6 +47,20 @@ export const GOLD_SPECIALS: readonly SpecialDef[] = [
     name: '奶粉！',
     icon: '💗',
     desc: `召喚粉色奶蛙夥伴，自動瞄準幫你打殭屍（主武器跟你一樣，傷害 ${pct(su.buddy.damageMul)}）`,
+  },
+  {
+    id: 'dog',
+    tier: 'gold',
+    name: '奶狗！',
+    icon: '🐶',
+    desc: `召喚黃色小狗，衝去咬你身邊的殭屍，一口 ×${su.dog.damageMul} 傷害並把牠撞開（傷害、攻速跟著主武器成長）`,
+  },
+  {
+    id: 'star',
+    tier: 'gold',
+    name: '白金之蛙',
+    icon: '👊',
+    desc: `替身浮在你背後，殭屍貼近就衝出去連打，每 ${su.star.finisherEvery} 拳一記重拳轟飛（範圍極小、傷害極高，跟著主武器成長）`,
   },
 ];
 
