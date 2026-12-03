@@ -197,7 +197,7 @@ export const CONFIG = {
     // 每次升級出現金卡的機率，依等級分段（取符合的最高一段；未到第一段不會出現）
     goldChanceByLevel: [
       { level: 5, chance: 0.03 },
-      { level: 10, chance: 0.06 },
+      { level: 10, chance: 0.08 },
       { level: 20, chance: 0.1 }, // 最高 10%
     ],
     goldOwnedMul: 0.5, // 已經有金卡後，之後出現金卡的機率 ×0.5（有幾張都只減半一次）
