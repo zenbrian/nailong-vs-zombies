@@ -127,6 +127,8 @@ export class Hud {
     el.classList.add('rush');
   }
 
+  private lastEnFree = false;
+
   private last = { hp: -1, maxHp: -1, en: -1, maxEn: -1, exhausted: false, sec: -1, level: -1, kills: -1, candies: -1, xp: -1 };
 
   constructor(root: HTMLElement) {
@@ -190,11 +192,13 @@ export class Hud {
     }
     // 能量條每 0.5 精度更新一次，看起來平順又不會每幀改 DOM
     const en = Math.round(p.energy * 2) / 2;
-    if (en !== L.en || p.maxEnergy !== L.maxEn) {
+    const enFree = p.stats.runFree || p.godMode;
+    if (en !== L.en || p.maxEnergy !== L.maxEn || enFree !== this.lastEnFree) {
+      this.lastEnFree = enFree;
       L.en = en;
       L.maxEn = p.maxEnergy;
       this.enFill.style.transform = `scaleX(${p.energy / p.maxEnergy})`;
-      this.enText.textContent = p.stats.runFree ? '∞' : `${Math.floor(p.energy)}/${p.maxEnergy}`;
+      this.enText.textContent = enFree ? '∞' : `${Math.floor(p.energy)}/${p.maxEnergy}`;
     }
     if (p.exhausted !== L.exhausted) {
       L.exhausted = p.exhausted;

@@ -191,13 +191,16 @@ export class Player {
 
     this.moving = intent.active;
 
-    // 力竭解除（腎上腺素生效時直接解除）
-    if (this.exhausted && (s.runFree || this.energy >= this.maxEnergy * e.exhaustRecoverRatio)) this.exhausted = false;
+    // 奔跑不耗能量：紅卡「腎上腺素」，或除錯的無敵模式
+    const runFree = s.runFree || this.godMode;
 
-    this.running = this.moving && intent.run && !this.exhausted && (s.runFree || this.energy > 0);
+    // 力竭解除（奔跑不耗能量時直接解除）
+    if (this.exhausted && (runFree || this.energy >= this.maxEnergy * e.exhaustRecoverRatio)) this.exhausted = false;
+
+    this.running = this.moving && intent.run && !this.exhausted && (runFree || this.energy > 0);
 
     // 能量
-    if (this.running && s.runFree) {
+    if (this.running && runFree) {
       // 腎上腺素：跑步不扣能量，也照常回復
       this.regenTimer += dt;
       if (this.regenTimer >= e.regenDelay) this.energy = Math.min(this.maxEnergy, this.energy + s.regenWalkPerSec * dt);
