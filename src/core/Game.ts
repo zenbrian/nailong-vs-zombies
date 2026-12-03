@@ -14,8 +14,10 @@ import type { ZombieModelSet } from '../entities/ZombieModels';
 import { MilkShot } from '../weapons/MilkShot';
 import { OrbitShield } from '../weapons/OrbitShield';
 import { Shockwave } from '../weapons/Shockwave';
+import { ChainLightning } from '../weapons/ChainLightning';
+import { MilkPuddle } from '../weapons/MilkPuddle';
 import { Progression, type Choice } from '../systems/Progression';
-import { recomputeStats, type StatTargets } from '../systems/Abilities';
+import { createCombatMods, recomputeStats, type StatTargets } from '../systems/Abilities';
 import { getCharacter, type CharacterDef } from '../systems/Characters';
 import { loadSave, recordRunResult, saveSelectedCharacter, unlockCharacterWithCandy } from '../systems/SaveData';
 import { GOLD_SPECIALS } from '../systems/Specials';
@@ -85,6 +87,12 @@ export class Game {
   private readonly milkShot = new MilkShot();
   private readonly orbit: OrbitShield;
   private readonly shockwave: Shockwave;
+  private readonly chain: ChainLightning;
+  private readonly puddle: MilkPuddle;
+  /** 奶泡命中效果（冰奶、暴擊、背水一戰），recomputeStats 設定 */
+  private readonly mods = createCombatMods();
+  /** 暴擊數字太多時節流（上一次顯示的時間） */
+  private lastCritText = 0;
   private readonly pickups: PickupSystem;
   private readonly screenPt = { x: 0, y: 0 };
   private readonly progression = new Progression();
@@ -167,7 +175,18 @@ export class Game {
     this.pickups = new PickupSystem(this.scene, this.chunks); // 要在第一次 chunks.update 之前建立
     this.orbit = new OrbitShield(this.scene);
     this.shockwave = new Shockwave(this.scene);
-    this.statTargets = { player: this.player, milkShot: this.milkShot, orbit: this.orbit, shockwave: this.shockwave };
+    this.chain = new ChainLightning(this.scene);
+    this.puddle = new MilkPuddle(this.scene);
+    this.statTargets = {
+      player: this.player,
+      milkShot: this.milkShot,
+      orbit: this.orbit,
+      shockwave: this.shockwave,
+      chain: this.chain,
+      puddle: this.puddle,
+      mods: this.mods,
+      contact: this.enemies.contact,
+    };
     this.hash = new SpatialHash(this.enemies.max);
     // Spawner 要在第一次 chunks.update 之前建立，才收得到開局周圍區塊的事件
     this.spawner = new Spawner(this.chunks, this.enemies, this.rig);
@@ -342,8 +361,16 @@ export class Game {
     // 區塊載入屬於遊戲邏輯（會觸發刷怪），放在邏輯步裡，不依賴畫面是否有在畫
     this.chunks.update(p.x, p.z);
     en.update(dt, p, this.hash, this.chunks);
+    if (en.rammed > 0) {
+      // 衝撞：撞飛殭屍的手感（小震、音效、火花）
+      this.rig.addTrauma(0.12);
+      this.audio.ram();
+      this.particles.hit(p.x + p.moveX * 0.5, 0.8, p.z + p.moveZ * 0.5, p.moveX, p.moveZ);
+    }
     if (this.orbit.update(dt, p, en, this.hash)) this.audio.orbitHit();
     if (this.shockwave.update(dt, p, en, this.hash)) this.audio.shockwave();
+    if (this.chain.update(dt, p, en, this.hash) > 0) this.audio.chainZap();
+    this.puddle.update(dt, p, en, this.hash);
     // 粉色夥伴：跟隨、自動瞄準、開槍（子彈跟奶蛙的一起判定）
     if (this.buddy.active) {
       const bm = this.buddyMuzzle;
@@ -493,6 +520,10 @@ export class Game {
     const pRad = CONFIG.projectile.radius;
     const queryR = EnemySystem.maxRadius + pRad + 0.3;
     const buf = this.queryBuf;
+    const m = this.mods;
+    const p = this.player;
+    // 背水一戰：血越少傷害越高（只加在奶蛙自己的子彈）
+    const lastStandMul = m.lastStand > 0 && p.maxHp > 0 ? 1 + m.lastStand * (1 - p.hp / p.maxHp) : 1;
     for (let b = 0; b < pr.count; b++) {
       const bx = pr.x[b];
       const bz = pr.z[b];
@@ -507,9 +538,14 @@ export class Game {
         const hitR = en.rad[i] + pRad;
         if (dx * dx + dz * dz > hitR * hitR) continue;
         const sp = Math.hypot(pr.vx[b], pr.vz[b]) || 1;
-        en.hit(i, pr.damage[b], pr.vx[b] / sp, pr.vz[b] / sp);
+        let dmg = pr.damage[b] * (pr.owner[b] === 0 ? lastStandMul : 1);
+        const crit = m.critChance > 0 && Math.random() < m.critChance;
+        if (crit) dmg *= m.critMul;
+        en.hit(i, dmg, pr.vx[b] / sp, pr.vz[b] / sp);
+        if (m.iceSlow > 0) en.applySlow(i, 1 - m.iceSlow, m.iceTime);
         this.particles.hit(bx, pr.y, bz, pr.vx[b] / sp, pr.vz[b] / sp);
-        this.audio.hit(en.kind[i] === TANK);
+        this.audio.hit(crit || en.kind[i] === TANK);
+        if (crit) this.showCrit(bx, pr.y, bz, dmg);
         if (pr.pierce[b] > 0) {
           pr.pierce[b]--;
           pr.lastHit[b] = en.id[i];
@@ -612,6 +648,15 @@ export class Game {
       layer.removeEventListener('pointerdown', dismiss);
     };
     layer.addEventListener('pointerdown', dismiss);
+  }
+
+  /** 暴擊：在命中點飄出紅色大數字（太密時節流，避免一次塞太多 DOM） */
+  private showCrit(x: number, y: number, z: number, dmg: number): void {
+    const now = performance.now();
+    if (now - this.lastCritText < 110) return;
+    this.lastCritText = now;
+    this.rig.toScreen(x, y + 0.6, z, this.screenPt);
+    this.hud.floatText(String(Math.round(dmg)), 'crit', this.screenPt.x, this.screenPt.y);
   }
 
   /** 撿到補給：補血 / 補能量，並在奶蛙頭上飄出數字 */
@@ -793,6 +838,8 @@ export class Game {
     this.star.reset();
     this.milkShot.reset();
     this.shockwave.reset();
+    this.chain.reset();
+    this.puddle.reset();
     this.progression.reset();
     this.spawner.reset();
     this.chunks.reset();
@@ -837,6 +884,8 @@ export class Game {
     this.particles.reset();
     this.milkShot.reset();
     this.shockwave.reset();
+    this.chain.reset();
+    this.puddle.reset();
     this.progression.reset();
     recomputeStats(this.progression.levels, this.statTargets, this.progression.specials);
     this.player.hp = this.player.maxHp;
@@ -880,6 +929,8 @@ export class Game {
     this.projectiles.render(a);
     this.orbit.render(a, p.viewX, p.viewZ);
     this.shockwave.render(p.viewX, p.viewZ, dt);
+    this.chain.render(dt, p.viewX, p.viewZ);
+    this.puddle.render();
     // 奔跑時腳後方揚起一團團塵土；腎上腺素時換成紅色發光殘影
     const adrenaline = this.progression.specials.has('adrenaline');
     if (p.running && playing) {

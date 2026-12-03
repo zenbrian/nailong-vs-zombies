@@ -647,6 +647,12 @@ body::after {
   font-size: 14px;
   color: var(--px-red);
 }
+/* 暴擊：紅色大數字，飄得比較快 */
+.float-text.crit {
+  font-size: 20px;
+  color: var(--px-red);
+  animation-duration: 0.7s;
+}
 @keyframes float-up {
   0% {
     transform: translate(-50%, -50%) scale(1.4);

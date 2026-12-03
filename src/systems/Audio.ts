@@ -638,6 +638,54 @@ export class SoundEngine {
     osc.stop(now + 0.075);
   }
 
+  /** 副武器：連鎖閃電（短促、高頻、帶顫動的電流聲） */
+  chainZap(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    if (!this.allow('chainZap', CONFIG.audio.throttleMs.chainZap)) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(jitter(1500, 0.1), now);
+    osc.frequency.exponentialRampToValueAtTime(320, now + 0.12);
+    // 快速顫動：用低頻方波調變音量，聽起來像劈啪放電
+    const trem = ctx.createOscillator();
+    trem.type = 'square';
+    trem.frequency.value = 55;
+    const tremGain = ctx.createGain();
+    tremGain.gain.value = 0.5;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 600;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    trem.connect(tremGain).connect(g.gain);
+    osc.connect(hp).connect(g).connect(this.sfxGain!);
+    osc.start(now);
+    trem.start(now);
+    osc.stop(now + 0.15);
+    trem.stop(now + 0.15);
+  }
+
+  /** 衝撞：撞飛殭屍的悶響 */
+  ram(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    if (!this.allow('ram', CONFIG.audio.throttleMs.ram)) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(jitter(170, 0.1), now);
+    osc.frequency.exponentialRampToValueAtTime(55, now + 0.13);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.32, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g).connect(this.sfxGain!);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
   /** 金卡「奶狗！」撲咬命中（脆響咬合＋衝擊推開） */
   dogBite(hits = 1): void {
     const ctx = this.ready();

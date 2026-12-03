@@ -229,7 +229,7 @@ async function loadLod(
   });
   oldMat.dispose();
 
-  bodyMaterial.customProgramCacheKey = () => 'zombie-instanced-toon-v3';
+  bodyMaterial.customProgramCacheKey = () => 'zombie-instanced-toon-v4';
   bodyMaterial.onBeforeCompile = (shader) => {
     shader.uniforms.uBoneTex = { value: boneTex };
     shader.vertexShader = shader.vertexShader
@@ -248,10 +248,14 @@ async function loadLod(
       .replace(
         '#include <opaque_fragment>',
         // vZombieFlash = 種類 × 2 + 閃白：快速型偏紅、坦克偏暗沉，再疊上受擊閃白
-        `float zKind = floor( vZombieFlash * 0.5 + 0.01 );\n` +
-          `  float zFlash = clamp( vZombieFlash - zKind * 2.0, 0.0, 1.0 );\n` +
+        // ＋ 變慢 × 8（冰奶、奶漬）：偏冰藍
+        `float zSlow = step( 7.5, vZombieFlash );\n` +
+          `  float zV = vZombieFlash - zSlow * 8.0;\n` +
+          `  float zKind = floor( zV * 0.5 + 0.01 );\n` +
+          `  float zFlash = clamp( zV - zKind * 2.0, 0.0, 1.0 );\n` +
           `  if ( zKind > 0.5 && zKind < 1.5 ) outgoingLight *= vec3( 1.45, 0.72, 0.62 );\n` +
           `  else if ( zKind > 1.5 ) outgoingLight *= vec3( 0.62, 0.7, 0.66 );\n` +
+          `  outgoingLight = mix( outgoingLight, outgoingLight * vec3( 0.55, 0.85, 1.35 ) + vec3( 0.04, 0.1, 0.2 ), zSlow * 0.8 );\n` +
           `  outgoingLight = mix( outgoingLight, vec3( 1.0 ), zFlash );\n  #include <opaque_fragment>`,
       );
   };

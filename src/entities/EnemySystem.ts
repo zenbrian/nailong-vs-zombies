@@ -94,6 +94,19 @@ export class EnemySystem {
   private nextId = 1;
   /** 電漿球的命中冷卻 */
   readonly orbCooldown: Float32Array;
+  /** 變慢（冰奶、奶漬）：剩餘秒數與速度倍率（1 = 正常） */
+  readonly slowT: Float32Array;
+  readonly slowMul: Float32Array;
+  /** 碰到奶蛙時「帶刺奶皮／衝撞」的冷卻 */
+  private readonly touchCd: Float32Array;
+
+  /**
+   * 碰到奶蛙時的反擊（由 Game 每步依普卡設定）：
+   * thorns = 帶刺奶皮傷害（0 = 沒有）、ram = 奔跑衝撞傷害（0 = 沒有）
+   */
+  readonly contact = { thorns: 0, thornsKb: 0, thornsCd: 0.5, ram: 0, ramKb: 0, ramCd: 0.6 };
+  /** 這一步衝撞到幾隻（給 Game 播音效、震鏡頭） */
+  rammed = 0;
 
   private readonly neighbors = new Int32Array(128);
   private readonly alertQueue: number[] = [];
@@ -132,6 +145,9 @@ export class EnemySystem {
     this.gaitPhase = new Float32Array(n);
     this.id = new Uint32Array(n);
     this.orbCooldown = new Float32Array(n);
+    this.slowT = new Float32Array(n);
+    this.slowMul = new Float32Array(n);
+    this.touchCd = new Float32Array(n);
 
     const e = CONFIG.enemy;
     this.baseColor = new THREE.Color(e.color);
@@ -202,6 +218,9 @@ export class EnemySystem {
     this.gaitPhase[i] = Math.random();
     this.id[i] = this.nextId++;
     this.orbCooldown[i] = 0;
+    this.slowT[i] = 0;
+    this.slowMul[i] = 1;
+    this.touchCd[i] = 0;
     return true;
   }
 
@@ -229,6 +248,15 @@ export class EnemySystem {
     this.gaitPhase[i] = this.gaitPhase[l];
     this.id[i] = this.id[l];
     this.orbCooldown[i] = this.orbCooldown[l];
+    this.slowT[i] = this.slowT[l];
+    this.slowMul[i] = this.slowMul[l];
+    this.touchCd[i] = this.touchCd[l];
+  }
+
+  /** 讓殭屍變慢：mul = 速度倍率（0.6 = 慢 40%），持續 time 秒；同時有好幾種時取最慢、最久的 */
+  applySlow(i: number, mul: number, time: number): void {
+    if (this.slowT[i] <= 0 || mul < this.slowMul[i]) this.slowMul[i] = mul;
+    if (time > this.slowT[i]) this.slowT[i] = time;
   }
 
   /** 受擊：扣血、閃白、擊退，並立刻進入追擊 */
@@ -273,7 +301,12 @@ export class EnemySystem {
         this.loseTimer[i] = 0;
       }
 
-      const speed = e.speed * e.kinds[this.kind[i]].speedMul;
+      let speed = e.speed * e.kinds[this.kind[i]].speedMul;
+      if (this.slowT[i] > 0) {
+        speed *= this.slowMul[i];
+        this.slowT[i] -= dt;
+        if (this.slowT[i] <= 0) this.slowMul[i] = 1;
+      }
       if (this.state[i] === CHASE) {
         const d = Math.sqrt(d2) || 1;
         this.vx[i] = (dx / d) * speed;
@@ -349,6 +382,8 @@ export class EnemySystem {
     this.processAlerts(hash, p);
 
     // ── 2. 套用位移、推開奶蛙、接觸傷害 ──
+    const ct = this.contact;
+    this.rammed = 0;
     for (let i = 0; i < n; i++) {
       this.px[i] = this.x[i];
       this.pz[i] = this.z[i];
@@ -366,18 +401,38 @@ export class EnemySystem {
       const ox = this.x[i] - p.x;
       const oz = this.z[i] - p.z;
       const od2 = ox * ox + oz * oz;
-      if (od2 < hit2) p.takeDamage(e.contactDamage * e.kinds[this.kind[i]].damageMul);
-      if (od2 < pr2 && od2 > 1e-6) {
+      if (od2 < hit2) {
+        // 衝撞：奔跑中撞到 → 撞飛＋受傷，這一下不會被咬；帶刺奶皮：碰到就彈開＋受傷
+        let rammed = false;
+        if (this.touchCd[i] <= 0 && (ct.ram > 0 || ct.thorns > 0)) {
+          const od = Math.sqrt(od2) || 1;
+          if (ct.ram > 0 && p.running) {
+            this.hit(i, ct.ram, ox / od, oz / od, ct.ramKb);
+            this.touchCd[i] = ct.ramCd;
+            this.rammed++;
+            rammed = true;
+          } else if (ct.thorns > 0) {
+            this.hit(i, ct.thorns, ox / od, oz / od, ct.thornsKb);
+            this.touchCd[i] = ct.thornsCd;
+          }
+        }
+        if (!rammed) p.takeDamage(e.contactDamage * e.kinds[this.kind[i]].damageMul);
+      }
+      const ox2 = this.x[i] - p.x;
+      const oz2 = this.z[i] - p.z;
+      const od2b = ox2 * ox2 + oz2 * oz2;
+      if (od2b < pr2 && od2b > 1e-6) {
         // 奶蛙不會被推動；殭屍貼著奶蛙外圈
-        const od = Math.sqrt(od2);
-        this.x[i] = p.x + (ox / od) * pr;
-        this.z[i] = p.z + (oz / od) * pr;
+        const od = Math.sqrt(od2b);
+        this.x[i] = p.x + (ox2 / od) * pr;
+        this.z[i] = p.z + (oz2 / od) * pr;
       }
 
       const sp2 = this.vx[i] * this.vx[i] + this.vz[i] * this.vz[i];
       if (sp2 > 0.01) this.yaw[i] = dampAngle(this.yaw[i], Math.atan2(this.vx[i], this.vz[i]), 8, dt);
       if (this.flash[i] > 0) this.flash[i] -= dt;
       if (this.orbCooldown[i] > 0) this.orbCooldown[i] -= dt;
+      if (this.touchCd[i] > 0) this.touchCd[i] -= dt;
     }
   }
 
@@ -478,8 +533,8 @@ export class EnemySystem {
           const o = slot * 3;
           b.animData[o] = chase ? ZOMBIE_CHASE_BASE : ZOMBIE_WANDER_BASE;
           b.animData[o + 1] = ph;
-          // z = 種類 × 2 + 閃白（0/1）：著色器拆開來，閃白之外再依種類上色
-          b.animData[o + 2] = kind * 2 + (this.flash[i] > 0 ? 1 : 0);
+          // z = 變慢 × 8 + 種類 × 2 + 閃白（0/1）：著色器拆開來，依種類上色、變慢時偏冰藍、再疊閃白
+          b.animData[o + 2] = (this.slowT[i] > 0 ? 8 : 0) + kind * 2 + (this.flash[i] > 0 ? 1 : 0);
         }
         if (pass === 0) for (const v of batches) v.near.outlined = v.near.count;
       }

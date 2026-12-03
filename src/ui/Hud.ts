@@ -78,7 +78,7 @@ export class Hud {
   }
 
   /** 浮動文字（例如撿到補給的 +25 HP），飄上去後自己消失 */
-  floatText(text: string, kind: 'hp' | 'en' | 'red', screenX: number, screenY: number): void {
+  floatText(text: string, kind: 'hp' | 'en' | 'red' | 'crit', screenX: number, screenY: number): void {
     const el = document.createElement('div');
     el.className = `float-text ${kind}`;
     el.textContent = text;

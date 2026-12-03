@@ -117,6 +117,51 @@ export const CONFIG = {
     color: 0xffe082,
   },
 
+  // 副武器：連鎖閃電。每隔一段時間電奶蛙附近最近的殭屍，再跳到附近的下一隻
+  chainLightning: {
+    cooldown: 1.8, // 秒；之後每級 -10%
+    jumps: 3, // 第一級總共電幾隻；之後每級 +1
+    damage: 9, // 之後每級 +15%
+    range: 7, // 第一下：離奶蛙多遠內的殭屍
+    jumpRange: 3.5, // 每次跳躍的最遠距離
+    knockback: 0.1,
+    // 畫面：發光細線（1 次 draw call），每段切成幾節鋸齒
+    color: 0x9fe8ff,
+    life: 0.16, // 秒
+    width: 0.45, // 光帶寬度（中間白熱的部分約 1/3）
+    zigzag: 3, // 每段切成幾節
+    jitter: 0.35, // 鋸齒偏移量
+    height: 0.9,
+  },
+
+  // 副武器：奶漬。奔跑時在身後留下一攤牛奶，殭屍踩到會變慢（不扣血）
+  milkPuddle: {
+    dropInterval: 0.28, // 奔跑時每隔幾秒留一攤
+    life: 2.5, // 秒
+    lifePerLevel: 0.5,
+    radius: 0.85,
+    radiusPerLevel: 0.12, // 每級 +12%
+    slow: 0.35, // 移動速度 -35%
+    slowPerLevel: 0.07,
+    maxSlow: 0.65, // 減速上限（冰奶也用這個上限）
+    slowHold: 0.25, // 離開奶漬後還慢多久
+    max: 24, // 同時最多幾攤（1 次 draw call）
+    color: 0xffffff, // 顏色在貼圖裡（牛奶白、邊緣稍暗）
+    opacity: 0.55, // 整體透明度（看得到底下的柏油路）
+  },
+
+  // 普卡的效果數值（冰奶、暴擊、帶刺奶皮、衝撞、背水一戰）
+  cardMods: {
+    ice: { slow: 0.25, slowPerLevel: 0.07, time: 1.2, tint: true }, // 奶泡命中讓殭屍變慢
+    crit: { chance: 0.1, chancePerLevel: 0.07, mul: 2, mulPerLevel: 0.1 }, // 一定機率 ×2 傷害
+    // 帶刺奶皮：殭屍碰到奶蛙就被彈開並受傷（傷害以主武器單發為準）
+    thorns: { damageMul: 0.8, damageMulPerLevel: 0.35, knockback: 0.9, cooldown: 0.5 },
+    // 衝撞：奔跑時撞到殭屍把牠撞飛並造成傷害，撞到的那一下不會被咬
+    ram: { damageMul: 1.2, damageMulPerLevel: 0.4, knockback: 1.6, knockbackPerLevel: 0.2, cooldown: 0.6 },
+    // 背水一戰：血越少，奶蛙的奶泡傷害越高（滿血 +0%，接近 0 血時 +maxBonus）
+    lastStand: { maxBonus: 0.6, maxBonusPerLevel: 0.3 },
+  },
+
   // 補給品：血量（愛心）與能量（閃電），卡通渲染（3 渲 2）
   pickup: {
     max: 32, // 愛心＋閃電的場上上限（奶糖另外算，見 candy.max）
@@ -545,6 +590,8 @@ export const CONFIG = {
       ricochet: 65,
       death: 52,
       orbitHit: 68,
+      chainZap: 90,
+      ram: 120,
       lifesteal: 260,
       step: 140,
       zombieGroan: 1100,

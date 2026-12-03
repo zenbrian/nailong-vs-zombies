@@ -18,10 +18,11 @@ export const SPRITE = {
   DROP: 5, // 液滴 / 血點（白色，可染色）
   RING: 6, // 衝擊環（白色，可染色）
   SPARKLE: 7, // 閃光（白色，可染色）：撿補給
+  BOLT: 8, // 發光細線（白色，可染色）：連鎖閃電，沿方向拉長
 } as const;
 
 const COLS = 4;
-const ROWS = 2;
+const ROWS = 3;
 const CELL = 128;
 const INK = 'rgba(20, 12, 16, 0.85)';
 const LW = 4; // 細描邊：保留一點 2D 手繪感，但不卡通
@@ -222,6 +223,19 @@ export function spriteAtlas(): THREE.CanvasTexture {
     g.closePath();
     g.fillStyle = '#ffffff';
     g.fill();
+  });
+
+  // 8 發光細線：整格寬的橫條，中間白熱、上下柔和淡出（拉長後當閃電的一節）
+  cell(SPRITE.BOLT, (cx, cy) => {
+    const grad = g.createLinearGradient(0, cy - 64, 0, cy + 64);
+    grad.addColorStop(0, 'rgba(255,255,255,0)');
+    grad.addColorStop(0.3, 'rgba(255,255,255,0.35)');
+    grad.addColorStop(0.45, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.55, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.7, 'rgba(255,255,255,0.35)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(cx - 64, cy - 64, 128, 128);
   });
 
   atlas = new THREE.CanvasTexture(canvas);

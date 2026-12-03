@@ -3,6 +3,9 @@ import type { Player } from '../entities/Player';
 import type { MilkShot } from '../weapons/MilkShot';
 import type { OrbitShield } from '../weapons/OrbitShield';
 import type { Shockwave } from '../weapons/Shockwave';
+import type { ChainLightning } from '../weapons/ChainLightning';
+import type { MilkPuddle } from '../weapons/MilkPuddle';
+import type { EnemySystem } from '../entities/EnemySystem';
 import type { Specials } from './Specials';
 
 export type AbilityId =
@@ -17,24 +20,54 @@ export type AbilityId =
   | 'regen'
   | 'runCost'
   | 'speed'
-  | 'pickup';
+  | 'pickup'
+  | 'chain'
+  | 'puddle'
+  | 'ice'
+  | 'crit'
+  | 'thorns'
+  | 'ram'
+  | 'lastStand';
 
 export type AbilityLevels = Record<AbilityId, number>;
 
 /** 「大胃王」每級增加的擊殺經驗比例 */
 const XP_BONUS_PER_LEVEL = 0.15;
 
+/** 奶泡命中時的額外效果（冰奶、暴擊、背水一戰）；Game 在子彈判定時讀 */
+export interface CombatMods {
+  /** 冰奶：命中讓殭屍變慢多少（0 = 沒有）、持續秒數 */
+  iceSlow: number;
+  iceTime: number;
+  /** 暴擊：機率、倍率 */
+  critChance: number;
+  critMul: number;
+  /** 背水一戰：血快沒時最多加多少傷害（0 = 沒有） */
+  lastStand: number;
+}
+
+export function createCombatMods(): CombatMods {
+  return { iceSlow: 0, iceTime: 0, critChance: 0, critMul: 1, lastStand: 0 };
+}
+
 export interface StatTargets {
   player: Player;
   milkShot: MilkShot;
   orbit: OrbitShield;
   shockwave: Shockwave;
+  chain: ChainLightning;
+  puddle: MilkPuddle;
+  mods: CombatMods;
+  /** 殭屍碰到奶蛙時的反擊（帶刺奶皮、衝撞），就是 EnemySystem.contact */
+  contact: EnemySystem['contact'];
 }
+
+const pctOf = (v: number): string => `${Math.round(v * 100)}%`;
 
 export interface AbilityDef {
   id: AbilityId;
   name: string;
-  category: '攻擊' | '血量' | '能量' | '移動' | '經驗';
+  category: '攻擊' | '血量' | '能量' | '移動' | '經驗' | '防禦' | '控場';
   icon: string;
   /** 升到 nextLevel 時的效果說明 */
   describe(nextLevel: number): string;
@@ -91,6 +124,75 @@ export const ABILITIES: readonly AbilityDef[] = [
     icon: '🧲',
     describe: () => `擊殺經驗 +${Math.round(XP_BONUS_PER_LEVEL * 100)}%、補給品拾取範圍 +30%`,
   },
+  {
+    id: 'chain',
+    name: '連鎖閃電',
+    category: '攻擊',
+    icon: '⚡',
+    describe: (lv) =>
+      lv === 1
+        ? `每 ${CONFIG.chainLightning.cooldown} 秒電最近的殭屍，再連跳到附近共 ${CONFIG.chainLightning.jumps} 隻`
+        : '多跳 1 隻、傷害 +15%、冷卻 -10%',
+  },
+  {
+    id: 'puddle',
+    name: '奶漬',
+    category: '控場',
+    icon: '🥛',
+    describe: (lv) => {
+      const c = CONFIG.milkPuddle;
+      return lv === 1
+        ? `奔跑時在身後留下牛奶，殭屍踩到移動速度 -${pctOf(c.slow)}`
+        : `奶漬變大、多留 ${c.lifePerLevel} 秒，減速再 +${pctOf(c.slowPerLevel)}`;
+    },
+  },
+  {
+    id: 'ice',
+    name: '冰奶',
+    category: '控場',
+    icon: '🧊',
+    describe: (lv) => {
+      const c = CONFIG.cardMods.ice;
+      return lv === 1 ? `奶泡命中讓殭屍移動速度 -${pctOf(c.slow)}，持續 ${c.time} 秒` : `減速再 +${pctOf(c.slowPerLevel)}`;
+    },
+  },
+  {
+    id: 'crit',
+    name: '暴擊',
+    category: '攻擊',
+    icon: '🎲',
+    describe: (lv) => {
+      const c = CONFIG.cardMods.crit;
+      return lv === 1
+        ? `奶泡有 ${pctOf(c.chance)} 機率造成 ×${c.mul} 傷害`
+        : `暴擊機率 +${pctOf(c.chancePerLevel)}、暴擊倍率 +${c.mulPerLevel}`;
+    },
+  },
+  {
+    id: 'thorns',
+    name: '帶刺奶皮',
+    category: '防禦',
+    icon: '🌵',
+    describe: (lv) => (lv === 1 ? '殭屍碰到你會被彈開並受傷' : '反彈傷害 +35%'),
+  },
+  {
+    id: 'ram',
+    name: '衝撞',
+    category: '移動',
+    icon: '🏃',
+    describe: (lv) => (lv === 1 ? '奔跑時撞到殭屍會把牠撞飛並造成傷害，撞到的那下不會被咬' : '衝撞傷害 +40%、撞得更遠'),
+  },
+  {
+    id: 'lastStand',
+    name: '背水一戰',
+    category: '攻擊',
+    icon: '🔥',
+    describe: (lv) => {
+      const c = CONFIG.cardMods.lastStand;
+      const bonus = c.maxBonus + c.maxBonusPerLevel * (lv - 1);
+      return `血越少奶泡傷害越高（快沒血時最多 +${pctOf(bonus)}）`;
+    },
+  },
 ];
 
 export function createLevels(): AbilityLevels {
@@ -131,6 +233,38 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): 
   t.shockwave.stats.cooldown = sw.cooldown * Math.pow(0.9, Math.max(0, L.shock - 1));
   t.shockwave.stats.radius = sw.radius * (1 + 0.15 * Math.max(0, L.shock - 1));
   t.shockwave.stats.damage = sw.damage;
+
+  const up = (lv: number): number => Math.max(0, lv - 1); // 第 2 級起的加成次數
+  const cl = CONFIG.chainLightning;
+  t.chain.stats.level = L.chain;
+  t.chain.stats.cooldown = cl.cooldown * Math.pow(0.9, up(L.chain));
+  t.chain.stats.jumps = cl.jumps + up(L.chain);
+  t.chain.stats.damage = cl.damage * (1 + 0.15 * up(L.chain));
+
+  const mp = CONFIG.milkPuddle;
+  t.puddle.stats.level = L.puddle;
+  t.puddle.stats.life = mp.life + mp.lifePerLevel * up(L.puddle);
+  t.puddle.stats.radius = mp.radius * (1 + mp.radiusPerLevel * up(L.puddle));
+  t.puddle.stats.slow = Math.min(mp.maxSlow, mp.slow + mp.slowPerLevel * up(L.puddle));
+
+  // 奶泡命中效果
+  const cm = CONFIG.cardMods;
+  const m = t.mods;
+  m.iceSlow = L.ice > 0 ? Math.min(mp.maxSlow, cm.ice.slow + cm.ice.slowPerLevel * up(L.ice)) : 0;
+  m.iceTime = cm.ice.time;
+  m.critChance = L.crit > 0 ? cm.crit.chance + cm.crit.chancePerLevel * up(L.crit) : 0;
+  m.critMul = cm.crit.mul + cm.crit.mulPerLevel * up(L.crit);
+  m.lastStand = L.lastStand > 0 ? cm.lastStand.maxBonus + cm.lastStand.maxBonusPerLevel * up(L.lastStand) : 0;
+
+  // 帶刺奶皮／衝撞：傷害以主武器單發（含角色倍率、奶泡增量，不含金卡紅卡）為準，跟著成長
+  const baseShot = ms.damage * mul.damage * (1 + 0.25 * L.dmg);
+  const ct = t.contact;
+  ct.thorns = L.thorns > 0 ? baseShot * (cm.thorns.damageMul + cm.thorns.damageMulPerLevel * up(L.thorns)) : 0;
+  ct.thornsKb = cm.thorns.knockback;
+  ct.thornsCd = cm.thorns.cooldown;
+  ct.ram = L.ram > 0 ? baseShot * (cm.ram.damageMul + cm.ram.damageMulPerLevel * up(L.ram)) : 0;
+  ct.ramKb = cm.ram.knockback + cm.ram.knockbackPerLevel * up(L.ram);
+  ct.ramCd = cm.ram.cooldown;
 
   const p = t.player;
   const pc = CONFIG.player;
