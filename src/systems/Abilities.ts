@@ -106,9 +106,10 @@ export function createLevels(): AbilityLevels {
 export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): void {
   const su = CONFIG.specialUpgrades;
   const ms = CONFIG.milkShot;
+  const mul = t.player.character.multipliers;
   const s = t.milkShot.stats;
-  // 順序：基礎值 → 普通卡等級 → 金卡倍率 → 紅卡倍率
-  s.damage = ms.damage * (1 + 0.25 * L.dmg);
+  // 順序：基礎值 × 角色倍率 → 普通卡等級 → 金卡倍率 → 紅卡倍率
+  s.damage = ms.damage * mul.damage * (1 + 0.25 * L.dmg);
   s.interval = ms.interval / (1 + 0.15 * L.rate);
   if (fx.has('sniper')) {
     s.damage *= su.sniper.damageMul;
@@ -134,15 +135,15 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): 
   const p = t.player;
   const pc = CONFIG.player;
   const ec = CONFIG.energy;
-  p.maxHp = pc.maxHp + 20 * L.hp;
+  p.maxHp = Math.round(pc.maxHp * mul.hp) + 20 * L.hp;
   p.hp = Math.min(p.hp, p.maxHp);
-  p.maxEnergy = pc.maxEnergy + 20 * L.maxEn;
+  p.maxEnergy = Math.round(pc.maxEnergy * mul.energy) + 20 * L.maxEn;
   p.energy = Math.min(p.energy, p.maxEnergy);
   p.stats.regenWalkPerSec = ec.regenWalkPerSec * (1 + 0.2 * L.regen);
   p.stats.regenIdlePerSec = ec.regenIdlePerSec * (1 + 0.2 * L.regen);
   p.stats.runCostPerSec = ec.runCostPerSec * (1 - 0.12 * L.runCost);
-  p.stats.walkSpeed = pc.walkSpeed * (1 + 0.08 * L.speed);
-  p.stats.runSpeed = pc.runSpeed * (1 + 0.08 * L.speed);
+  p.stats.walkSpeed = pc.walkSpeed * mul.speed * (1 + 0.08 * L.speed);
+  p.stats.runSpeed = pc.runSpeed * mul.speed * (1 + 0.08 * L.speed);
   p.stats.pickupRange = CONFIG.pickup.pickupRange * (1 + 0.3 * L.pickup);
   p.stats.xpMul = 1 + XP_BONUS_PER_LEVEL * L.pickup;
   // 腎上腺素：奔跑不耗能量、減傷

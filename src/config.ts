@@ -46,7 +46,7 @@ export const CONFIG = {
     strideLength: 1.3, // 走路一個循環前進的距離：越大腳步越慢
     runStrideLength: 1.95, // 跑步一個循環前進的距離（比走路跨步大，避免奔跑時手腳狂甩）
     lowHpRatio: 0.3, // 血量低於這個比例，畫面邊緣持續泛紅
-    armRestDown: 0.68, // 手臂往下放的角度（弧度）：模型原本兩手張開，放下來才自然；放太低會貼到肚子
+    armRestDown: 0.6, // 手臂往下放的角度（弧度）：模型原本兩手張開，放下來才自然；放太低會貼到肚子
   },
 
   energy: {
@@ -200,7 +200,7 @@ export const CONFIG = {
       { level: 10, chance: 0.08 },
       { level: 20, chance: 0.1 }, // 最高 10%
     ],
-    goldOwnedMul: 0.5, // 已經有金卡後，之後出現金卡的機率 ×0.5（有幾張都只減半一次）
+    goldOwnedMul: 0.5, // 每拿一張金卡，之後出現金卡的機率再 ×0.5（10% → 5% → 2.5%…）
     redChance: 0.4, // 沒出金卡時，出現紅卡的機率
     redMinLevel: 2,
     redDuration: 30, // 紅卡效果秒數

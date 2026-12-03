@@ -2,6 +2,8 @@ import './style.css';
 import { Game } from './core/Game';
 import { loadPlayerModel } from './entities/PlayerModel';
 import { loadZombieModels } from './entities/ZombieModels';
+import { getCharacter } from './systems/Characters';
+import { loadSave } from './systems/SaveData';
 import { loadBuildingModels } from './world/BuildingModels';
 import { loadVehicleModels } from './world/VehicleModels';
 
@@ -19,8 +21,9 @@ loading.innerHTML = '<div class="px-title big">LOADING</div><div class="ov-sub b
 document.body.appendChild(loading);
 
 async function boot(): Promise<void> {
+  const initChar = getCharacter(loadSave().selectedCharId);
   const [playerModel, zombieModels, vehicleModels, buildingModels] = await Promise.all([
-    loadPlayerModel(),
+    loadPlayerModel(initChar.modelUrl ?? undefined),
     loadZombieModels(),
     loadVehicleModels(),
     loadBuildingModels(),

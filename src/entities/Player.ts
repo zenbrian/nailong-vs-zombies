@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { clamp, damp, dampAngle } from '../core/math';
 import type { MoveIntent } from '../input/MoveIntent';
+import { CHARACTERS, type CharacterDef } from '../systems/Characters';
 import type { ChunkManager } from '../world/ChunkManager';
 import type { PlayerModel } from './PlayerModel';
 import { createPistol, MUZZLE_LOCAL, type Pistol } from '../world/pistol';
@@ -77,15 +78,19 @@ export class Player {
   private bobPhase = 0;
   private bobAmp = 0;
 
+  /** 目前選中的角色設定（決定基礎倍率與顯示名稱，為多角色預留） */
+  character: CharacterDef = CHARACTERS[0];
+
   // 骨架動畫（有模型時）
-  private readonly bones: Map<string, THREE.Bone> | null;
+  private modelRoot: THREE.Group | null = null;
+  private bones: Map<string, THREE.Bone> | null = null;
   private gaitPhase = 0; // 走路循環的相位，依實際移動距離前進
   private gaitWalk = 0; // 0~1：走路動作的混合比例
   private gaitRun = 0; // 0~1：奔跑動作的混合比例
   private idleTime = 0;
 
   // 手槍（有模型時）
-  private readonly pistol: Pistol | null = null;
+  private pistol: Pistol | null = null;
   private readonly gripLocal = new THREE.Vector3(); // 握把在右前臂骨頭座標系的位置
   private aimBlend = 0; // 0 = 槍垂在身側，1 = 舉槍瞄準
   private recoil = 0; // 後座力（開槍時 = 1，很快衰減）
@@ -101,7 +106,38 @@ export class Player {
     this.maxEnergy = c.maxEnergy;
     this.energy = c.maxEnergy;
 
+    this.setModel(model);
+
+    // 腳下的圓形陰影
+    const shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(c.size * 0.65, 20),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }),
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.02;
+    this.root.add(shadow);
+
+    this.root.add(this.body);
+    this.root.rotation.order = 'YXZ';
+    scene.add(this.root);
+  }
+
+  /** 切換角色 3D 模型（供日後多角色在主畫面動態替換） */
+  setModel(model: PlayerModel | null): void {
+    const c = CONFIG.player;
+    if (this.modelRoot) {
+      this.body.remove(this.modelRoot);
+      this.modelRoot = null;
+    } else {
+      this.body.clear();
+    }
+    if (this.pistol) {
+      this.root.remove(this.pistol.group);
+      this.pistol = null;
+    }
+
     if (model) {
+      this.modelRoot = model.root;
       this.body.add(model.root);
       this.bones = model.bones;
       // 右手拿手槍：位置每幀跟著右前臂骨頭算，朝向依「舉槍 / 垂下」另外決定
@@ -130,33 +166,27 @@ export class Player {
       nose.position.set(0, c.size * 0.62, c.size / 2 + 0.06);
       this.body.add(nose);
     }
+  }
 
-    // 腳下的圓形陰影
-    const shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(c.size * 0.65, 20),
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }),
-    );
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.02;
-    this.root.add(shadow);
-
-    this.root.add(this.body);
-    this.root.rotation.order = 'YXZ';
-    scene.add(this.root);
+  /** 主畫面展示站姿：微微轉向鏡頭右側，展現立體正面輪廓 */
+  setShowcasePose(): void {
+    this.reset();
+    this.yaw = 0.28;
   }
 
   /** 重來一局：位置、數值全部回到初始（能力數值由 recomputeStats 負責） */
   reset(): void {
     const c = CONFIG.player;
+    const mul = this.character.multipliers;
     this.x = this.z = this.prevX = this.prevZ = 0;
     this.renderX = this.renderZ = 0;
     this.yaw = 0;
     this.moveX = this.moveZ = 0;
     this.aiming = false;
-    this.maxHp = c.maxHp;
-    this.hp = c.maxHp;
-    this.maxEnergy = c.maxEnergy;
-    this.energy = c.maxEnergy;
+    this.maxHp = Math.round(c.maxHp * mul.hp);
+    this.hp = this.maxHp;
+    this.maxEnergy = Math.round(c.maxEnergy * mul.energy);
+    this.energy = this.maxEnergy;
     this.moving = this.running = this.exhausted = false;
     this.regenTimer = 0;
     this.invulnTimer = 0;

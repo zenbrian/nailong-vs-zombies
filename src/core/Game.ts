@@ -6,7 +6,7 @@ import { ParticleSystem } from '../entities/ParticleSystem';
 import { ProjectileSystem } from '../entities/ProjectileSystem';
 import { CHASE, EnemySystem, RUNNER, TANK, WANDER } from '../entities/EnemySystem';
 import { CANDY, ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
-import { clonePinkPlayerModel, type PlayerModel } from '../entities/PlayerModel';
+import { clonePinkPlayerModel, loadPlayerModel, type PlayerModel } from '../entities/PlayerModel';
 import { Buddy } from '../entities/Buddy';
 import { DogBuddy } from '../entities/DogBuddy';
 import { StarBuddy } from '../entities/StarBuddy';
@@ -16,8 +16,11 @@ import { OrbitShield } from '../weapons/OrbitShield';
 import { Shockwave } from '../weapons/Shockwave';
 import { Progression, type Choice } from '../systems/Progression';
 import { recomputeStats, type StatTargets } from '../systems/Abilities';
+import { getCharacter, type CharacterDef } from '../systems/Characters';
+import { loadSave, recordRunResult, saveSelectedCharacter, unlockCharacterWithCandy } from '../systems/SaveData';
 import { GOLD_SPECIALS } from '../systems/Specials';
 import { LevelUpModal } from '../ui/LevelUpModal';
+import { TitleScreen } from '../ui/TitleScreen';
 import { CameraRig } from '../world/CameraRig';
 import { ChunkManager } from '../world/ChunkManager';
 import type { BuildingModelSet } from '../world/BuildingModels';
@@ -33,46 +36,10 @@ import { createIntent } from '../input/MoveIntent';
 import { Hud } from '../ui/Hud';
 import { DebugPanel } from '../ui/DebugPanel';
 
-export type GameState = 'playing' | 'paused' | 'levelup' | 'gameover';
+export type GameState = 'menu' | 'playing' | 'paused' | 'levelup' | 'gameover';
 
-const BEST_KEY = 'nailong-vs-zombies.bestTime';
 /** 狂暴時的槍口火光顏色 */
 const BERSERK_MUZZLE = 0xff6a5a;
-/** 奶糖存款（遊戲貨幣，之後給商店用） */
-const CANDY_KEY = 'nailong-vs-zombies.candyBank';
-
-/** 最佳紀錄存在瀏覽器裡；無痕模式等情況存取失敗就當作沒有紀錄 */
-function loadBest(): number {
-  try {
-    return Number(localStorage.getItem(BEST_KEY)) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function saveBest(sec: number): void {
-  try {
-    localStorage.setItem(BEST_KEY, String(sec));
-  } catch {
-    // 存不了就算了
-  }
-}
-
-function loadCandyBank(): number {
-  try {
-    return Math.max(0, Math.floor(Number(localStorage.getItem(CANDY_KEY)) || 0));
-  } catch {
-    return 0;
-  }
-}
-
-function saveCandyBank(n: number): void {
-  try {
-    localStorage.setItem(CANDY_KEY, String(n));
-  } catch {
-    // 存不了就算了
-  }
-}
 
 function fmtTime(sec: number): string {
   const s = Math.floor(sec);
@@ -80,11 +47,13 @@ function fmtTime(sec: number): string {
 }
 
 export class Game {
-  state: GameState = 'playing';
+  state: GameState = 'menu';
   private time = 0;
   private kills = 0;
   /** 這一局撿到的奶糖 */
   private candies = 0;
+  private touchHintShown = false;
+  private readonly charModels = new Map<string, PlayerModel | null>();
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -137,7 +106,9 @@ export class Game {
   private readonly ndc = new THREE.Vector2();
   private readonly aimPoint = new THREE.Vector3();
 
+  private readonly touchLayer: HTMLElement;
   private readonly hud: Hud;
+  private readonly titleScreen: TitleScreen;
   private readonly debug: DebugPanel;
   private readonly pauseOverlay: HTMLElement;
   private readonly gameOverOverlay: HTMLElement;
@@ -176,10 +147,15 @@ export class Game {
     sun.position.set(6, 12, 4);
     this.scene.add(sun);
 
+    const save = loadSave();
+    const initChar = getCharacter(save.selectedCharId);
+    this.charModels.set(initChar.id, playerModel);
+
     const isDebug = new URLSearchParams(location.search).has('debug');
     this.rig = new CameraRig(window.innerWidth / window.innerHeight);
     this.chunks = new ChunkManager(this.scene, isDebug, vehicleModels, buildingModels);
     this.player = new Player(this.scene, playerModel);
+    this.player.character = initChar;
     // 金卡「奶粉！」的粉色夥伴：開局就建好（藏起來），選到卡時才出場，避免當下卡頓
     this.buddy = new Buddy(this.scene, playerModel ? clonePinkPlayerModel(playerModel) : null);
     // 金卡「奶狗！」的黃色小狗（近戰）
@@ -195,23 +171,51 @@ export class Game {
     this.hash = new SpatialHash(this.enemies.max);
     // Spawner 要在第一次 chunks.update 之前建立，才收得到開局周圍區塊的事件
     this.spawner = new Spawner(this.chunks, this.enemies, this.rig);
-    this.rig.snap(this.player.x, this.player.z);
     this.chunks.update(this.player.x, this.player.z);
+    // 主畫面階段先清空刷出的殭屍與補給，保留乾淨的暗夜街景舞台
+    this.enemies.reset();
+    this.pickups.reset();
+    this.spawner.reset();
+    this.player.setShowcasePose();
+    this.rig.snapMenu(this.player.x, this.player.z);
 
     // ── 輸入與 UI ──
     const touchLayer = document.createElement('div');
     touchLayer.id = 'touch-layer';
+    touchLayer.style.pointerEvents = 'none';
     root.appendChild(touchLayer);
+    this.touchLayer = touchLayer;
     this.moveStick = new Joystick(touchLayer, 'left');
     this.aimStick = new Joystick(touchLayer, 'right');
     this.mouse = new Mouse(touchLayer);
-    this.setupTouchHint(touchLayer);
 
     this.hud = new Hud(root);
-    this.hud.setSfxMuted(this.audio.sfxMuted);
-    this.hud.setBgmMuted(this.audio.bgmMuted);
-    this.hud.onToggleSfx = () => this.hud.setSfxMuted(this.audio.toggleSfxMute());
-    this.hud.onToggleBgm = () => this.hud.setBgmMuted(this.audio.toggleBgmMute());
+    this.hud.setVisible(false);
+    this.titleScreen = new TitleScreen(root, save);
+    const syncAudioUi = (): void => {
+      this.hud.setSfxMuted(this.audio.sfxMuted);
+      this.hud.setBgmMuted(this.audio.bgmMuted);
+      this.titleScreen.setAudioState(this.audio.sfxMuted, this.audio.bgmMuted);
+    };
+    syncAudioUi();
+    this.hud.onToggleSfx = () => {
+      this.audio.toggleSfxMute();
+      syncAudioUi();
+    };
+    this.hud.onToggleBgm = () => {
+      this.audio.toggleBgmMute();
+      syncAudioUi();
+    };
+    this.titleScreen.onToggleSfx = this.hud.onToggleSfx;
+    this.titleScreen.onToggleBgm = this.hud.onToggleBgm;
+    this.titleScreen.onSelectCharacter = (ch) => void this.applyCharacter(ch);
+    this.titleScreen.onUnlockCharacter = (ch) => {
+      const updated = unlockCharacterWithCandy(ch.id, ch.unlockCost);
+      if (updated) this.audio.cardPick('gold');
+      return updated;
+    };
+    this.titleScreen.onStart = (ch) => this.startRun(ch);
+    this.titleScreen.show(save);
     // 受傷特效：鏡頭震動（傷害越大晃越大，連續挨打會疊加）＋畫面四周暗紅一閃＋受傷音效
     this.player.onHurt = (amount) => {
       this.rig.addTrauma((CONFIG.camera.hurtTrauma * amount) / 10);
@@ -234,7 +238,9 @@ export class Game {
     this.gameOverOverlay = this.createOverlay('gameover-overlay', '');
     this.gameOverOverlay.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.gameOverOverlay.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).closest('.go-restart')) this.restart();
+      const el = e.target as HTMLElement;
+      if (el.closest('.go-restart')) this.restart();
+      else if (el.closest('.go-menu')) this.returnToMenu();
     });
     window.addEventListener('keydown', (e) => {
       if (this.state === 'gameover' && (e.code === 'Enter' || e.code === 'Space')) this.restart();
@@ -701,34 +707,117 @@ export class Game {
     this.releaseInputs();
     this.hud.setWaveWarning(false);
 
-    const best = loadBest();
-    const isNewBest = this.time > best;
-    if (isNewBest) saveBest(this.time);
-    const bank = loadCandyBank() + this.candies;
-    saveCandyBank(bank);
+    const res = recordRunResult(this.time, this.kills, this.candies);
+    const isNewRecord =
+      (res.isNewBestTime && res.prevBestTime > 0) || (res.isNewBestKills && res.prevBestKills > 0);
 
     this.audio.stopBgm(0.35);
-    this.audio.gameOver(isNewBest && best > 0);
+    this.audio.gameOver(isNewRecord);
 
     const lv = this.progression.level;
     this.gameOverOverlay.innerHTML =
       `<div class="px-title big">GAME OVER</div>` +
-      `<div class="ov-sub">奶蛙倒下了</div>` +
-      (isNewBest && best > 0 ? `<div class="go-best-new">★ NEW RECORD 新紀錄 ★</div>` : '') +
+      `<div class="ov-sub">${this.player.character.name}倒下了</div>` +
+      (isNewRecord ? `<div class="go-best-new">★ NEW RECORD 新紀錄 ★</div>` : '') +
       `<div class="go-stats px-box">` +
       `<div><span>存活</span><b>${fmtTime(this.time)}</b></div>` +
       `<div><span>等級</span><b>${lv}</b></div>` +
       `<div><span>擊殺</span><b>${this.kills}</b></div>` +
       `<div><span>奶糖</span><b>+${this.candies}</b></div>` +
       `</div>` +
-      `<div class="go-candy">奶糖存款 ${bank}</div>` +
-      `<div class="go-best">BEST ${fmtTime(Math.max(best, this.time))}</div>` +
-      `<button type="button" class="go-restart px-btn">▶ 再來一局</button>`;
+      `<div class="go-candy">奶糖存款 ${res.save.candyBank}</div>` +
+      `<div class="go-best">BEST ${fmtTime(res.save.bestTime)}　MAX ☠ ${res.save.bestKills}</div>` +
+      `<div class="go-actions">` +
+      `<button type="button" class="go-menu px-btn secondary">回主畫面</button>` +
+      `<button type="button" class="go-restart px-btn">▶ 再來一局</button>` +
+      `</div>`;
     this.gameOverOverlay.classList.add('visible');
+  }
+
+  /** 切換主畫面預覽的角色並動態載入快取模型（為多角色擴充預留） */
+  private async applyCharacter(ch: CharacterDef): Promise<void> {
+    this.player.character = ch;
+    saveSelectedCharacter(ch.id);
+    if (!ch.modelUrl) return;
+    let model = this.charModels.get(ch.id);
+    if (model === undefined) {
+      model = await loadPlayerModel(ch.modelUrl);
+      this.charModels.set(ch.id, model);
+    }
+    if (this.player.character.id === ch.id) {
+      this.player.setModel(model);
+      if (this.state === 'menu') this.player.setShowcasePose();
+    }
+  }
+
+  /** 從主畫面按「開始遊戲」：鏡頭平滑拉遠到 55° 俯視、顯示 HUD 並開始刷怪 */
+  startRun(ch?: CharacterDef): void {
+    if (this.state !== 'menu') return;
+    if (ch) {
+      this.player.character = ch;
+      saveSelectedCharacter(ch.id);
+    }
+    this.audio.unlock();
+    this.titleScreen.hide();
+    this.hud.setVisible(true);
+    this.touchLayer.style.pointerEvents = '';
+    if (!this.touchHintShown) {
+      this.touchHintShown = true;
+      this.setupTouchHint(this.touchLayer);
+    }
+    this.resetRunState(false); // 保留現有路口場景，讓鏡頭直接從主畫面特寫流暢拉遠開打
+    this.rig.setMenuMode(false);
+    this.state = 'playing';
+  }
+
+  /** 從結算畫面回到主畫面：顯示最新永久奶糖存款與最佳紀錄，切回 3D 特寫舞台 */
+  returnToMenu(): void {
+    this.releaseInputs();
+    this.audio.stopBgm(0.3);
+    this.levelUpModal.hide();
+    this.gameOverOverlay.classList.remove('visible');
+    this.pauseOverlay.classList.remove('visible');
+    this.hud.setWaveWarning(false);
+    this.hud.setVisible(false);
+    this.touchLayer.style.pointerEvents = 'none';
+
+    this.time = 0;
+    this.kills = 0;
+    this.candies = 0;
+    this.enemies.reset();
+    this.projectiles.reset();
+    this.pickups.reset();
+    this.particles.reset();
+    this.buddy.reset();
+    this.dog.reset();
+    this.star.reset();
+    this.milkShot.reset();
+    this.shockwave.reset();
+    this.progression.reset();
+    this.spawner.reset();
+    this.chunks.reset();
+    this.player.setShowcasePose();
+    this.chunks.update(0, 0);
+    // 清掉重載新地圖時剛觸發的開局刷怪，保持主畫面舞台乾淨
+    this.enemies.reset();
+    this.pickups.reset();
+    this.spawner.reset();
+    this.rig.snapMenu(0, 0);
+    this.titleScreen.show(loadSave());
+    this.state = 'menu';
   }
 
   /** 重來一局：所有系統回到初始狀態，不重新載入頁面 */
   restart(): void {
+    this.titleScreen.hide();
+    this.hud.setVisible(true);
+    this.touchLayer.style.pointerEvents = '';
+    this.resetRunState(true);
+    this.rig.snap(this.player.x, this.player.z);
+    this.state = 'playing';
+  }
+
+  private resetRunState(freshMap: boolean): void {
     this.time = 0;
     this.kills = 0;
     this.candies = 0;
@@ -750,11 +839,20 @@ export class Game {
     this.shockwave.reset();
     this.progression.reset();
     recomputeStats(this.progression.levels, this.statTargets, this.progression.specials);
+    this.player.hp = this.player.maxHp;
+    this.player.energy = this.player.maxEnergy;
     this.applySpecialVisuals();
     this.spawner.reset();
-    this.chunks.reset();
-    this.rig.snap(this.player.x, this.player.z);
-    this.chunks.update(this.player.x, this.player.z); // 重新載入開局區塊 → 觸發開局刷怪
+    if (freshMap) {
+      this.chunks.reset();
+      this.chunks.update(this.player.x, this.player.z); // 重新載入開局區塊 → 觸發開局刷怪
+    } else {
+      // 主畫面直接開打：沿用眼前已經看過的路口 seed，僅重新觸發開局周圍刷怪與補給
+      const cx0 = this.chunks.currentCx;
+      const cz0 = this.chunks.currentCz;
+      this.chunks.retriggerActiveChunks();
+      if (Number.isNaN(cx0) || Number.isNaN(cz0)) this.chunks.update(0, 0);
+    }
     this.levelUpModal.hide();
     this.gameOverOverlay.classList.remove('visible');
     this.pauseOverlay.classList.remove('visible');
@@ -763,17 +861,17 @@ export class Game {
     this.audio.setBgmDuck(false);
     this.audio.playBgm(0.4, true);
     this.audio.restart();
-    this.state = 'playing';
   }
 
   // ── 每幀渲染 ──
   private render = (alpha: number, frameDt: number): void => {
     const p = this.player;
     const playing = this.state === 'playing' && !this.portraitMq.matches;
+    const inMenu = this.state === 'menu' && !this.portraitMq.matches;
     const a = playing ? alpha : 1;
     const dt = playing ? frameDt : 0;
 
-    p.render(a, dt);
+    p.render(a, playing || inMenu ? frameDt : 0);
     this.buddy.render(a, dt);
     this.dog.render(a, dt);
     this.star.render(a, dt);

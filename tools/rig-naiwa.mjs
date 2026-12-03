@@ -96,7 +96,7 @@ if (Number.isNaN(gapStart[tipSlice])) throw new Error('手尖那一層找不到�
 const continues = (a, b) =>
   !Number.isNaN(gapStart[b]) &&
   Math.abs(gapStart[b] - gapStart[a]) < H * 0.05 &&
-  Math.abs(gapEnd[b] - gapEnd[a]) < H * 0.05;
+  Math.abs(gapEnd[b] - gapEnd[a]) < H * 0.22;
 let armpitSlice = tipSlice;
 while (armpitSlice + 1 < nSlices && continues(armpitSlice, armpitSlice + 1)) armpitSlice++;
 let handBottomSlice = tipSlice;
@@ -188,8 +188,8 @@ const kneeX = kneeVerts.length ? mean(kneeVerts.map(X)) : legX;
 // 軀幹：spine 從腰部中段出發一路涵蓋腋下與胸腔，避免腋下直接撞到 hips
 const spineY = crotchY + (armpitY - crotchY) * 0.48;
 const neckY = armpitY + (yMax - armpitY) * 0.38;
-// 肩關節：腋下往上一段、往身體內縮一點（A 字站姿下，手臂上緣接身體的位置比腋下高不少）
-const shoulder = [torsoEdgeX - H * 0.035, armpitY + H * 0.14, armZ];
+// 肩關節：擺在軀幹外緣與手臂根部交界、高度貼近手臂根部中軸，手臂下垂時才不會把腋下與腹側捲進肚子裡
+const shoulder = [torsoEdgeX + H * 0.03, armpitY + H * 0.075, armZ];
 const wrist = shoulder.map((v, k) => v + (handTip[k] - v) * 0.8);
 const elbow = shoulder.map((v, k) => (v + wrist[k]) / 2);
 
@@ -224,6 +224,8 @@ const softEps = (H * 0.032) ** 2;
 const rawW = new Float32Array(numGroups * numBones);
 const groupSeen = new Uint8Array(numGroups);
 const groupX = new Float32Array(numGroups);
+/** 腋下以下的軀幹／腹側頂點：禁止滲入手臂權重，避免手臂下垂時肚子兩側跟著往內凹陷 */
+const groupLockTorso = new Uint8Array(numGroups);
 
 for (let i = 0; i < n; i++) {
   const g = groupOf[i];
@@ -244,14 +246,20 @@ for (let i = 0; i < n; i++) {
       cand = [`thigh_${side}`, `shin_${side}`, 'hips'];
     }
   } else {
-    const shoulderCap = p[1] >= armpitY - band && p[1] < shoulder[1] + H * 0.06 && ax > torsoEdgeX * 0.92;
-    if (isArm(p[0], p[1]) || shoulderCap) {
+    const onArm = isArm(p[0], p[1]);
+    const shoulderCap = p[1] >= armpitY + H * 0.015 && p[1] < shoulder[1] + H * 0.08 && ax > torsoEdgeX * 0.96;
+    if (onArm || shoulderCap) {
       cand = [`upperArm_${side}`, `lowerArm_${side}`];
-      if (ax < torsoEdgeX + H * 0.08 && p[1] >= armpitY - band) cand.push('spine');
+      // 腋下根部與內側過度帶混合 spine，讓下垂時平順貼合而不會向內折疊穿模
+      if (ax < torsoEdgeX + H * 0.1 && p[1] >= armpitY - band * 0.5) cand.push('spine');
     } else {
       cand = ['hips', 'spine', 'head'];
       if (p[1] < crotchY + H * 0.08) cand.push(`thigh_${side}`);
-      if (p[1] > armpitY - H * 0.04 && ax > torsoEdgeX - H * 0.08) cand.push(`upperArm_${side}`);
+      if (p[1] < armpitY + band * 0.5) {
+        groupLockTorso[g] = 1;
+      } else if (p[1] > armpitY + H * 0.02 && ax > torsoEdgeX - H * 0.03) {
+        cand.push(`upperArm_${side}`);
+      }
     }
   }
   let sum = 0;
@@ -264,7 +272,7 @@ for (let i = 0; i < n; i++) {
   for (let b = 0; b < numBones; b++) rawW[base + b] /= sum || 1;
 }
 
-// 建立焊接頂點群組的鄰接表並做多輪 Laplacian 平滑（跨 UV 接縫保持一致、不跨左右側）
+// 建立焊接頂點群組的鄰接表並做多輪 Laplacian 平滑（跨 UV 接縫保持一致、不跨左右側、手臂權重不滲入腹側）
 const adj = Array.from({ length: numGroups }, () => new Set());
 for (let t = 0; t < idx.length; t += 3) {
   const ga = groupOf[idx[t]], gb = groupOf[idx[t + 1]], gc = groupOf[idx[t + 2]];
@@ -273,10 +281,11 @@ for (let t = 0; t < idx.length; t += 3) {
   if (gc !== ga) { adj[gc].add(ga); adj[ga].add(gc); }
 }
 const sideOfBone = names.map((nm) => (nm.endsWith('_L') ? 1 : nm.endsWith('_R') ? -1 : 0));
+const isArmBone = names.map((nm) => nm.startsWith('upperArm_') || nm.startsWith('lowerArm_'));
 
 let curW = rawW;
 let nextW = new Float32Array(numGroups * numBones);
-const SMOOTH_ITERS = 10;
+const SMOOTH_ITERS = 6;
 for (let iter = 0; iter < SMOOTH_ITERS; iter++) {
   for (let g = 0; g < numGroups; g++) {
     const base = g * numBones;
@@ -286,12 +295,13 @@ for (let iter = 0; iter < SMOOTH_ITERS; iter++) {
       continue;
     }
     const gx = groupX[g];
+    const lockTorso = groupLockTorso[g] === 1;
     const invN = 1 / nbrs.size;
     let sum = 0;
     for (let b = 0; b < numBones; b++) {
-      // 防止左骨滲到右側或右骨滲到左側（中線 0.015 內仍允許平順過渡）
+      // 防止左骨滲到右側或右骨滲到左側（中線 0.015 內仍允許平順過渡），且手臂權重絕不滲入腋下以下腹側
       const sb = sideOfBone[b];
-      if ((sb === 1 && gx < -0.015) || (sb === -1 && gx > 0.015)) {
+      if ((sb === 1 && gx < -0.015) || (sb === -1 && gx > 0.015) || (lockTorso && isArmBone[b])) {
         nextW[base + b] = 0;
         continue;
       }

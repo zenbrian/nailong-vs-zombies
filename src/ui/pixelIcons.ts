@@ -76,10 +76,32 @@ function candySvg(rows: readonly string[], palette: Readonly<Record<string, numb
   return `<svg class="px-icon candy" viewBox="0 0 ${rows[0].length} ${rows.length}" shape-rendering="crispEdges" aria-hidden="true">${rects}</svg>`;
 }
 
+const TROPHY = [
+  'XXXXXXX',
+  'X.XXX.X',
+  'X.XXX.X',
+  '.XXXXX.',
+  '..XXX..',
+  '...X...',
+  '.XXXXX.',
+];
+
+const LOCK = [
+  '..XXX..',
+  '.X...X.',
+  '.X...X.',
+  'XXXXXXX',
+  'XXX.XXX',
+  'XXX.XXX',
+  'XXXXXXX',
+];
+
 export const ICON_CANDY = candySvg(CANDY_PIXELS, CONFIG.candy.palette);
 export const ICON_HEART = pixelSvg(HEART, '#ff4f8b', 'heart');
 export const ICON_BOLT = pixelSvg(BOLT, '#ffd23f', 'bolt');
 export const ICON_SKULL = pixelSvg(SKULL, '#f3e8ff', 'skull');
+export const ICON_TROPHY = pixelSvg(TROPHY, '#ffd23f', 'trophy');
+export const ICON_LOCK = pixelSvg(LOCK, '#9c8ea8', 'lock');
 export const ICON_SOUND_ON = pixelSvg(SOUND_ON, '#3ff2e0', 'sound');
 export const ICON_SOUND_OFF = pixelSvg(SOUND_OFF, '#9c8ea8', 'sound');
 export const ICON_MUSIC_ON = pixelSvg(MUSIC_ON, '#ff4fd8', 'music');

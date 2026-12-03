@@ -14,6 +14,7 @@ import { ALL_SPECIALS, type RedId, type Specials } from '../systems/Specials';
 
 /** HTML 疊加層 HUD。只在數值變化時更新 DOM，避免每幀重排。 */
 export class Hud {
+  private readonly hudEl: HTMLElement;
   private readonly hpFill: HTMLElement;
   private readonly hpTrail: HTMLElement;
   private readonly hpCur: HTMLElement;
@@ -53,6 +54,11 @@ export class Hud {
   private readonly hurtEl: HTMLElement;
   private readonly lowHpEl: HTMLElement;
   private lowHpShown = false;
+
+  /** 主畫面期間隱藏遊戲中 HUD */
+  setVisible(on: boolean): void {
+    this.hudEl.style.display = on ? '' : 'none';
+  }
 
   /** 受傷：畫面四周閃一下暗紅色再淡出。strength 0~1（傷越重越紅） */
   hurtFlash(strength: number): void {
@@ -195,6 +201,7 @@ export class Hud {
       <div id="adrenaline-fx"><div class="adr-pulse"></div><div class="adr-lines"></div><div class="adr-rush"></div></div>
       <div id="hurt-flash"></div>`,
     );
+    this.hudEl = root.querySelector<HTMLElement>('#hud')!;
     this.hurtEl = root.querySelector<HTMLElement>('#hurt-flash')!;
     this.lowHpEl = root.querySelector<HTMLElement>('#lowhp-vignette')!;
     this.waveEl = root.querySelector<HTMLElement>('#wave-warning')!;

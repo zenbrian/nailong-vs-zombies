@@ -301,6 +301,13 @@ export class ChunkManager {
     this.listeners.push(fn);
   }
 
+  /** 主畫面按開始時，對已載入的周圍區塊補發一次事件（觸發開局刷怪與補給，同時保留眼前路口畫面） */
+  retriggerActiveChunks(): void {
+    for (const c of this.active.values()) {
+      for (const fn of this.listeners) fn(c.cx, c.cz, c.templateId);
+    }
+  }
+
   get activeCount(): number {
     return this.active.size;
   }
@@ -615,7 +622,9 @@ export class ChunkManager {
       for (const box of tpl.boxes) {
         const [rx, rz] = rotateLocalXZ(box.x, box.z, c.rotation);
         if (box.role === 'obstacle') {
-          const rv = resolveObstacleVehicle(box, c.hash, obsIdx++);
+          const oi = obsIdx++;
+          if (skipOriginObstacle(c.cx, c.cz, rx, rz)) continue;
+          const rv = resolveObstacleVehicle(box, c.hash, oi);
           // 除錯灰模 / 無模型備案方塊（與碰撞箱完全一致）
           d.rotation.set(0, 0, 0);
           d.position.set(wx + rx, rv.h * 0.5, wz + rz);
@@ -758,6 +767,11 @@ export class ChunkManager {
 
 const byDist = (p: { d: number }, q: { d: number }): number => p.d - q.d;
 
+/** 開局 (0,0) 南半邊（鏡頭與主角之間）不擺放廢棄車輛，避免主畫面特寫鏡頭被貨車或轎車擋住角色 */
+function skipOriginObstacle(cx: number, cz: number, rx: number, rz: number): boolean {
+  return cx === 0 && cz === 0 && rz > 0 && Math.abs(rx) < 9;
+}
+
 /** 把模板的本地實心長方體轉為世界空間 AABB（90° 旋轉只需對調寬深；廢車依雜湊取得實際尺寸） */
 function buildSolids(
   cx: number,
@@ -774,14 +788,16 @@ function buildSolids(
   let obsIdx = 0;
   for (const box of ROAD_TEMPLATES[templateId].boxes) {
     if (!box.solid) continue;
+    const [rx, rz] = rotateLocalXZ(box.x, box.z, rotation);
     let w = box.w;
     let d = box.d;
     if (box.role === 'obstacle') {
-      const rv = resolveObstacleVehicle(box, cellHash, obsIdx++);
+      const oi = obsIdx++;
+      if (skipOriginObstacle(cx, cz, rx, rz)) continue;
+      const rv = resolveObstacleVehicle(box, cellHash, oi);
       w = rv.w;
       d = rv.d;
     }
-    const [rx, rz] = rotateLocalXZ(box.x, box.z, rotation);
     const hw = (swap ? d : w) * 0.5;
     const hd = (swap ? w : d) * 0.5;
     out.push({ minX: wx + rx - hw, maxX: wx + rx + hw, minZ: wz + rz - hd, maxZ: wz + rz + hd });

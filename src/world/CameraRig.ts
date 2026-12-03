@@ -7,8 +7,13 @@ export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
   private readonly baseOffY: number;
   private readonly baseOffZ: number;
+  private zoomMult = 1;
   private offY: number;
   private offZ: number;
+  private lookY = 0;
+  private lookOffX = 0;
+  private menuMode = false;
+  private menuTime = 0;
   private tx = 0;
   private tz = 0;
   private leadX = 0;
@@ -31,6 +36,7 @@ export class CameraRig {
 
   /** 除錯用：把鏡頭拉遠 mult 倍 */
   setZoom(mult: number): void {
+    this.zoomMult = mult;
     this.offY = this.baseOffY * mult;
     this.offZ = this.baseOffZ * mult;
     this.camera.far = 200 * mult;
@@ -44,12 +50,43 @@ export class CameraRig {
   }
 
   snap(x: number, z: number): void {
+    this.menuMode = false;
     this.tx = x;
     this.tz = z;
     this.leadX = 0;
     this.leadZ = 0;
+    this.offY = this.baseOffY * this.zoomMult;
+    this.offZ = this.baseOffZ * this.zoomMult;
+    this.lookY = 0;
+    this.lookOffX = 0;
     this.trauma = 0;
     this.apply();
+  }
+
+  /** 主畫面特寫展示視角：拉近壓低角度，把角色擺在畫面偏左、右半部留給角色卡與開始鈕 */
+  snapMenu(x: number, z: number): void {
+    this.menuMode = true;
+    this.menuTime = 0;
+    this.tx = x;
+    this.tz = z;
+    this.leadX = 0;
+    this.leadZ = 0;
+    this.offY = 2.85;
+    this.offZ = 5.6;
+    this.lookY = 0.88;
+    this.lookOffX = 1.15;
+    this.trauma = 0;
+    this.apply();
+  }
+
+  /** 切換主畫面特寫 ↔ 戰鬥 55° 俯視（按開始遊戲時鏡頭會平滑拉遠） */
+  setMenuMode(on: boolean): void {
+    this.menuMode = on;
+    if (on) {
+      this.trauma = 0;
+      this.leadX = 0;
+      this.leadZ = 0;
+    }
   }
 
   /** 加一點震動（0~1，會累加，上限 1） */
@@ -59,11 +96,26 @@ export class CameraRig {
 
   update(px: number, pz: number, moveX: number, moveZ: number, running: boolean, frameDt: number): void {
     const c = CONFIG.camera;
+    if (this.menuMode) {
+      this.menuTime += frameDt;
+      this.tx = damp(this.tx, px, 6, frameDt);
+      this.tz = damp(this.tz, pz, 6, frameDt);
+      this.offY = damp(this.offY, 2.85, 6, frameDt);
+      this.offZ = damp(this.offZ, 5.6, 6, frameDt);
+      this.lookY = damp(this.lookY, 0.88, 6, frameDt);
+      this.lookOffX = damp(this.lookOffX, 1.15, 6, frameDt);
+      this.apply();
+      return;
+    }
     const lead = running ? c.runLeadDist : 0;
     this.leadX = damp(this.leadX, moveX * lead, c.leadSharpness, frameDt);
     this.leadZ = damp(this.leadZ, moveZ * lead, c.leadSharpness, frameDt);
     this.tx = damp(this.tx, px + this.leadX, c.followSharpness, frameDt);
     this.tz = damp(this.tz, pz + this.leadZ, c.followSharpness, frameDt);
+    this.offY = damp(this.offY, this.baseOffY * this.zoomMult, 6.5, frameDt);
+    this.offZ = damp(this.offZ, this.baseOffZ * this.zoomMult, 6.5, frameDt);
+    this.lookY = damp(this.lookY, 0, 6.5, frameDt);
+    this.lookOffX = damp(this.lookOffX, 0, 6.5, frameDt);
     this.trauma = Math.max(0, this.trauma - c.shakeDecay * frameDt);
     this.shakeTime += frameDt;
     this.apply();
@@ -85,8 +137,9 @@ export class CameraRig {
   }
 
   private apply(): void {
-    this.camera.position.set(this.tx, this.offY, this.tz + this.offZ);
-    this.camera.lookAt(this.tx, 0, this.tz);
+    const sway = this.menuMode ? Math.sin(this.menuTime * 0.65) * 0.28 : 0;
+    this.camera.position.set(this.tx + this.lookOffX + sway, this.offY, this.tz + this.offZ);
+    this.camera.lookAt(this.tx + this.lookOffX, this.lookY, this.tz);
     if (this.trauma > 0) {
       // 震動：位置左右上下晃＋鏡頭微微歪斜。用幾個不同頻率的正弦疊出不規則的抖動（不用亂數，畫面才不會一格一格跳）
       const c = CONFIG.camera;

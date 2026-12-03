@@ -23,13 +23,13 @@ export interface PlayerModel {
  * - 描邊：另一份共用骨架的蒙皮網格，只畫背面，頂點沿法線往外推（蒙皮之後才推，動作時描邊也跟著動）
  * 載入失敗（例如離線）回傳 null，遊戲會退回黃色方塊。
  */
-export async function loadPlayerModel(): Promise<PlayerModel | null> {
+export async function loadPlayerModel(modelUrl: string = CONFIG.player.modelUrl): Promise<PlayerModel | null> {
   const c = CONFIG.player;
   let gltf;
   try {
-    gltf = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + c.modelUrl);
+    gltf = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + modelUrl);
   } catch (err) {
-    console.warn('奶蛙模型載入失敗，改用方塊', err);
+    console.warn(`角色模型載入失敗 (${modelUrl})，改用方塊`, err);
     return null;
   }
 

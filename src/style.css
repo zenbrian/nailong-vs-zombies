@@ -924,6 +924,337 @@ body::after {
 .go-restart {
   margin-top: 16px;
 }
+.go-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin-top: 16px;
+}
+.go-actions .go-restart {
+  margin-top: 0;
+}
+.px-btn.secondary {
+  font-size: 13px;
+  padding: 14px 18px;
+  color: var(--px-white);
+  background: #3d3354;
+  box-shadow:
+    0 -3px 0 0 #8a7ba8,
+    0 3px 0 0 #231c33,
+    -3px 0 0 0 #8a7ba8,
+    3px 0 0 0 #231c33,
+    0 0 0 5px var(--px-ink),
+    0 6px 18px rgba(0, 0, 0, 0.5);
+}
+
+/* ── 開始主畫面（浮在即時 3D 暗夜街道特寫舞台上） ── */
+#title-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: calc(var(--safe-t) + 14px) calc(var(--safe-r) + 18px) calc(var(--safe-b) + 14px) calc(var(--safe-l) + 18px);
+  /* 四周微暗角烘托 3D 主角舞台，中央偏左保持完全透亮看得到角色 */
+  background: radial-gradient(ellipse at 36% 52%, transparent 24%, rgba(12, 6, 22, 0.52) 78%, rgba(10, 5, 18, 0.8) 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.28s ease;
+}
+#title-screen.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.ts-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ts-records {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.ts-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+}
+.ts-chip .px-icon.candy {
+  width: 18px;
+  height: 18px;
+}
+.ts-chip .ts-lbl {
+  font-family: var(--font-num), var(--font-text);
+  font-size: 9px;
+  color: var(--px-muted);
+}
+.ts-chip b {
+  font-family: var(--font-num);
+  font-weight: normal;
+  font-size: 11px;
+  text-shadow: 1px 1px 0 var(--px-ink);
+}
+.ts-chip .ts-candy {
+  color: #ff9cf0;
+}
+.ts-chip .ts-best-time {
+  color: var(--px-gold);
+}
+.ts-chip .ts-best-kills {
+  color: var(--px-orange);
+}
+.ts-chip .ts-sep {
+  width: 2px;
+  height: 12px;
+  margin: 0 3px;
+  background: rgba(140, 124, 170, 0.45);
+}
+.ts-audio {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ts-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 0;
+  padding: 8px 0;
+}
+.ts-brand {
+  align-self: flex-start;
+  margin-top: 8px;
+  pointer-events: none;
+}
+.ts-logo {
+  font-size: 26px;
+  line-height: 1.35;
+}
+.ts-logo span {
+  font-size: 17px;
+  color: var(--px-orange);
+}
+.ts-sub {
+  margin-top: 6px;
+  font-size: 16px;
+  letter-spacing: 3px;
+  color: var(--px-white);
+  text-shadow: 2px 2px 0 var(--px-ink), 0 0 10px rgba(0, 0, 0, 0.8);
+}
+
+.ts-right {
+  width: 256px;
+  max-width: 44vw;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ts-card {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.ts-ch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ts-ch-name {
+  font-size: 20px;
+  font-weight: bold;
+  text-shadow: 2px 2px 0 var(--px-ink);
+}
+.ts-ch-name.muted {
+  color: var(--px-muted);
+}
+.ts-ch-tag {
+  font-size: 11px;
+  padding: 2px 7px;
+  background: #443860;
+  color: var(--px-white);
+  box-shadow: 0 0 0 1px var(--px-ink);
+}
+.ts-ch-tag.soon {
+  color: var(--px-muted);
+  background: rgba(40, 32, 56, 0.9);
+}
+.ts-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ts-stats > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ts-stats span {
+  width: 28px;
+  font-family: var(--font-num);
+  font-size: 7px;
+  color: var(--px-muted);
+}
+.ts-pips {
+  flex: 1;
+  display: flex;
+  gap: 4px;
+}
+.ts-pips i {
+  flex: 1;
+  height: 7px;
+  background: var(--bar-bg);
+  box-shadow: 0 0 0 1px var(--px-ink);
+}
+.ts-pips i.on.hp {
+  background: var(--hp);
+}
+.ts-pips i.on.spd {
+  background: var(--px-teal);
+}
+.ts-pips i.on.en {
+  background: var(--en);
+}
+.ts-weapon {
+  font-size: 12px;
+  color: var(--px-muted);
+}
+.ts-weapon b {
+  color: var(--px-teal);
+  font-weight: normal;
+}
+.ts-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--px-white);
+  opacity: 0.9;
+}
+.ts-soon-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 6px;
+  color: var(--px-muted);
+  font-size: 13px;
+}
+.ts-soon-body .px-icon {
+  height: 22px;
+}
+.ts-soon-body p {
+  margin: 0;
+}
+
+.ts-action {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 15px;
+  padding: 13px 16px;
+}
+.ts-action.unlock {
+  background: var(--px-teal);
+  box-shadow:
+    0 -3px 0 0 #d0fff9,
+    0 3px 0 0 #198d82,
+    -3px 0 0 0 #d0fff9,
+    3px 0 0 0 #198d82,
+    0 0 0 5px var(--px-ink),
+    0 6px 18px rgba(0, 0, 0, 0.55);
+}
+.ts-action.disabled {
+  background: #3d344f;
+  color: var(--px-muted);
+  cursor: not-allowed;
+  box-shadow:
+    0 -3px 0 0 #5b5072,
+    0 3px 0 0 #241d32,
+    -3px 0 0 0 #5b5072,
+    3px 0 0 0 #241d32,
+    0 0 0 5px var(--px-ink);
+}
+.ts-action.disabled:active {
+  transform: none;
+  filter: none;
+}
+
+.ts-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+.ts-roster {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+}
+.ts-slot {
+  min-width: 84px;
+  padding: 7px 10px;
+  border: none;
+  cursor: pointer;
+  color: var(--px-white);
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: transform 0.08s, background 0.12s;
+}
+.ts-slot b {
+  font-size: 14px;
+  font-weight: normal;
+  text-shadow: 1px 1px 0 var(--px-ink);
+}
+.ts-slot em {
+  font-style: normal;
+  font-family: var(--font-num);
+  font-size: 6px;
+  letter-spacing: 0.5px;
+}
+.ts-slot em.ready {
+  color: var(--px-teal);
+}
+.ts-slot em.cost {
+  color: #ff9cf0;
+}
+.ts-slot.soon {
+  opacity: 0.62;
+}
+.ts-slot.soon span {
+  font-size: 10px;
+  color: var(--px-muted);
+}
+.ts-slot.selected {
+  background: var(--px-panel-hi);
+  transform: translateY(-2px);
+  box-shadow:
+    0 -3px 0 0 var(--ch-accent, var(--px-teal)),
+    0 3px 0 0 var(--ch-accent, var(--px-teal)),
+    -3px 0 0 0 var(--ch-accent, var(--px-teal)),
+    3px 0 0 0 var(--ch-accent, var(--px-teal)),
+    0 -5px 0 0 var(--px-ink),
+    0 5px 0 0 var(--px-ink),
+    -5px 0 0 0 var(--px-ink),
+    5px 0 0 0 var(--px-ink),
+    0 4px 14px rgba(0, 0, 0, 0.55);
+}
+.ts-slot:active {
+  transform: translateY(1px);
+}
 
 /* ── 升級三選一 ── */
 #levelup-overlay {
@@ -1162,6 +1493,43 @@ body::after {
   }
   .lu-icon {
     font-size: 26px;
+  }
+  #title-screen {
+    padding: calc(var(--safe-t) + 8px) calc(var(--safe-r) + 12px) calc(var(--safe-b) + 8px) calc(var(--safe-l) + 12px);
+  }
+  .ts-logo {
+    font-size: 18px;
+  }
+  .ts-logo span {
+    font-size: 12px;
+  }
+  .ts-sub {
+    font-size: 13px;
+  }
+  .ts-right {
+    width: 224px;
+    gap: 10px;
+  }
+  .ts-card {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .ts-ch-name {
+    font-size: 16px;
+  }
+  .ts-desc {
+    display: none;
+  }
+  .ts-action {
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+  .ts-slot {
+    min-width: 68px;
+    padding: 5px 7px;
+  }
+  .ts-slot b {
+    font-size: 12px;
   }
 }
 
