@@ -244,14 +244,15 @@ export const CONFIG = {
     // 前 45 秒熱身；1:00 起殭屍要兩槍才死、數量明顯變多；之後血量成長跟得上能力升級
     // 血量加速成長（跟得上玩家傷害 × 攻速 × 多發的相乘成長）：1:00 13、3:00 32、5:00 60、7:00 110
     // runner = 快速型殭屍佔比（1:00 起出現）；tanks = 每波屍潮帶幾隻坦克
+    // chunkMax = 進入新區塊時每塊最多刷幾隻：開局就有一定數量（5），之後平緩成長（5:00 為 14，之後每分鐘 +1.6）
     table: [
-      { t: 0, chunkMax: 3, perSec: 0.3, wave: 15, hpMul: 1.0, runner: 0, tanks: 0 },
-      { t: 45, chunkMax: 5, perSec: 0.6, wave: 22, hpMul: 1.05, runner: 0, tanks: 1 },
-      { t: 90, chunkMax: 8, perSec: 1.0, wave: 32, hpMul: 1.8, runner: 0.15, tanks: 1 },
-      { t: 180, chunkMax: 12, perSec: 1.6, wave: 45, hpMul: 3.2, runner: 0.2, tanks: 2 },
-      { t: 300, chunkMax: 16, perSec: 2.2, wave: 60, hpMul: 6.0, runner: 0.25, tanks: 3 },
+      { t: 0, chunkMax: 5, perSec: 0.3, wave: 15, hpMul: 1.0, runner: 0, tanks: 0 },
+      { t: 45, chunkMax: 6.5, perSec: 0.6, wave: 22, hpMul: 1.05, runner: 0, tanks: 1 },
+      { t: 90, chunkMax: 8.5, perSec: 1.0, wave: 32, hpMul: 1.8, runner: 0.15, tanks: 1 },
+      { t: 180, chunkMax: 11, perSec: 1.6, wave: 45, hpMul: 3.2, runner: 0.2, tanks: 2 },
+      { t: 300, chunkMax: 14, perSec: 2.2, wave: 60, hpMul: 6.0, runner: 0.25, tanks: 3 },
     ],
-    perMinute: { chunkMax: 2, perSec: 0.3, wave: 8, hpMul: 2.5, runner: 0.02, tanks: 0.5 },
+    perMinute: { chunkMax: 1.6, perSec: 0.3, wave: 8, hpMul: 2.5, runner: 0.02, tanks: 0.5 },
     runnerMax: 0.35, // 快速型佔比上限
     tanksMax: 8, // 每波坦克上限
   },

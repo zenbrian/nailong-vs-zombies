@@ -175,7 +175,8 @@ export class Spawner {
     if (last !== undefined && time - last < s.chunkCooldown) return;
     this.remember(key, time);
 
-    let n = Math.floor(Math.random() * (Math.floor(diff.chunkMax) + 1)); // 0～chunkMax
+    // 0～chunkMax：上限不先取整，小數部分讓多刷一隻的機率隨時間慢慢變大，數量平滑成長、不會整數跳階
+    let n = Math.floor(Math.random() * (diff.chunkMax + 1));
     if (opening) n = Math.round(n * s.openingFactor);
     if (n === 0) return;
 
