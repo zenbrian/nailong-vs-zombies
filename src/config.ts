@@ -188,8 +188,7 @@ export const CONFIG = {
     goldChanceByLevel: [
       { level: 5, chance: 0.03 },
       { level: 10, chance: 0.06 },
-      { level: 20, chance: 0.1 },
-      { level: 30, chance: 0.15 },
+      { level: 20, chance: 0.1 }, // 最高 10%
     ],
     redChance: 0.4, // 沒出金卡時，出現紅卡的機率
     redMinLevel: 2,
