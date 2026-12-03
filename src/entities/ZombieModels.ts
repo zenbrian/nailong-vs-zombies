@@ -292,12 +292,12 @@ async function loadOneVariant(url: string, maxInstances: number, enableOutline: 
 
 /**
  * 載入所有殭屍款式（近處＋遠處 LOD）並烘焙輕量 3×4 HalfFloat GPU 骨架動畫。
- * 手機端（觸控裝置）預設關閉殭屍雙重描邊，進一步省下近處殭屍一半頂點成本。
+ * 手機端（觸控裝置）是否畫殭屍描邊由 CONFIG.enemy.mobileOutline 決定；關掉可省下近處殭屍一半頂點成本。
  */
 export async function loadZombieModels(): Promise<ZombieModelSet | null> {
   const max = CONFIG.enemy.max;
   const isMobile = window.matchMedia('(pointer: coarse)').matches;
-  const enableOutline = !isMobile;
+  const enableOutline = !isMobile || CONFIG.enemy.mobileOutline;
   const loaded = await Promise.all(CONFIG.enemy.modelUrls.map((url) => loadOneVariant(url, max, enableOutline)));
   const variants = loaded.filter((v): v is ZombieVariantAsset => v !== null);
   if (variants.length === 0) {

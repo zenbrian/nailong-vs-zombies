@@ -420,7 +420,7 @@ export class EnemySystem {
    *
    * 三個層級：
    *   距離 ≤ outlineDist ：近處模型＋描邊（最前排，看得最清楚）
-   *   距離 ≤ lodFarDist  ：近處模型、不畫描邊（殭屍圍成一圈時，後排大多被前排擋住）
+   *   距離 ≤ lodFarDist  ：近處模型、不畫描邊（目前 outlineDist = lodFarDist，這層是空的）
    *   更遠                ：遠處低面數模型、不畫描邊
    * 不多開 draw call：近處批次裡「有描邊的」先寫進前段，描邊網格只畫前段那幾隻。
    */

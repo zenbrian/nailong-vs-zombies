@@ -118,13 +118,13 @@ export const CONFIG = {
 
   // 補給品：血量（愛心）與能量（閃電），卡通渲染（3 渲 2）
   pickup: {
-    max: 24,
+    max: 32, // 場上上限（區塊生成機率提高後，從 24 調高，避免被上限擋掉）
     healAmount: 25,
     energyAmount: 40,
     // 隨機生成：每個新載入的區塊各擲一次
-    chunkHealChance: 0.24,
-    chunkEnergyChance: 0.29,
-    chunkCooldown: 90, // 同一區塊多久內不會再生補給（秒）
+    chunkHealChance: 0.36,
+    chunkEnergyChance: 0.42,
+    chunkCooldown: 60, // 同一區塊多久內不會再生補給（秒）
     // 殭屍掉落（低機率，補給主要靠探索新區塊取得）：約 125 隻掉一顆愛心、90 隻掉一顆閃電
     killHealChance: 0.008,
     killEnergyChance: 0.011,
@@ -186,7 +186,8 @@ export const CONFIG = {
     outlineWidth: 0.024, // 描邊粗細（世界單位）
     outlineDepthPush: 0.11, // 描邊外殼往後推的距離
     strideLength: 1.45, // 走一個步態循環前進的距離
-    outlineDist: 5, // 離奶蛙這個距離內才畫描邊（殭屍圍成一圈時，後排大多被前排擋住）
+    mobileOutline: true, // 手機（觸控螢幕）也畫殭屍描邊；手機卡頓時改成 false，可省下近處殭屍一半的頂點運算
+    outlineDist: 11, // 離奶蛙這個距離內畫描邊；目前與 lodFarDist 相同 = 近處模型一律有描邊（調小可省效能：後排改成不描邊）
     animFrameLerp: false, // 動畫格與格之間內插：開了更滑順，但殭屍的頂點運算加倍
     lodFarDist: 11, // 離奶蛙超過這個距離，改用低面數、無描邊的遠處模型（畫面邊緣附近）
     // 殭屍種類（索引 = 種類編號：0 一般、1 快速、2 坦克）；數值都是乘在上面的基礎值上
