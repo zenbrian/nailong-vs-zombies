@@ -88,14 +88,13 @@ function pickRandom<T>(arr: readonly T[]): T {
 }
 
 /**
- * 這一局的特殊升級狀態：拿到哪些金卡、哪些金卡已經出現過、紅卡剩幾秒。
+ * 這一局的特殊升級狀態：拿到哪些金卡、紅卡剩幾秒。
+ * 金卡每種一局只能拿一次：拿過的不會再出現；出現了沒選，之後還會再出現。
  * 紅卡只在遊戲進行中倒數（Game.step 才會呼叫 update），暫停、選卡時不扣時間。
  */
 export class Specials {
-  /** 已拿到的金卡 */
+  /** 已拿到的金卡（不會再出現在選項裡） */
   private readonly owned = new Set<GoldId>();
-  /** 出現在選項裡過的金卡（沒選也算，之後不會再出現） */
-  private readonly seen = new Set<GoldId>();
   /** 紅卡剩餘秒數，0 = 沒生效 */
   readonly timers: Record<RedId, number> = { adrenaline: 0, berserk: 0 };
   /** 除錯：下一次升級保證出現哪一種 */
@@ -106,7 +105,6 @@ export class Specials {
   reset(): void {
     this.stealBudget = 0;
     this.owned.clear();
-    this.seen.clear();
     this.timers.adrenaline = 0;
     this.timers.berserk = 0;
     this.force = null;
@@ -124,13 +122,10 @@ export class Specials {
   roll(level: number): SpecialDef | null {
     const force = this.force;
     this.force = null;
-    const goldPool = GOLD_SPECIALS.filter((d) => !this.seen.has(d.id as GoldId));
+    // 只排除已經拿到的金卡：出現了沒選，之後還有機會再出現
+    const goldPool = GOLD_SPECIALS.filter((d) => !this.owned.has(d.id as GoldId));
     const wantGold = force === 'gold' || (force === null && Math.random() < goldChanceAt(level));
-    if (wantGold && goldPool.length > 0) {
-      const d = pickRandom(goldPool);
-      this.seen.add(d.id as GoldId);
-      return d;
-    }
+    if (wantGold && goldPool.length > 0) return pickRandom(goldPool);
     const wantRed = force === 'red' || (force === null && level >= su.redMinLevel && Math.random() < su.redChance);
     return wantRed ? pickRandom(RED_SPECIALS) : null;
   }
