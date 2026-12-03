@@ -12,7 +12,14 @@ export const BIT_E = 2;
 export const BIT_S = 4;
 export const BIT_W = 8;
 
+import { CONFIG } from '../config';
+import type { BuildingKind } from './BuildingModels';
+
 export type GreyRole = 'road' | 'building' | 'obstacle';
+export type VehicleSlot = 'sedan' | 'truck' | 'any';
+export type VehicleKind = 'sedan' | 'truck';
+export type CardinalDir = 'N' | 'S' | 'E' | 'W';
+export type BuildingTierHint = 'low' | 'any';
 
 /** 區塊本地座標系的簡單長方體（純灰模視覺＋可選 AABB 碰撞） */
 export interface LocalBox {
@@ -23,13 +30,109 @@ export interface LocalBox {
   h: number; // Y 高度
   role: GreyRole;
   solid?: boolean;
+  /** 路邊障礙物對應的廢棄車輛尺寸種類 */
+  vehicle?: VehicleSlot;
+  /** 建築臨路正門朝向（模型正門 +Z 會轉向此方向） */
+  front?: CardinalDir;
+  /** 建築高度偏好（廣場偏矮樓） */
+  bldgTier?: BuildingTierHint;
+}
+
+/** 依區塊雜湊決定性解析出的單棟建築外觀（高度階、貼圖索引、臨路朝向） */
+export interface ResolvedBuilding {
+  kind: BuildingKind;
+  skinIdx: number;
+  height: number;
+}
+
+/** 決定性把一個 building 欄位解析成具體的 3D 建築款式（含低密度 7-11 / 全家便利商店） */
+export function resolveBuilding(
+  box: LocalBox,
+  cellHash: number,
+  bldgIdx: number,
+  allowConvenienceStore = true,
+  forcedKind?: BuildingKind,
+): ResolvedBuilding {
+  const mixed = Math.imul((cellHash ^ Math.imul(bldgIdx + 17, 0x27d4eb2d)) >>> 0, 0x165667b1) >>> 0;
+  const h2 = (mixed ^ (mixed >>> 15)) >>> 0;
+
+  let kind: BuildingKind;
+  if (forcedKind) {
+    kind = forcedKind;
+  } else {
+    const roll = h2 % 1000;
+    if (box.bldgTier === 'low') {
+      kind = roll < 700 ? 'low' : 'mid';
+    } else if (allowConvenienceStore && roll >= 970) {
+      // 單棟約 1.5% 7-11、1.5% 全家（且同區塊最多只出 1 間），維持地標稀有感
+      kind = roll < 985 ? 'store711' : 'storeFamilyMart';
+    } else if (roll < 280) {
+      kind = 'low';
+    } else if (roll < 740) {
+      kind = 'mid';
+    } else {
+      kind = 'tall';
+    }
+  }
+
+  const spec = CONFIG.buildings[kind];
+  const paletteLen = CONFIG.buildings.bgTintPalette.length;
+  const skinIdx = (((h2 >>> 8) % paletteLen) + paletteLen) % paletteLen;
+  return { kind, skinIdx, height: spec.height };
+}
+
+/** 本地正門方向（N/S/E/W）對應的 Three.js Y 軸旋轉角（模型正面為 +Z = S） */
+export function frontDirToYaw(dir: CardinalDir = 'S'): number {
+  if (dir === 'S') return 0;
+  if (dir === 'N') return Math.PI;
+  if (dir === 'E') return Math.PI / 2;
+  return -Math.PI / 2;
+}
+
+/** 依區塊雜湊決定性解析出的廢棄車輛外觀與實際碰撞尺寸 */
+export interface ResolvedVehicle {
+  kind: VehicleKind;
+  colorIdx: number;
+  w: number;
+  d: number;
+  h: number;
+  alongZ: boolean; // true = 車身沿本地 Z 軸，false = 沿本地 X 軸
+  flip: boolean; // 車頭反轉 180°
+}
+
+/** 決定性把一個 obstacle 欄位解析成具體的「一般小型車（5 色）」或「貨車（3 色）」與對應碰撞箱 */
+export function resolveObstacleVehicle(box: LocalBox, cellHash: number, obsIdx: number): ResolvedVehicle {
+  const mixed = Math.imul((cellHash ^ Math.imul(obsIdx + 1, 0x9e3779b1)) >>> 0, 0x85ebca6b) >>> 0;
+  const h2 = ((mixed ^ (mixed >>> 15)) >>> 0);
+
+  let kind: VehicleKind;
+  if (box.vehicle === 'truck') kind = 'truck';
+  else if (box.vehicle === 'sedan') kind = 'sedan';
+  else kind = (h2 % 100) < 35 ? 'truck' : 'sedan';
+
+  const spec = kind === 'truck' ? CONFIG.vehicles.truck : CONFIG.vehicles.sedan;
+  const alongZ = box.d > box.w;
+  const colorCount = spec.textureUrls.length;
+  const colorIdx = ((h2 >>> 7) % colorCount + colorCount) % colorCount;
+  const flip = ((h2 >>> 19) & 1) === 1;
+
+  return {
+    kind,
+    colorIdx,
+    w: alongZ ? spec.width : spec.length,
+    d: alongZ ? spec.length : spec.width,
+    h: spec.height,
+    alongZ,
+    flip,
+  };
 }
 
 export interface RoadTemplate {
   id: number; // 0..5（地板印 01..06）
   code: string;
   name: string;
-  floorTextureUrl: string; // public/ 底下的正常遊玩地板貼圖路徑
+  /** public/ 底下的正常遊玩地板貼圖變體（每種拓撲 3 套無縫貼圖） */
+  floorTextureUrls: readonly string[];
   baseMask: number; // rot = 0 時的四邊出口遮罩
   boxes: LocalBox[];
 }
@@ -50,40 +153,57 @@ function roadStrips(mask: number): LocalBox[] {
   return out;
 }
 
-/** 四角建築灰塊（貼齊 ±8.5..±16，留 1.5m 人行道、跨區塊無縫） */
-function cornerBuildings(h = BLDG_H): LocalBox[] {
-  const out: LocalBox[] = [];
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      out.push({ x: sx * 12.25, z: sz * 12.25, w: 7.5, d: 7.5, h, role: 'building', solid: true });
-    }
-  }
-  return out;
+/** 四角獨立建築地塊（貼齊 ±8.5..±16，留 1.5m 人行道、跨區塊無縫） */
+function cornerBuildings(h = BLDG_H, bldgTier: BuildingTierHint = 'any'): LocalBox[] {
+  return [
+    { x: -12.25, z: -12.25, w: 7.5, d: 7.5, h, role: 'building', solid: true, front: 'S', bldgTier },
+    { x: 12.25, z: -12.25, w: 7.5, d: 7.5, h, role: 'building', solid: true, front: 'S', bldgTier },
+    { x: -12.25, z: 12.25, w: 7.5, d: 7.5, h, role: 'building', solid: true, front: 'E', bldgTier },
+    { x: 12.25, z: 12.25, w: 7.5, d: 7.5, h, role: 'building', solid: true, front: 'W', bldgTier },
+  ];
 }
 
-/** 封閉側的整排建築灰塊（貼齊 ±16） */
-function sideWall(side: 'N' | 'S' | 'E' | 'W', h = BLDG_H): LocalBox {
-  if (side === 'N') return { x: 0, z: -12.25, w: 32, d: 7.5, h, role: 'building', solid: true };
-  if (side === 'S') return { x: 0, z: 12.25, w: 32, d: 7.5, h, role: 'building', solid: true };
-  if (side === 'E') return { x: 12.25, z: 0, w: 7.5, d: 32, h, role: 'building', solid: true };
-  return { x: -12.25, z: 0, w: 7.5, d: 32, h, role: 'building', solid: true };
+/** 封閉側拆成 4 棟獨立街屋（7.5 + 8.5 + 8.5 + 7.5 = 32，貼齊 ±16、每棟各有高低與外觀） */
+function sideWallLots(side: 'N' | 'S', h = BLDG_H): LocalBox[] {
+  const z = side === 'N' ? -12.25 : 12.25;
+  const front: CardinalDir = side === 'N' ? 'S' : 'N';
+  return [
+    { x: -12.25, z, w: 7.5, d: 7.5, h, role: 'building', solid: true, front },
+    { x: -4.25, z, w: 8.5, d: 7.5, h, role: 'building', solid: true, front },
+    { x: 4.25, z, w: 8.5, d: 7.5, h, role: 'building', solid: true, front },
+    { x: 12.25, z, w: 7.5, d: 7.5, h, role: 'building', solid: true, front },
+  ];
 }
 
-/** 6 種基本拓撲道路灰模 */
+/** 東西側 24.5m 建築帶拆成 3 棟獨立街屋（8.5 + 8.5 + 7.5 = 24.5，貼齊 z: -8.5..+16） */
+function sideWingLots(side: 'W' | 'E', h = BLDG_H): LocalBox[] {
+  const x = side === 'W' ? -12.25 : 12.25;
+  const front: CardinalDir = side === 'W' ? 'E' : 'W';
+  return [
+    { x, z: -4.25, w: 7.5, d: 8.5, h, role: 'building', solid: true, front },
+    { x, z: 4.25, w: 7.5, d: 8.5, h, role: 'building', solid: true, front },
+    { x, z: 12.25, w: 7.5, d: 7.5, h, role: 'building', solid: true, front },
+  ];
+}
+
+/** 6 種基本拓撲道路（每種含 3 套無縫地板貼圖 + 分棟高低建築 + 路邊廢車） */
 export const ROAD_TEMPLATES: readonly RoadTemplate[] = [
   // #01 直路（水平 E+W；轉 90° 即垂直 N+S）
   {
     id: 0,
     code: '01 STR',
     name: '直路',
-    floorTextureUrl: 'textures/roads/floor_01_str.jpg',
+    floorTextureUrls: [
+      'textures/roads/floor_01_str.jpg',
+      'textures/roads/floor_01_str_v2.jpg',
+      'textures/roads/floor_01_str_v3.jpg',
+    ],
     baseMask: BIT_E | BIT_W,
     boxes: [
       ...roadStrips(BIT_E | BIT_W),
-      sideWall('N'),
-      sideWall('S'),
-      // 單一基礎路邊障礙塊（模擬廢車尺寸）
-      { x: -3.5, z: -4.5, w: 4.2, d: 2.0, h: 1.5, role: 'obstacle', solid: true },
+      ...sideWallLots('N'),
+      ...sideWallLots('S'),
+      { x: -3.0, z: -4.8, w: 4.1, d: 2.0, h: 1.5, role: 'obstacle', solid: true, vehicle: 'any' },
     ],
   },
   // #02 十字路口（N+E+S+W）
@@ -91,12 +211,17 @@ export const ROAD_TEMPLATES: readonly RoadTemplate[] = [
     id: 1,
     code: '02 CRS',
     name: '十字路口',
-    floorTextureUrl: 'textures/roads/floor_02_crs.jpg',
+    floorTextureUrls: [
+      'textures/roads/floor_02_crs.jpg',
+      'textures/roads/floor_02_crs_v2.jpg',
+      'textures/roads/floor_02_crs_v3.jpg',
+    ],
     baseMask: BIT_N | BIT_E | BIT_S | BIT_W,
     boxes: [
       ...roadStrips(BIT_N | BIT_E | BIT_S | BIT_W),
       ...cornerBuildings(),
-      { x: 4.2, z: -3.5, w: 2.2, d: 4.0, h: 1.5, role: 'obstacle', solid: true },
+      { x: 4.5, z: -3.2, w: 2.0, d: 4.1, h: 1.5, role: 'obstacle', solid: true, vehicle: 'sedan' },
+      { x: -4.8, z: 3.4, w: 2.24, d: 5.5, h: 2.48, role: 'obstacle', solid: true, vehicle: 'any' },
     ],
   },
   // #03 T 字路口（E+S+W，北側封閉）
@@ -104,14 +229,18 @@ export const ROAD_TEMPLATES: readonly RoadTemplate[] = [
     id: 2,
     code: '03 TJN',
     name: 'T 字路口',
-    floorTextureUrl: 'textures/roads/floor_03_tjn.jpg',
+    floorTextureUrls: [
+      'textures/roads/floor_03_tjn.jpg',
+      'textures/roads/floor_03_tjn_v2.jpg',
+      'textures/roads/floor_03_tjn_v3.jpg',
+    ],
     baseMask: BIT_E | BIT_S | BIT_W,
     boxes: [
       ...roadStrips(BIT_E | BIT_S | BIT_W),
-      sideWall('N', 4.8),
-      { x: -12.25, z: 12.25, w: 7.5, d: 7.5, h: BLDG_H, role: 'building', solid: true },
-      { x: 12.25, z: 12.25, w: 7.5, d: 7.5, h: BLDG_H, role: 'building', solid: true },
-      { x: 0, z: -4.8, w: 4.0, d: 2.0, h: 1.5, role: 'obstacle', solid: true },
+      ...sideWallLots('N', 4.6),
+      { x: -12.25, z: 12.25, w: 7.5, d: 7.5, h: BLDG_H, role: 'building', solid: true, front: 'E' },
+      { x: 12.25, z: 12.25, w: 7.5, d: 7.5, h: BLDG_H, role: 'building', solid: true, front: 'W' },
+      { x: 0, z: -4.8, w: 5.5, d: 2.24, h: 2.48, role: 'obstacle', solid: true, vehicle: 'any' },
     ],
   },
   // #04 L 型轉角（E+S）
@@ -119,14 +248,18 @@ export const ROAD_TEMPLATES: readonly RoadTemplate[] = [
     id: 3,
     code: '04 CRN',
     name: 'L 型轉角',
-    floorTextureUrl: 'textures/roads/floor_04_crn.jpg',
+    floorTextureUrls: [
+      'textures/roads/floor_04_crn.jpg',
+      'textures/roads/floor_04_crn_v2.jpg',
+      'textures/roads/floor_04_crn_v3.jpg',
+    ],
     baseMask: BIT_E | BIT_S,
     boxes: [
       ...roadStrips(BIT_E | BIT_S),
-      sideWall('N'),
-      { x: -12.25, z: 3.75, w: 7.5, d: 24.5, h: BLDG_H, role: 'building', solid: true },
-      { x: 12.25, z: 12.25, w: 7.5, d: 7.5, h: BLDG_H, role: 'building', solid: true },
-      { x: -4.2, z: -4.2, w: 2.4, d: 2.4, h: 1.5, role: 'obstacle', solid: true },
+      ...sideWallLots('N'),
+      ...sideWingLots('W'),
+      { x: 12.25, z: 12.25, w: 7.5, d: 7.5, h: BLDG_H, role: 'building', solid: true, front: 'W' },
+      { x: -3.6, z: -4.8, w: 4.1, d: 2.0, h: 1.5, role: 'obstacle', solid: true, vehicle: 'sedan' },
     ],
   },
   // #05 死巷（僅 S 開口）
@@ -134,34 +267,47 @@ export const ROAD_TEMPLATES: readonly RoadTemplate[] = [
     id: 4,
     code: '05 DED',
     name: '死巷',
-    floorTextureUrl: 'textures/roads/floor_05_ded.jpg',
+    floorTextureUrls: [
+      'textures/roads/floor_05_ded.jpg',
+      'textures/roads/floor_05_ded_v2.jpg',
+      'textures/roads/floor_05_ded_v3.jpg',
+    ],
     baseMask: BIT_S,
     boxes: [
       ...roadStrips(BIT_S),
-      sideWall('N'),
-      { x: -12.25, z: 3.75, w: 7.5, d: 24.5, h: BLDG_H, role: 'building', solid: true },
-      { x: 12.25, z: 3.75, w: 7.5, d: 24.5, h: BLDG_H, role: 'building', solid: true },
-      { x: 0, z: -4.5, w: 5.5, d: 2.0, h: 1.6, role: 'obstacle', solid: true },
+      ...sideWallLots('N'),
+      ...sideWingLots('W'),
+      ...sideWingLots('E'),
+      { x: 0, z: -4.5, w: 5.5, d: 2.24, h: 2.48, role: 'obstacle', solid: true, vehicle: 'truck' },
     ],
   },
-  // #06 街區內部／廣場（0 主幹道，四角矮建築＋兩塊障礙）
+  // #06 街區內部／廣場（0 主幹道，四角偏矮建築＋兩台廢棄車輛）
   {
     id: 5,
     code: '06 PLZ',
     name: '街區廣場',
-    floorTextureUrl: 'textures/roads/floor_06_plz.jpg',
+    floorTextureUrls: [
+      'textures/roads/floor_06_plz.jpg',
+      'textures/roads/floor_06_plz_v2.jpg',
+      'textures/roads/floor_06_plz_v3.jpg',
+    ],
     baseMask: 0,
     boxes: [
-      ...cornerBuildings(2.6),
-      { x: -3.5, z: -2.5, w: 4.0, d: 2.0, h: 1.4, role: 'obstacle', solid: true },
-      { x: 4.0, z: 3.5, w: 2.0, d: 4.0, h: 1.4, role: 'obstacle', solid: true },
+      ...cornerBuildings(3.0, 'low'),
+      { x: -3.5, z: -2.8, w: 4.1, d: 2.0, h: 1.5, role: 'obstacle', solid: true, vehicle: 'sedan' },
+      { x: 4.2, z: 3.2, w: 2.24, d: 5.5, h: 2.48, role: 'obstacle', solid: true, vehicle: 'any' },
     ],
   },
 ];
 
 /** 邊緣決定性雜湊（type=0 水平邊 E/W，type=1 垂直邊 S/N） */
-function edgeHash(ax: number, az: number, type: number): number {
-  let h = (Math.imul(ax, 374761393) ^ Math.imul(az, 668265263) ^ Math.imul(type + 1, 2147483647)) >>> 0;
+function edgeHash(ax: number, az: number, type: number, seed = 0): number {
+  let h =
+    (Math.imul(ax, 374761393) ^
+      Math.imul(az, 668265263) ^
+      Math.imul(type + 1, 2147483647) ^
+      Math.imul(seed, 0x9e3779b1)) >>>
+    0;
   h ^= h >>> 16;
   h = Math.imul(h, 0x85ebca6b);
   h ^= h >>> 13;
@@ -171,17 +317,17 @@ function edgeHash(ax: number, az: number, type: number): number {
 }
 
 /** 區塊 (cx, cz) 與 (cx+1, cz) 之間的東西向邊是否開路 */
-export function hasEastRoad(cx: number, cz: number): boolean {
+export function hasEastRoad(cx: number, cz: number, seed = 0): boolean {
   if (cz === 0 && (cx === 0 || cx === -1)) return true; // 開局 (0,0) 四邊全開
   const prob = (cz & 1) === 0 ? 0.78 : 0.36;
-  return edgeHash(cx, cz, 0) / 0x100000000 < prob;
+  return edgeHash(cx, cz, 0, seed) / 0x100000000 < prob;
 }
 
 /** 區塊 (cx, cz) 與 (cx, cz+1) 之間的南北向邊是否開路 */
-export function hasSouthRoad(cx: number, cz: number): boolean {
+export function hasSouthRoad(cx: number, cz: number, seed = 0): boolean {
   if (cx === 0 && (cz === 0 || cz === -1)) return true;
   const prob = (cx & 1) === 0 ? 0.78 : 0.36;
-  return edgeHash(cx, cz, 1) / 0x100000000 < prob;
+  return edgeHash(cx, cz, 1, seed) / 0x100000000 < prob;
 }
 
 /** 對應 Three.js rotation.y = +90° 的出口遮罩旋轉（N→W, E→N, S→E, W→S） */
@@ -206,12 +352,12 @@ export interface ChunkRoadChoice {
 }
 
 /** 決定性算出任意區塊 (cx, cz) 的道路模板（0..5）與合法旋轉角，保證四邊 100% 不撞牆 */
-export function pickChunkRoad(cx: number, cz: number, cellHash: number): ChunkRoadChoice {
+export function pickChunkRoad(cx: number, cz: number, cellHash: number, seed = 0): ChunkRoadChoice {
   const mask =
-    (hasSouthRoad(cx, cz - 1) ? BIT_N : 0) |
-    (hasEastRoad(cx, cz) ? BIT_E : 0) |
-    (hasSouthRoad(cx, cz) ? BIT_S : 0) |
-    (hasEastRoad(cx - 1, cz) ? BIT_W : 0);
+    (hasSouthRoad(cx, cz - 1, seed) ? BIT_N : 0) |
+    (hasEastRoad(cx, cz, seed) ? BIT_E : 0) |
+    (hasSouthRoad(cx, cz, seed) ? BIT_S : 0) |
+    (hasEastRoad(cx - 1, cz, seed) ? BIT_W : 0);
 
   const count =
     ((mask & BIT_N) ? 1 : 0) +

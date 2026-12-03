@@ -1,6 +1,19 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
-import { pickChunkRoad, ROAD_TEMPLATES, rotateLocalXZ, type GreyRole, type RoadTemplate } from './RoadTemplates';
+import type { BuildingKind, BuildingModelSet } from './BuildingModels';
+import {
+  frontDirToYaw,
+  pickChunkRoad,
+  resolveBuilding,
+  resolveObstacleVehicle,
+  ROAD_TEMPLATES,
+  rotateLocalXZ,
+  type GreyRole,
+  type RoadTemplate,
+} from './RoadTemplates';
+import type { VehicleModelSet } from './VehicleModels';
+
+const BUILDING_KINDS: readonly BuildingKind[] = ['low', 'mid', 'tall', 'store711', 'storeFamilyMart'];
 
 /** 世界空間 AABB 障礙物（90 度旋轉後仍嚴格軸對齊） */
 export interface WorldBox {
@@ -10,26 +23,32 @@ export interface WorldBox {
   maxZ: number;
 }
 
-/** 一個區塊資料（純資料物件；畫面由全域 InstancedMesh 統一合批，25 格全部合計 ≤ 8 個 draw call） */
+/** 一個區塊資料（純資料物件；畫面由全域 InstancedMesh 統一合批） */
 interface Chunk {
   cx: number;
   cz: number;
+  hash: number;
   templateId: number;
+  floorVariant: number; // 0..2，對應同一種道路拓撲的 3 套地板貼圖
   rotation: number; // 0~3，代表 0/90/180/270 度
   solids: WorldBox[];
 }
 
 export type ChunkActivatedListener = (cx: number, cz: number, templateId: number) => void;
 
-/** 決定性雜湊：同一個區塊座標永遠得到同一個值 */
-export function chunkHash(cx: number, cz: number): number {
-  let h = (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) >>> 0;
+/** 決定性雜湊：同一個 seed 與區塊座標永遠得到同一個值 */
+export function chunkHash(cx: number, cz: number, seed = 0): number {
+  let h = (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ Math.imul(seed, 0x9e3779b1)) >>> 0;
   h ^= h >>> 16;
   h = Math.imul(h, 0x85ebca6b);
   h ^= h >>> 13;
   h = Math.imul(h, 0xc2b2ae35);
   h ^= h >>> 16;
   return h >>> 0;
+}
+
+function randomWorldSeed(): number {
+  return (Math.random() * 0x100000000) >>> 0;
 }
 
 const key = (cx: number, cz: number): string => `${cx},${cz}`;
@@ -43,19 +62,30 @@ export class ChunkManager {
   private readonly active = new Map<string, Chunk>();
   private readonly pool: Chunk[] = [];
   private readonly debugFloorMaterials: THREE.MeshLambertMaterial[] = [];
-  private readonly texturedFloorMaterials: THREE.MeshLambertMaterial[] = [];
+  private readonly texturedFloorMaterials: THREE.MeshLambertMaterial[][] = [];
   private readonly debugMats: Record<GreyRole, THREE.MeshLambertMaterial>;
   private readonly normalMats: Record<GreyRole, THREE.MeshLambertMaterial>;
 
-  // 全域 InstancedMesh：地板 6 個（每種模板 1 個）+ 馬路 1 個 + 建築 1 個 + 障礙 1 個
-  private readonly floorBatches: THREE.InstancedMesh[] = [];
+  // 全域 InstancedMesh：地板 6×3 個（未使用的 count=0 不佔 draw call）+ 灰模備案 + 3D 建築群 + 廢棄車輛
+  private readonly floorBatches: THREE.InstancedMesh[][] = [];
   private readonly roadBatch: THREE.InstancedMesh;
   private readonly buildingBatch: THREE.InstancedMesh;
   private readonly obstacleBatch: THREE.InstancedMesh;
+  private readonly buildings: BuildingModelSet | null;
+  private readonly buildingModelBatches: Record<BuildingKind, THREE.InstancedMesh> | null = null;
+  private readonly buildingTints: THREE.Color[];
+  private readonly vehicles: VehicleModelSet | null;
+  private readonly sedanBatches: THREE.InstancedMesh[] = [];
+  private readonly truckBatches: THREE.InstancedMesh[] = [];
+  private readonly sedanOutlineBatch: THREE.InstancedMesh | null = null;
+  private readonly truckOutlineBatch: THREE.InstancedMesh | null = null;
+  private readonly vehicleShadowBatch: THREE.InstancedMesh | null = null;
   private readonly dummy = new THREE.Object3D();
 
   private readonly listeners: ChunkActivatedListener[] = [];
   private debugVisual: boolean;
+  private renderAllChunks = false; // 正常遊玩只繪製 3×3 範圍內的建築與廢車；?debug 按 Z 拉遠才全畫
+  private worldSeed = randomWorldSeed();
   private playerCx = Number.NaN;
   private playerCz = Number.NaN;
 
@@ -63,8 +93,16 @@ export class ChunkManager {
   activations = 0;
   created = 0;
 
-  constructor(scene: THREE.Scene, debugVisual = false) {
+  constructor(
+    scene: THREE.Scene,
+    debugVisual = false,
+    vehicles: VehicleModelSet | null = null,
+    buildings: BuildingModelSet | null = null,
+  ) {
     this.debugVisual = debugVisual;
+    this.vehicles = vehicles;
+    this.buildings = buildings;
+    this.buildingTints = CONFIG.buildings.bgTintPalette.map((hex) => new THREE.Color(hex));
     const w = CONFIG.world;
     const isMobile = window.matchMedia('(pointer: coarse)').matches;
     const floorAniso = isMobile ? 1 : 4;
@@ -76,10 +114,14 @@ export class ChunkManager {
     const texLoader = new THREE.TextureLoader();
     for (const tpl of ROAD_TEMPLATES) {
       this.debugFloorMaterials.push(new THREE.MeshLambertMaterial({ map: makeTemplateTexture(tpl, floorAniso) }));
-      const map = texLoader.load(import.meta.env.BASE_URL + tpl.floorTextureUrl);
-      map.colorSpace = THREE.SRGBColorSpace;
-      map.anisotropy = floorAniso;
-      this.texturedFloorMaterials.push(new THREE.MeshLambertMaterial({ map }));
+      const mats: THREE.MeshLambertMaterial[] = [];
+      for (const url of tpl.floorTextureUrls) {
+        const map = texLoader.load(import.meta.env.BASE_URL + url);
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.anisotropy = floorAniso;
+        mats.push(new THREE.MeshLambertMaterial({ map }));
+      }
+      this.texturedFloorMaterials.push(mats);
     }
 
     // ?debug 模式：半透明純灰模，底下露出編號貼圖與遮擋範圍
@@ -104,7 +146,7 @@ export class ChunkManager {
       }),
     };
 
-    // 正常遊玩模式：馬路灰塊隱藏，建築與障礙為暗夜深灰不透明方塊
+    // 正常遊玩模式：馬路灰塊隱藏，建築與障礙為暗夜深灰不透明方塊（無 3D 模型時當備案）
     this.normalMats = {
       road: this.debugMats.road,
       building: new THREE.MeshLambertMaterial({ color: 0x221d2b }),
@@ -112,13 +154,17 @@ export class ChunkManager {
     };
 
     const maxChunks = w.poolSize;
-    const floorMats = debugVisual ? this.debugFloorMaterials : this.texturedFloorMaterials;
     for (let i = 0; i < ROAD_TEMPLATES.length; i++) {
-      const m = new THREE.InstancedMesh(floorGeo, floorMats[i], maxChunks);
-      m.count = 0;
-      m.frustumCulled = false;
-      scene.add(m);
-      this.floorBatches.push(m);
+      const variants: THREE.InstancedMesh[] = [];
+      for (let v = 0; v < this.texturedFloorMaterials[i].length; v++) {
+        const mat = debugVisual ? this.debugFloorMaterials[i] : this.texturedFloorMaterials[i][v];
+        const m = new THREE.InstancedMesh(floorGeo, mat, maxChunks);
+        m.count = 0;
+        m.frustumCulled = false;
+        scene.add(m);
+        variants.push(m);
+      }
+      this.floorBatches.push(variants);
     }
 
     const boxMats = debugVisual ? this.debugMats : this.normalMats;
@@ -133,13 +179,81 @@ export class ChunkManager {
     this.obstacleBatch.count = 0;
     this.obstacleBatch.frustumCulled = false;
     this.obstacleBatch.renderOrder = 2;
+    this.obstacleBatch.visible = debugVisual || vehicles === null;
     scene.add(this.obstacleBatch);
 
-    this.buildingBatch = new THREE.InstancedMesh(unitBoxGeo, boxMats.building, maxChunks * 6);
+    this.buildingBatch = new THREE.InstancedMesh(unitBoxGeo, boxMats.building, maxChunks * 10);
     this.buildingBatch.count = 0;
     this.buildingBatch.frustumCulled = false;
     this.buildingBatch.renderOrder = 3;
+    this.buildingBatch.visible = debugVisual || buildings === null;
     scene.add(this.buildingBatch);
+
+    if (buildings) {
+      const showBldgs = !debugVisual;
+      const byKind = {} as Record<BuildingKind, THREE.InstancedMesh>;
+      for (const kind of BUILDING_KINDS) {
+        const asset = buildings[kind];
+        const cap = kind === 'store711' || kind === 'storeFamilyMart' ? maxChunks * 2 : maxChunks * 10;
+        const m = new THREE.InstancedMesh(asset.geometry, asset.material, cap);
+        m.count = 0;
+        m.frustumCulled = false;
+        m.visible = showBldgs;
+        // 預先建立 instanceColor 緩衝，確保開局 renderer.compile 一次編完 shader 不卡頓
+        if (kind !== 'store711' && kind !== 'storeFamilyMart') m.setColorAt(0, this.buildingTints[0]);
+        scene.add(m);
+        byKind[kind] = m;
+      }
+      this.buildingModelBatches = byKind;
+    }
+
+    if (vehicles) {
+      const maxVehicles = maxChunks * 4;
+      const showVehicles = !debugVisual;
+      const shadowGeo = new THREE.PlaneGeometry(1, 1);
+      shadowGeo.rotateX(-Math.PI / 2);
+      const shadowBatch = new THREE.InstancedMesh(shadowGeo, vehicles.shadowMaterial, maxVehicles);
+      shadowBatch.count = 0;
+      shadowBatch.frustumCulled = false;
+      shadowBatch.renderOrder = 1;
+      shadowBatch.visible = showVehicles;
+      scene.add(shadowBatch);
+      this.vehicleShadowBatch = shadowBatch;
+
+      for (const mat of vehicles.sedan.materials) {
+        const m = new THREE.InstancedMesh(vehicles.sedan.geometry, mat, maxVehicles);
+        m.count = 0;
+        m.frustumCulled = false;
+        m.visible = showVehicles;
+        scene.add(m);
+        this.sedanBatches.push(m);
+      }
+      if (vehicles.sedan.outlineGeometry && vehicles.sedan.outlineMaterial) {
+        const m = new THREE.InstancedMesh(vehicles.sedan.outlineGeometry, vehicles.sedan.outlineMaterial, maxVehicles);
+        m.count = 0;
+        m.frustumCulled = false;
+        m.visible = showVehicles;
+        scene.add(m);
+        this.sedanOutlineBatch = m;
+      }
+
+      for (const mat of vehicles.truck.materials) {
+        const m = new THREE.InstancedMesh(vehicles.truck.geometry, mat, maxVehicles);
+        m.count = 0;
+        m.frustumCulled = false;
+        m.visible = showVehicles;
+        scene.add(m);
+        this.truckBatches.push(m);
+      }
+      if (vehicles.truck.outlineGeometry && vehicles.truck.outlineMaterial) {
+        const m = new THREE.InstancedMesh(vehicles.truck.outlineGeometry, vehicles.truck.outlineMaterial, maxVehicles);
+        m.count = 0;
+        m.frustumCulled = false;
+        m.visible = showVehicles;
+        scene.add(m);
+        this.truckOutlineBatch = m;
+      }
+    }
 
     for (let i = 0; i < maxChunks; i++) this.pool.push(this.createChunk());
   }
@@ -153,12 +267,34 @@ export class ChunkManager {
   setDebugVisual(on: boolean): void {
     if (this.debugVisual === on) return;
     this.debugVisual = on;
-    const floorMats = on ? this.debugFloorMaterials : this.texturedFloorMaterials;
     const boxMats = on ? this.debugMats : this.normalMats;
-    for (let i = 0; i < this.floorBatches.length; i++) this.floorBatches[i].material = floorMats[i];
+    for (let i = 0; i < this.floorBatches.length; i++) {
+      for (let v = 0; v < this.floorBatches[i].length; v++) {
+        this.floorBatches[i][v].material = on ? this.debugFloorMaterials[i] : this.texturedFloorMaterials[i][v];
+      }
+    }
     this.roadBatch.visible = on;
     this.buildingBatch.material = boxMats.building;
+    this.buildingBatch.visible = on || this.buildings === null;
     this.obstacleBatch.material = boxMats.obstacle;
+    this.obstacleBatch.visible = on || this.vehicles === null;
+    const showBldgs = !on && this.buildings !== null;
+    if (this.buildingModelBatches) {
+      for (const kind of BUILDING_KINDS) this.buildingModelBatches[kind].visible = showBldgs;
+    }
+    const showVehicles = !on && this.vehicles !== null;
+    for (const m of this.sedanBatches) m.visible = showVehicles;
+    for (const m of this.truckBatches) m.visible = showVehicles;
+    if (this.sedanOutlineBatch) this.sedanOutlineBatch.visible = showVehicles;
+    if (this.truckOutlineBatch) this.truckOutlineBatch.visible = showVehicles;
+    if (this.vehicleShadowBatch) this.vehicleShadowBatch.visible = showVehicles;
+  }
+
+  /** ?debug 拉遠鏡頭（Z 鍵）時改為繪製全部 5×5 緩衝區塊；正常遊玩只畫 3×3 範圍內省 ~60% 頂點 */
+  setRenderAllChunks(on: boolean): void {
+    if (this.renderAllChunks === on) return;
+    this.renderAllChunks = on;
+    if (this.active.size > 0) this.rebuildInstances();
   }
 
   onChunkActivated(fn: ChunkActivatedListener): void {
@@ -183,18 +319,34 @@ export class ChunkManager {
     const c = this.active.get(key(this.playerCx, this.playerCz));
     if (!c) return '-';
     const tpl = ROAD_TEMPLATES[c.templateId];
-    return `${tpl.code} (${tpl.name}) rot=${c.rotation * 90}°`;
+    return `${tpl.code} v${c.floorVariant + 1} (${tpl.name}) rot=${c.rotation * 90}°`;
+  }
+
+  get seed(): number {
+    return this.worldSeed;
   }
 
   reset(): void {
     for (const c of this.active.values()) this.pool.push(c);
     this.active.clear();
+    this.solidsCache.clear();
+    this.worldSeed = randomWorldSeed();
     this.playerCx = Number.NaN;
     this.playerCz = Number.NaN;
-    for (const m of this.floorBatches) m.count = 0;
+    for (const variants of this.floorBatches) {
+      for (const m of variants) m.count = 0;
+    }
     this.roadBatch.count = 0;
     this.buildingBatch.count = 0;
     this.obstacleBatch.count = 0;
+    if (this.buildingModelBatches) {
+      for (const kind of BUILDING_KINDS) this.buildingModelBatches[kind].count = 0;
+    }
+    for (const m of this.sedanBatches) m.count = 0;
+    for (const m of this.truckBatches) m.count = 0;
+    if (this.sedanOutlineBatch) this.sedanOutlineBatch.count = 0;
+    if (this.truckOutlineBatch) this.truckOutlineBatch.count = 0;
+    if (this.vehicleShadowBatch) this.vehicleShadowBatch.count = 0;
   }
 
   /** 每幀呼叫；只有跨區塊時才真正載入 / 回收並重建一次實例緩衝 */
@@ -372,9 +524,10 @@ export class ChunkManager {
     if (c) return c.solids;
     let s = this.solidsCache.get(k);
     if (!s) {
-      const choice = pickChunkRoad(cx, cz, chunkHash(cx, cz));
+      const h = chunkHash(cx, cz, this.worldSeed);
+      const choice = pickChunkRoad(cx, cz, h, this.worldSeed);
       s = [];
-      buildSolids(cx, cz, choice.templateId, choice.rotation, s);
+      buildSolids(cx, cz, choice.templateId, choice.rotation, h, s);
       if (this.solidsCache.size >= 256) {
         const oldest = this.solidsCache.keys().next().value;
         if (oldest !== undefined) this.solidsCache.delete(oldest);
@@ -390,17 +543,19 @@ export class ChunkManager {
     if (this.active.has(k)) return false;
 
     const c = this.pool.pop() ?? this.createChunk();
-    const h = chunkHash(cx, cz);
-    const choice = pickChunkRoad(cx, cz, h);
+    const h = chunkHash(cx, cz, this.worldSeed);
+    const choice = pickChunkRoad(cx, cz, h, this.worldSeed);
 
     c.cx = cx;
     c.cz = cz;
+    c.hash = h;
     c.templateId = choice.templateId;
+    c.floorVariant = (h >>> 12) % ROAD_TEMPLATES[choice.templateId].floorTextureUrls.length;
     c.rotation = choice.rotation;
 
     // 預先將本地實心長方體轉為世界空間 AABB（和未載入區塊共用同一套算法）
     c.solids.length = 0;
-    buildSolids(cx, cz, c.templateId, c.rotation, c.solids);
+    buildSolids(cx, cz, c.templateId, c.rotation, h, c.solids);
 
     this.active.set(k, c);
     this.activations++;
@@ -408,11 +563,25 @@ export class ChunkManager {
     return true;
   }
 
-  /** 將所有啟用中區塊的地板與建築／障礙寫入全域 InstancedMesh（僅跨區塊時觸發，平時零成本） */
+  /** 將啟用中區塊的地板、建築與廢棄車輛寫入全域 InstancedMesh（僅跨區塊時觸發，平時零成本） */
   private rebuildInstances(): void {
     const size = CONFIG.world.chunkSize;
+    const baseLot = CONFIG.buildings.baseFootprint;
+    const visRad = CONFIG.world.loadRadius;
     const d = this.dummy;
-    const floorCounts = new Int32Array(this.floorBatches.length);
+    const floorCounts = this.floorBatches.map((variants) => new Int32Array(variants.length));
+    const bldgCounts: Record<BuildingKind, number> = {
+      low: 0,
+      mid: 0,
+      tall: 0,
+      store711: 0,
+      storeFamilyMart: 0,
+    };
+    const sedanCounts = new Int32Array(this.sedanBatches.length);
+    const truckCounts = new Int32Array(this.truckBatches.length);
+    let sedanOutN = 0;
+    let truckOutN = 0;
+    let shadowN = 0;
     let roadN = 0;
     let bldgN = 0;
     let obsN = 0;
@@ -421,33 +590,123 @@ export class ChunkManager {
       const wx = c.cx * size;
       const wz = c.cz * size;
 
-      // 地板（依模板分批）
+      // 地板（依道路拓撲與 3 套變體分批）
       d.position.set(wx, 0, wz);
       d.rotation.set(0, (c.rotation * Math.PI) / 2, 0);
       d.scale.set(1, 1, 1);
       d.updateMatrix();
-      const fi = floorCounts[c.templateId]++;
-      this.floorBatches[c.templateId].setMatrixAt(fi, d.matrix);
+      const fi = floorCounts[c.templateId][c.floorVariant]++;
+      this.floorBatches[c.templateId][c.floorVariant].setMatrixAt(fi, d.matrix);
 
-      // 建築 / 障礙 / 除錯馬路色帶（90° 旋轉對調寬深，直接用無旋轉縮放矩陣）
+      // 外圈緩衝區塊（超過 loadRadius）完全在 55° 鏡頭視野與霧距之外，正常遊玩略過建築與廢車頂點繪製（省 ~60%）
+      if (
+        !this.renderAllChunks &&
+        (Math.abs(c.cx - this.playerCx) > visRad || Math.abs(c.cz - this.playerCz) > visRad)
+      ) {
+        continue;
+      }
+
+      // 建築 / 廢棄車輛 / 除錯馬路色帶
       const tpl = ROAD_TEMPLATES[c.templateId];
       const swap = (c.rotation & 1) === 1;
-      d.rotation.set(0, 0, 0);
+      let obsIdx = 0;
+      let bldgIdx = 0;
+      let chunkHasStore = false;
       for (const box of tpl.boxes) {
         const [rx, rz] = rotateLocalXZ(box.x, box.z, c.rotation);
+        if (box.role === 'obstacle') {
+          const rv = resolveObstacleVehicle(box, c.hash, obsIdx++);
+          // 除錯灰模 / 無模型備案方塊（與碰撞箱完全一致）
+          d.rotation.set(0, 0, 0);
+          d.position.set(wx + rx, rv.h * 0.5, wz + rz);
+          d.scale.set(swap ? rv.d : rv.w, rv.h, swap ? rv.w : rv.d);
+          d.updateMatrix();
+          this.obstacleBatch.setMatrixAt(obsN++, d.matrix);
+
+          if (this.vehicles) {
+            const worldYaw =
+              (rv.alongZ ? Math.PI / 2 : 0) + (c.rotation * Math.PI) / 2 + (rv.flip ? Math.PI : 0);
+            d.position.set(wx + rx, 0, wz + rz);
+            d.rotation.set(0, worldYaw, 0);
+            d.scale.set(1, 1, 1);
+            d.updateMatrix();
+
+            if (rv.kind === 'sedan') {
+              const si = sedanCounts[rv.colorIdx]++;
+              this.sedanBatches[rv.colorIdx].setMatrixAt(si, d.matrix);
+              if (this.sedanOutlineBatch) this.sedanOutlineBatch.setMatrixAt(sedanOutN++, d.matrix);
+            } else {
+              const ti = truckCounts[rv.colorIdx]++;
+              this.truckBatches[rv.colorIdx].setMatrixAt(ti, d.matrix);
+              if (this.truckOutlineBatch) this.truckOutlineBatch.setMatrixAt(truckOutN++, d.matrix);
+            }
+
+            if (this.vehicleShadowBatch) {
+              const asset = rv.kind === 'sedan' ? this.vehicles.sedan : this.vehicles.truck;
+              d.position.set(wx + rx, 0.025, wz + rz);
+              d.rotation.set(0, worldYaw, 0);
+              d.scale.set(asset.shadowLength, 1, asset.shadowWidth);
+              d.updateMatrix();
+              this.vehicleShadowBatch.setMatrixAt(shadowN++, d.matrix);
+            }
+          }
+          continue;
+        }
+
+        if (box.role === 'building') {
+          // 開局 (0,0) 只在西北角放 1 間超商（依 seed 隨機 7-11 或全家，不會同路口擠兩間）；其他區塊最多 1 間且低機率出現
+          let forcedKind: BuildingKind | undefined;
+          let forceFaceSouth = false;
+          if (c.cx === 0 && c.cz === 0 && rz < 0 && rx < 0) {
+            forcedKind = (this.worldSeed & 1) === 0 ? 'store711' : 'storeFamilyMart';
+            forceFaceSouth = true;
+          }
+          const allowStore = !chunkHasStore && !(c.cx === 0 && c.cz === 0);
+          const rb = resolveBuilding(box, c.hash, bldgIdx++, allowStore, forcedKind);
+          if (rb.kind === 'store711' || rb.kind === 'storeFamilyMart') chunkHasStore = true;
+
+          // 除錯灰模 / 無模型備案方塊（高度同步該棟實際樓高）
+          d.rotation.set(0, 0, 0);
+          d.position.set(wx + rx, rb.height * 0.5, wz + rz);
+          d.scale.set(swap ? box.d : box.w, rb.height, swap ? box.w : box.d);
+          d.updateMatrix();
+          this.buildingBatch.setMatrixAt(bldgN++, d.matrix);
+
+          if (this.buildingModelBatches) {
+            const front = box.front ?? 'S';
+            const worldYaw = forceFaceSouth ? 0 : frontDirToYaw(front) + (c.rotation * Math.PI) / 2;
+            const ew = front === 'E' || front === 'W';
+            const frontSpan = ew ? box.d : box.w;
+            const depthSpan = ew ? box.w : box.d;
+            d.position.set(wx + rx, 0, wz + rz);
+            d.rotation.set(0, worldYaw, 0);
+            d.scale.set(frontSpan / baseLot, 1, depthSpan / baseLot);
+            d.updateMatrix();
+            const mesh = this.buildingModelBatches[rb.kind];
+            const bi = bldgCounts[rb.kind]++;
+            mesh.setMatrixAt(bi, d.matrix);
+            // 一般建築用 GPU 實例染色套暗夜冷紫背景濾鏡（每種高度只佔 1 draw call 仍有多種色調）
+            if (rb.kind !== 'store711' && rb.kind !== 'storeFamilyMart') {
+              mesh.setColorAt(bi, this.buildingTints[rb.skinIdx]);
+            }
+          }
+          continue;
+        }
+
+        d.rotation.set(0, 0, 0);
         d.position.set(wx + rx, box.h * 0.5, wz + rz);
         d.scale.set(swap ? box.d : box.w, box.h, swap ? box.w : box.d);
         d.updateMatrix();
-        if (box.role === 'road') this.roadBatch.setMatrixAt(roadN++, d.matrix);
-        else if (box.role === 'building') this.buildingBatch.setMatrixAt(bldgN++, d.matrix);
-        else this.obstacleBatch.setMatrixAt(obsN++, d.matrix);
+        this.roadBatch.setMatrixAt(roadN++, d.matrix);
       }
     }
 
     for (let i = 0; i < this.floorBatches.length; i++) {
-      const m = this.floorBatches[i];
-      m.count = floorCounts[i];
-      if (m.count > 0) m.instanceMatrix.needsUpdate = true;
+      for (let v = 0; v < this.floorBatches[i].length; v++) {
+        const m = this.floorBatches[i][v];
+        m.count = floorCounts[i][v];
+        if (m.count > 0) m.instanceMatrix.needsUpdate = true;
+      }
     }
     this.roadBatch.count = roadN;
     if (roadN > 0) this.roadBatch.instanceMatrix.needsUpdate = true;
@@ -455,27 +714,76 @@ export class ChunkManager {
     if (bldgN > 0) this.buildingBatch.instanceMatrix.needsUpdate = true;
     this.obstacleBatch.count = obsN;
     if (obsN > 0) this.obstacleBatch.instanceMatrix.needsUpdate = true;
+
+    if (this.buildingModelBatches) {
+      for (const kind of BUILDING_KINDS) {
+        const m = this.buildingModelBatches[kind];
+        m.count = bldgCounts[kind];
+        if (m.count > 0) {
+          m.instanceMatrix.needsUpdate = true;
+          if (m.instanceColor) m.instanceColor.needsUpdate = true;
+        }
+      }
+    }
+
+    for (let i = 0; i < this.sedanBatches.length; i++) {
+      const m = this.sedanBatches[i];
+      m.count = sedanCounts[i];
+      if (m.count > 0) m.instanceMatrix.needsUpdate = true;
+    }
+    for (let i = 0; i < this.truckBatches.length; i++) {
+      const m = this.truckBatches[i];
+      m.count = truckCounts[i];
+      if (m.count > 0) m.instanceMatrix.needsUpdate = true;
+    }
+    if (this.sedanOutlineBatch) {
+      this.sedanOutlineBatch.count = sedanOutN;
+      if (sedanOutN > 0) this.sedanOutlineBatch.instanceMatrix.needsUpdate = true;
+    }
+    if (this.truckOutlineBatch) {
+      this.truckOutlineBatch.count = truckOutN;
+      if (truckOutN > 0) this.truckOutlineBatch.instanceMatrix.needsUpdate = true;
+    }
+    if (this.vehicleShadowBatch) {
+      this.vehicleShadowBatch.count = shadowN;
+      if (shadowN > 0) this.vehicleShadowBatch.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private createChunk(): Chunk {
     this.created++;
-    return { cx: 0, cz: 0, templateId: 0, rotation: 0, solids: [] };
+    return { cx: 0, cz: 0, hash: 0, templateId: 0, floorVariant: 0, rotation: 0, solids: [] };
   }
 }
 
 const byDist = (p: { d: number }, q: { d: number }): number => p.d - q.d;
 
-/** 把模板的本地實心長方體轉為世界空間 AABB（90° 旋轉只需對調寬深） */
-function buildSolids(cx: number, cz: number, templateId: number, rotation: number, out: WorldBox[]): void {
+/** 把模板的本地實心長方體轉為世界空間 AABB（90° 旋轉只需對調寬深；廢車依雜湊取得實際尺寸） */
+function buildSolids(
+  cx: number,
+  cz: number,
+  templateId: number,
+  rotation: number,
+  cellHash: number,
+  out: WorldBox[],
+): void {
   const size = CONFIG.world.chunkSize;
   const wx = cx * size;
   const wz = cz * size;
   const swap = (rotation & 1) === 1;
+  let obsIdx = 0;
   for (const box of ROAD_TEMPLATES[templateId].boxes) {
     if (!box.solid) continue;
+    let w = box.w;
+    let d = box.d;
+    if (box.role === 'obstacle') {
+      const rv = resolveObstacleVehicle(box, cellHash, obsIdx++);
+      w = rv.w;
+      d = rv.d;
+    }
     const [rx, rz] = rotateLocalXZ(box.x, box.z, rotation);
-    const hw = (swap ? box.d : box.w) * 0.5;
-    const hd = (swap ? box.w : box.d) * 0.5;
+    const hw = (swap ? d : w) * 0.5;
+    const hd = (swap ? w : d) * 0.5;
     out.push({ minX: wx + rx - hw, maxX: wx + rx + hw, minZ: wz + rz - hd, maxZ: wz + rz + hd });
   }
 }

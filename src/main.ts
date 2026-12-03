@@ -2,6 +2,8 @@ import './style.css';
 import { Game } from './core/Game';
 import { loadPlayerModel } from './entities/PlayerModel';
 import { loadZombieModels } from './entities/ZombieModels';
+import { loadBuildingModels } from './world/BuildingModels';
+import { loadVehicleModels } from './world/VehicleModels';
 
 // iOS Safari：擋掉雙指縮放與長按選單
 document.addEventListener('gesturestart', (e) => e.preventDefault());
@@ -17,8 +19,13 @@ loading.innerHTML = '<div class="px-title big">LOADING</div><div class="ov-sub b
 document.body.appendChild(loading);
 
 async function boot(): Promise<void> {
-  const [playerModel, zombieModels] = await Promise.all([loadPlayerModel(), loadZombieModels()]);
-  const game = new Game(app, playerModel, zombieModels);
+  const [playerModel, zombieModels, vehicleModels, buildingModels] = await Promise.all([
+    loadPlayerModel(),
+    loadZombieModels(),
+    loadVehicleModels(),
+    loadBuildingModels(),
+  ]);
+  const game = new Game(app, playerModel, zombieModels, vehicleModels, buildingModels);
   loading.remove();
   game.start();
   if (import.meta.env.DEV) {

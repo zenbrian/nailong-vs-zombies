@@ -18,6 +18,8 @@ import { GOLD_SPECIALS } from '../systems/Specials';
 import { LevelUpModal } from '../ui/LevelUpModal';
 import { CameraRig } from '../world/CameraRig';
 import { ChunkManager } from '../world/ChunkManager';
+import type { BuildingModelSet } from '../world/BuildingModels';
+import type { VehicleModelSet } from '../world/VehicleModels';
 import { SpatialHash } from '../systems/SpatialHash';
 import { Spawner } from '../systems/Spawner';
 import { createDifficulty, difficultyAt } from '../systems/Difficulty';
@@ -139,6 +141,8 @@ export class Game {
     private readonly root: HTMLElement,
     playerModel: PlayerModel | null = null,
     zombieModels: ZombieModelSet | null = null,
+    vehicleModels: VehicleModelSet | null = null,
+    buildingModels: BuildingModelSet | null = null,
   ) {
     // ── 渲染器 ──
     const isMobile = window.matchMedia('(pointer: coarse)').matches;
@@ -160,7 +164,7 @@ export class Game {
 
     const isDebug = new URLSearchParams(location.search).has('debug');
     this.rig = new CameraRig(window.innerWidth / window.innerHeight);
-    this.chunks = new ChunkManager(this.scene, isDebug);
+    this.chunks = new ChunkManager(this.scene, isDebug, vehicleModels, buildingModels);
     this.player = new Player(this.scene, playerModel);
     // 金卡「奶粉！」的粉色夥伴：開局就建好（藏起來），選到卡時才出場，避免當下卡頓
     this.buddy = new Buddy(this.scene, playerModel ? clonePinkPlayerModel(playerModel) : null);
@@ -303,7 +307,7 @@ export class Game {
     if (this.buddy.active) {
       const bm = this.buddyMuzzle;
       if (this.buddy.update(dt, p, this.milkShot, en, this.hash, this.chunks, this.projectiles, this.particles, bm)) {
-        const flame = this.progression.specials.has('berserk') ? BERSERK_MUZZLE : undefined;
+        const flame = fx.has('berserk') ? BERSERK_MUZZLE : undefined;
         this.particles.muzzle(bm.x, this.projectiles.y, bm.z, bm.dx, bm.dz, flame);
       }
     }
@@ -342,12 +346,13 @@ export class Game {
     for (let i = en.count - 1; i >= 0; i--) {
       if (en.hp[i] <= 0) {
         this.kills++;
+        const isTank = en.kind[i] === TANK;
         // 金卡「吸血」：回復最大血量的一定比例（坦克比較多）
-        if (ls) stolen += en.kind[i] === TANK ? ls.tankHealPct : ls.healPct;
+        if (ls) stolen += isTank ? ls.tankHealPct : ls.healPct;
         // 殺死直接拿經驗（坦克給比較多；「大胃王」有加成）
         this.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[en.kind[i]].xp * p.stats.xpMul);
         this.particles.death(en.x[i], en.z[i]);
-        this.pickups.onKill(en.x[i], en.z[i], en.kind[i] === TANK);
+        this.pickups.onKill(en.x[i], en.z[i], isTank);
         en.remove(i);
       }
     }
@@ -645,7 +650,7 @@ export class Game {
         `bullets ${this.projectiles.count}  xp ${this.progression.xp.toFixed(1)}/${this.progression.xpToNext()} (×${p.stats.xpMul.toFixed(2)})\n` +
         `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}  candy ${this.pickups.countOf(CANDY)}  (run ${this.candies})\n` +
         `chunkMax ${this.diff.chunkMax.toFixed(1)}  perSec ${this.diff.perSec.toFixed(2)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}  runner ${Math.round(this.diff.runner * 100)}%  tanks ${Math.floor(this.diff.tanks)}\n` +
-        `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
+        `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  seed ${c.seed.toString(16).padStart(8, '0')}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
         `gold ${fx.ownedGold.join(',') || '-'}  adrenaline ${fx.timers.adrenaline.toFixed(1)}s  berserk ${fx.timers.berserk.toFixed(1)}s  shot ${this.milkShot.stats.damage.toFixed(1)}dmg / ${this.milkShot.stats.interval.toFixed(3)}s${fx.force ? `  next: ${fx.force}` : ''}\n` +
         `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [M] map ${c.isDebugVisual ? 'GREYBOX' : 'textured'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [L] level up  [P] pickups  [G]/[R] next gold/red`
       );
@@ -729,6 +734,7 @@ export class Game {
   private setDebugZoom(on: boolean): void {
     this.debugZoom = on;
     this.rig.setZoom(on ? 4 : 1);
+    this.chunks.setRenderAllChunks(on);
     const r = CONFIG.render;
     this.scene.fog = on ? null : new THREE.Fog(r.background, r.fogNear, r.fogFar);
   }

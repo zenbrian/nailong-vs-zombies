@@ -325,4 +325,72 @@ export const CONFIG = {
     poolSize: 25, // (2*unloadRadius+1)^2：同時存在的區塊上限
   },
 
+  // 路邊廢棄車輛（一般小型車 5 色、貨車 3 色；模型由 tools/build-vehicles.mjs、貼圖由 tools/pack-vehicle-textures.mjs 產生）
+  vehicles: {
+    sedan: {
+      modelUrl: 'models/vehicle_sedan.glb',
+      textureUrls: [
+        'textures/vehicles/sedan_1_red.jpg',
+        'textures/vehicles/sedan_2_yellow.jpg',
+        'textures/vehicles/sedan_3_blue.jpg',
+        'textures/vehicles/sedan_4_white.jpg',
+        'textures/vehicles/sedan_5_green.jpg',
+      ] as readonly string[],
+      length: 4.1,
+      width: 2.0,
+      height: 1.5,
+    },
+    truck: {
+      modelUrl: 'models/vehicle_truck.glb',
+      textureUrls: [
+        'textures/vehicles/truck_1_white.jpg',
+        'textures/vehicles/truck_2_orange.jpg',
+        'textures/vehicles/truck_3_olive.jpg',
+      ] as readonly string[],
+      length: 5.5,
+      width: 2.24,
+      height: 2.48,
+    },
+    outlineWidth: 0.03,
+    outlineDepthPush: 0.09,
+  },
+
+  // 路邊 3D 建築群（暗夜冷紫背景濾鏡 + 5 個合併 InstancedMesh；一般建築用 256px 貼圖＋實例染色，超商僅招牌與落地窗微發光）
+  buildings: {
+    baseFootprint: 7.5, // 模型基準佔地 7.5 × 7.5
+    // 一般建築每棟實例的暗夜背景濾鏡色票（壓暗約 35% 並帶微暗紫冷調，融入遠霧 #2a1438）
+    bgTintPalette: [0x9c95b2, 0xb09aa6, 0x92a4b0, 0xa69fae, 0x968fae] as readonly number[],
+    // 便利商店本體牆面／屋頂一樣套暗夜濾鏡；招牌與落地窗則靠 emissiveMap 單獨發光
+    storeBaseTint: 0xa69eb8,
+    storeEmissiveIntensity: 0.48,
+    low: {
+      modelUrl: 'models/bldg_low.glb',
+      textureUrl: 'textures/buildings/bldg_low.jpg',
+      height: 3.0,
+    },
+    mid: {
+      modelUrl: 'models/bldg_mid.glb',
+      textureUrl: 'textures/buildings/bldg_mid.jpg',
+      height: 4.2,
+    },
+    tall: {
+      modelUrl: 'models/bldg_tall.glb',
+      textureUrl: 'textures/buildings/bldg_tall.jpg',
+      height: 5.1,
+    },
+    store711: {
+      modelUrl: 'models/bldg_711.glb',
+      textureUrl: 'textures/buildings/bldg_711.jpg',
+      emissiveUrl: 'textures/buildings/bldg_711_emissive.jpg',
+      height: 3.45,
+    },
+    storeFamilyMart: {
+      modelUrl: 'models/bldg_familymart.glb',
+      textureUrl: 'textures/buildings/bldg_familymart.jpg',
+      emissiveUrl: 'textures/buildings/bldg_familymart_emissive.jpg',
+      height: 3.45,
+    },
+  },
+
+  // 音效系統（Web Audio 即時合成＋預留 BGM 介面）
 } as const;
