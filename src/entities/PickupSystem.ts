@@ -154,7 +154,7 @@ export class PickupSystem {
     return placed;
   }
 
-  /** 殭屍死亡時呼叫：低機率掉補給；坦克必掉幾顆奶糖，其他殭屍低機率掉一顆 */
+  /** 殭屍死亡時呼叫：低機率掉閃電（愛心只在地圖上生成）；坦克必掉幾顆奶糖，其他殭屍低機率掉一顆 */
   onKill(x: number, z: number, isTank: boolean): void {
     const c = CONFIG.pickup;
     const cd = CONFIG.candy;

@@ -114,11 +114,11 @@ export const CONFIG = {
     healAmount: 25,
     energyAmount: 40,
     // 隨機生成：每個新載入的區塊各擲一次
-    chunkHealChance: 0.36,
+    chunkHealChance: 0.5, // v0.18 由 0.36 提高（殺殭屍不再掉愛心，回血改靠跑圖）
     chunkEnergyChance: 0.42,
     chunkCooldown: 60, // 同一區塊多久內不會再生補給（秒）
-    // 殭屍掉落（低機率，補給主要靠探索新區塊取得）：約 125 隻掉一顆愛心、90 隻掉一顆閃電
-    killHealChance: 0.008,
+    // 殭屍掉落（低機率，補給主要靠探索新區塊取得）：不掉愛心（v0.18 起），約 90 隻掉一顆閃電
+    killHealChance: 0,
     killEnergyChance: 0.011,
     // 拾取：靠近時被吸過來（範圍受「大胃王」影響）
     collectDist: 0.9,
