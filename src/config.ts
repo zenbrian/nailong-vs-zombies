@@ -138,7 +138,8 @@ export const CONFIG = {
   candy: {
     max: 64, // 場上上限（跟愛心／閃電分開算，不會擠掉補給）
     xp: 4, // 每顆給多少經驗（再乘「大胃王」加成）
-    size: 0.95, // 模型寬度（像素風輪廓較方，稍微放大比較好認）
+    size: 1.0, // 模型寬度（含兩端糖紙）
+    tilt: 0, // 額外旋轉（弧度）：像素圖本身已經是左下到右上斜放
     floatHeight: 0.8,
     ringScale: 0.75, // 地面光圈比補給小一點
     swaySpeed: 3, // 左右搖擺的速度（奶糖不整圈轉，一直面向鏡頭）
@@ -151,10 +152,21 @@ export const CONFIG = {
     tankMax: 5,
     // 外觀：像素方塊堆成的奶糖（圖案見 toon.ts 的 CANDY_PIXELS）。
     // 奶白糖身，兩端糖紙一粉一青（不用黃色，避免跟閃電、奶蛙混在一起）
-    bodyColor: 0xfff1d6,
-    highlightColor: 0xffffff,
-    wrapColorA: 0xff4fd8,
-    wrapColorB: 0x3ff2e0,
+    // 每個像素字母的顏色（字母意思見 toon.ts 的 CANDY_PIXELS）；3D 模型與 HUD 圖示共用
+    palette: {
+      H: 0xffffff, // 糖身亮點
+      L: 0xfff1d6, // 糖身亮面
+      M: 0xffd9a8, // 糖身中間色
+      S: 0xf0b27a, // 糖身暗面
+      O: 0xc9805a, // 糖身外框
+      p: 0xff9cf0, // 粉色糖紙：亮
+      P: 0xff4fd8, //           中
+      q: 0xb5179e, //           外框
+      c: 0xa8fff6, // 青色糖紙：亮
+      C: 0x3ff2e0, //           中
+      d: 0x17a89b, //           外框
+    } as Readonly<Record<string, number>>,
+    ringColor: 0xff4fd8, // 地面光圈
   },
 
   progression: {

@@ -31,17 +31,6 @@ export function toonMaterial(color: number): THREE.MeshToonMaterial {
   });
 }
 
-/** 多色卡通材質：顏色來自模型的頂點色（一個 draw call 就能畫出多種顏色） */
-export function toonVertexColorMaterial(): THREE.MeshToonMaterial {
-  return new THREE.MeshToonMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    gradientMap: toonGradient(),
-    emissive: 0x3a2440,
-    emissiveIntensity: 1, // 暗面帶一點紫，跟夜景霧色搭
-  });
-}
-
 /** 描邊材質：只畫背面的純色 */
 export function outlineMaterial(color: number): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
@@ -98,83 +87,105 @@ export function boltGeometry(height: number): THREE.ExtrudeGeometry {
 }
 
 /**
- * 奶糖的像素圖（正面看）：A 粉色糖紙、B 青色糖紙、X 奶白糖身、H 糖身亮點。故意用很少的格子，看起來比較可愛。
- * HUD 的奶糖圖示也用這張圖，畫面上下一致。
+ * 奶糖的像素圖（正面看，左下到右上斜放）：
+ *   糖身  H 亮點、L 亮面、M 中間色、S 暗面、O 糖身外框
+ *   左下粉色糖紙  p 亮、P 中、q 外框（含扭結）
+ *   右上青色糖紙  c 亮、C 中、d 外框（含扭結）
+ * 顏色在 CONFIG.candy.palette；HUD 的奶糖圖示也用這張圖，畫面上下一致。
  */
 export const CANDY_PIXELS: readonly string[] = [
-  'A.......B',
-  'AA.HXX.BB',
-  'AAAXXXBBB',
-  'AA.XXX.BB',
-  'A.......B',
+  '...........ddd..',
+  '...........dccd.',
+  '...........dcCCd',
+  '...........dCCCd',
+  '......OOOOddddd.',
+  '.....OLLLLO.....',
+  '....OLHHLMMO....',
+  '....OLHLMMMO....',
+  '....OLLMMMSO....',
+  '....OLMMMSSO....',
+  '.....OMMSSO.....',
+  '.qqqqqOOOO......',
+  'qPPPq...........',
+  'qPPpq...........',
+  '.qppq...........',
+  '..qqq...........',
 ];
 
-/** 每個格子往前後各長幾格（0 = 只有 1 格厚）：整顆一樣 3 格厚，像把 HUD 圖示直接壓成立體 */
-function candyDepth(_ch: string): number {
-  return 1;
+/** 奶糖厚度（格數）：整顆一樣厚，像把 HUD 圖示壓成立體 */
+const CANDY_THICKNESS = 3;
+
+/** 各方向的面要畫多暗（不打光，用頂點色直接烤出立體感）：正面原色、側面與底面暗一些 */
+const CANDY_SHADE = { front: 1, back: 0.8, top: 0.9, bottom: 0.6, side: 0.75 };
+
+/** 不打光的頂點色材質：像素圖的顏色原封不動畫出來（跟 HUD 圖示一樣），霧仍有效 */
+export function pixelMaterial(): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({ vertexColors: true });
 }
 
 /**
- * 奶糖：用小方塊（體素）堆出來的像素風糖果，配色見 CANDY_PIXELS。
- * 只產生朝外的面（被其他方塊擋住的面不畫），面數很少；每面法線朝正方向，卡通色階下是硬邊色塊。
- * 用頂點色一次畫出多種顏色，整顆糖一個 draw call。width = 整顆糖的寬度。
+ * 奶糖：把像素圖 CANDY_PIXELS 壓成有厚度的立體像素糖，配色見 CONFIG.candy.palette。
+ * - 正面、背面：同一列裡顏色相同的連續格子合併成一個長方形
+ * - 側面：只在外緣（旁邊沒有格子）畫，每格一片、直接貫穿整個厚度
+ * 用頂點色一次畫出所有顏色，整顆糖一個 draw call。
+ * width = 整顆糖的寬度；tilt = 額外旋轉角度（弧度，像素圖本身已經是斜的，預設不轉）。
  */
-export function candyGeometry(width: number, colors: Record<string, number>): THREE.BufferGeometry {
+export function candyGeometry(width: number, colors: Readonly<Record<string, number>>, tilt = 0): THREE.BufferGeometry {
   const rows = CANDY_PIXELS;
   const H = rows.length;
   const W = rows[0].length;
-  // 體素表：key = "x,y,z" → 顏色字元
-  const vox = new Map<string, string>();
-  let maxD = 0;
-  for (let r = 0; r < H; r++) {
-    for (let c = 0; c < W; c++) {
-      const ch = rows[r][c];
-      if (ch === '.') continue;
-      const d = candyDepth(ch);
-      maxD = Math.max(maxD, d);
-      for (let z = -d; z <= d; z++) {
-        // 亮點只畫在正面最外層，其他層用糖身色
-        const face = ch === 'H' && Math.abs(z) !== d ? 'X' : ch;
-        vox.set(`${c},${H - 1 - r},${z}`, face);
-      }
-    }
-  }
+  const T = CANDY_THICKNESS;
+  const at = (c: number, r: number): string => (r >= 0 && r < H && c >= 0 && c < W ? rows[r][c] : '.');
   const lin = new Map<string, THREE.Color>();
   for (const [k, hex] of Object.entries(colors)) lin.set(k, new THREE.Color().setHex(hex)); // 轉成線性色
 
-  // 六個方向：法線、以及該面 4 個角（以方塊左下後角為原點）
-  const FACES: { n: [number, number, number]; v: [number, number, number][] }[] = [
-    { n: [1, 0, 0], v: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]] },
-    { n: [-1, 0, 0], v: [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]] },
-    { n: [0, 1, 0], v: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]] },
-    { n: [0, -1, 0], v: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]] },
-    { n: [0, 0, 1], v: [[1, 0, 1], [1, 1, 1], [0, 1, 1], [0, 0, 1]] },
-    { n: [0, 0, -1], v: [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]] },
-  ];
   const pos: number[] = [];
-  const nrm: number[] = [];
   const col: number[] = [];
-  for (const [key, ch] of vox) {
-    const [x, y, z] = key.split(',').map(Number);
-    const c = lin.get(ch)!;
-    for (const f of FACES) {
-      if (vox.has(`${x + f.n[0]},${y + f.n[1]},${z + f.n[2]}`)) continue; // 被擋住的面不畫
-      const q = f.v.map(([a, b, d]) => [x + a, y + b, z + d]);
-      for (const i of [0, 1, 2, 0, 2, 3]) {
-        pos.push(q[i][0], q[i][1], q[i][2]);
-        nrm.push(f.n[0], f.n[1], f.n[2]);
-        col.push(c.r, c.g, c.b);
+  // 一個四邊形（4 個角依逆時針、從外面看）
+  const quad = (q: number[][], ch: string, shade: number): void => {
+    const c = lin.get(ch) ?? new THREE.Color(1, 0, 1);
+    for (const i of [0, 1, 2, 0, 2, 3]) {
+      pos.push(q[i][0], q[i][1], q[i][2]);
+      col.push(c.r * shade, c.g * shade, c.b * shade);
+    }
+  };
+
+  for (let r = 0; r < H; r++) {
+    const y0 = H - 1 - r; // 圖的第 0 列在最上面
+    const y1 = y0 + 1;
+    // 正面 / 背面：合併同色的連續格子
+    let c = 0;
+    while (c < W) {
+      const ch = at(c, r);
+      if (ch === '.') {
+        c++;
+        continue;
       }
+      let e = c + 1;
+      while (e < W && at(e, r) === ch) e++;
+      quad([[c, y0, T], [e, y0, T], [e, y1, T], [c, y1, T]], ch, CANDY_SHADE.front);
+      quad([[e, y0, 0], [c, y0, 0], [c, y1, 0], [e, y1, 0]], ch, CANDY_SHADE.back);
+      c = e;
+    }
+    // 側面：上下左右沒有格子的那一邊
+    for (let x = 0; x < W; x++) {
+      const ch = at(x, r);
+      if (ch === '.') continue;
+      if (at(x, r - 1) === '.') quad([[x, y1, T], [x + 1, y1, T], [x + 1, y1, 0], [x, y1, 0]], ch, CANDY_SHADE.top);
+      if (at(x, r + 1) === '.') quad([[x, y0, 0], [x + 1, y0, 0], [x + 1, y0, T], [x, y0, T]], ch, CANDY_SHADE.bottom);
+      if (at(x + 1, r) === '.') quad([[x + 1, y0, T], [x + 1, y0, 0], [x + 1, y1, 0], [x + 1, y1, T]], ch, CANDY_SHADE.side);
+      if (at(x - 1, r) === '.') quad([[x, y0, 0], [x, y0, T], [x, y1, T], [x, y1, 0]], ch, CANDY_SHADE.side);
     }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  // 置中（方塊座標是格子角落，所以中心在 W/2、H/2、z 的中間）並縮放到指定寬度
-  geo.translate(-W / 2, -H / 2, -0.5);
+  geo.computeVertexNormals(); // 只給描邊外殼放大用；本體不打光
+  // 置中並縮放到指定寬度
+  geo.translate(-W / 2, -H / 2, -T / 2);
   const s = width / W;
   geo.scale(s, s, s);
+  if (tilt) geo.rotateZ(tilt);
   geo.computeBoundingBox();
   return geo;
 }

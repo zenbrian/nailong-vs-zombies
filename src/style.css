@@ -396,8 +396,8 @@ body::after {
   display: inline-block;
 }
 .hud-right .px-icon.candy {
-  width: 22px;
-  height: auto;
+  width: 20px;
+  height: 20px;
   margin-left: 6px;
 }
 .hud-right .candies.bump {

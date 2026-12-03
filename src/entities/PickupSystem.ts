@@ -6,8 +6,8 @@ import {
   candyGeometry,
   heartGeometry,
   outlineMaterial,
+  pixelMaterial,
   toonMaterial,
-  toonVertexColorMaterial,
 } from '../world/toon';
 import type { Player } from './Player';
 
@@ -72,15 +72,10 @@ export class PickupSystem {
     const geos = [
       heartGeometry(c.size),
       boltGeometry(c.size),
-      candyGeometry(cd.size, {
-        X: cd.bodyColor,
-        H: cd.highlightColor,
-        A: cd.wrapColorA,
-        B: cd.wrapColorB,
-      }),
+      candyGeometry(cd.size, cd.palette, cd.tilt),
     ];
-    const bodyMats = [toonMaterial(c.healColor), toonMaterial(c.energyColor), toonVertexColorMaterial()];
-    const ringColors = [c.healColor, c.energyColor, cd.wrapColorA];
+    const bodyMats = [toonMaterial(c.healColor), toonMaterial(c.energyColor), pixelMaterial()];
+    const ringColors = [c.healColor, c.energyColor, cd.ringColor];
     const caps = [c.max, c.max, cd.max];
     const ringGeo = new THREE.RingGeometry(0.42, 0.62, 24).rotateX(-Math.PI / 2);
     const outlineMat = outlineMaterial(c.outlineColor);

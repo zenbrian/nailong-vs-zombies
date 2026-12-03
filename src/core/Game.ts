@@ -416,7 +416,7 @@ export class Game {
       // 奶糖：一律撿；加經驗（吃「大胃王」加成）＋存一顆貨幣
       this.candies++;
       this.progression.addXp(CONFIG.candy.xp * p.stats.xpMul);
-      this.particles.sparkle(p.x, 0.9, p.z, CONFIG.candy.wrapColorA);
+      this.particles.sparkle(p.x, 0.9, p.z, CONFIG.candy.ringColor);
       return true;
     }
     let gained: number;
