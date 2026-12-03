@@ -81,7 +81,8 @@ function makeVehicleOutlineMaterial(): THREE.MeshBasicMaterial {
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <begin_vertex>',
-        `#include <begin_vertex>\n  transformed += normalize( objectNormal ) * ${v.outlineWidth.toFixed(4)};`,
+        // MeshBasicMaterial 沒有蒙皮／環境貼圖時不會宣告 objectNormal，直接用（已平滑的）normal 屬性
+        `#include <begin_vertex>\n  transformed += normalize( normal ) * ${v.outlineWidth.toFixed(4)};`,
       )
       .replace(
         '#include <project_vertex>',
