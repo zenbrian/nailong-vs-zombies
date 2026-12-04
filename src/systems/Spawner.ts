@@ -10,7 +10,7 @@ import type { DifficultyParams } from './Difficulty';
  * 殭屍生成，兩個來源（優先順序：屍潮 > 區塊刷怪），數量都隨難度表成長：
  *
  * (A) 區塊刷怪：區塊被載入時排進佇列，下一步刷 chunkMin～chunkMax 隻閒晃殭屍。同一區塊冷卻期間不重刷。
- * (C) 屍潮：每 60 秒在奶蛙周圍圍一圈追擊中的殭屍，來襲前 3 秒警告；屍潮殭屍追到死為止。
+ * (C) 屍潮：1:00 第一波，之後每 2 分鐘一波，在奶蛙周圍圍一圈追擊中的殭屍，來襲前 3 秒警告；屍潮殭屍追到死為止。
  *
  * 生成點只用「離奶蛙的距離」判斷（≥ minPlayerDist，已超出正常鏡頭範圍），不看鏡頭，除錯縮放不影響刷怪。
  * 滿額時清掉遠處、畫面外的非屍潮殭屍騰位置（這裡仍看鏡頭，避免玩家看到殭屍憑空消失）。
@@ -19,7 +19,7 @@ export class Spawner {
   private readonly pending: number[] = []; // [cx, cz, cx, cz, ...]
   private readonly lastSpawnAt = new Map<string, number>();
   private readonly pt = { x: 0, z: 0 };
-  private waveTimer: number = CONFIG.spawner.waveInterval;
+  private waveTimer: number = CONFIG.spawner.firstWaveAt;
 
   /** 距離下一波屍潮還有幾秒 */
   get secondsToWave(): number {
@@ -57,7 +57,7 @@ export class Spawner {
   reset(): void {
     this.pending.length = 0;
     this.lastSpawnAt.clear();
-    this.waveTimer = CONFIG.spawner.waveInterval;
+    this.waveTimer = CONFIG.spawner.firstWaveAt;
     this.wavesSpawned = 0;
     this.lastWaveHadBehemoth = false;
     for (const k of Object.keys(this.stats) as (keyof typeof this.stats)[]) this.stats[k] = 0;

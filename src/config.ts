@@ -460,8 +460,8 @@ export const CONFIG = {
     // 殭屍種類（索引 = 種類編號：0 一般、1 快速、2 坦克、3 巨石巨屍）；數值都是乘在上面的基礎值上
     kinds: [
       { name: '一般', speedMul: 1, hpMul: 1, damageMul: 1, scale: 1, knockbackMul: 1, xp: 1 },
-      // 快速型：接近奶蛙奔跑速度（5.0），血少；身上偏紅
-      { name: '快速', speedMul: 1.4, hpMul: 0.5, damageMul: 0.8, scale: 0.92, knockbackMul: 1.2, xp: 1 },
+      // 快速型：比奶蛙走路快很多、但奔跑甩得掉（簡單 4.3、困難 4.5，奶蛙奔跑 5.0）；血少；身上偏紅。原 1.4 太快
+      { name: '快速', speedMul: 1.3, hpMul: 0.5, damageMul: 0.8, scale: 0.92, knockbackMul: 1.2, xp: 1 },
       // 坦克：體型大、很耐打、撞到很痛、幾乎擊不退；身上偏暗
       { name: '坦克', speedMul: 0.72, hpMul: 10, damageMul: 2, scale: 1.4, knockbackMul: 0.15, xp: 10 },
       // 巨石巨屍：2:00 起屍潮登場，血量比巨人更高、能高拋巨石越障並留下持續地形傷害區（反死路龜點）
@@ -480,7 +480,7 @@ export const CONFIG = {
   /** 巨石巨屍（反死路龜點頭目）：2:00 起隨屍潮登場，高拋巨石＋持續地形範圍傷害 */
   behemoth: {
     modelUrl: 'models/zombie_behemoth.glb',
-    spawnMinTime: 120, // 2:00 起屍潮才出現
+    spawnMinTime: 120, // 2:00 之後的屍潮才帶（屍潮改為 1:00、3:00、5:00…，所以實際從 3:00 那波開始）
     maxAlive: 6, // 屍潮刷新時的場上存活上限（原 3）
     hardMax: 6, // 硬性上限：任何來源（含除錯 H）場上最多幾隻；也是模型批次與頭頂血條的容量
     // 每波屍潮帶幾隻：2:00 起 1 隻，之後每 2 分鐘 +1，最多 maxPerWave（實際還要扣掉場上還活著的）
@@ -525,9 +525,10 @@ export const CONFIG = {
     pointRetries: 6,
     groupRadius: 3.5, // 同一群殭屍散開的半徑
     openingFactor: 1, // 開局周圍區塊的刷怪數量倍率（原 0.5；開局殭屍太少找不到，改成跟一般區塊一樣）
-    chunkMin: 2, // 每個新區塊至少刷幾隻（原本 0 起跳，約 1/6 的區塊會空空的）
+    chunkMin: 4, // 每個新區塊至少刷幾隻（原 2；地圖殭屍算經驗包，多一點升級比較順）
     // 屍潮
-    waveInterval: 60, // 每 60 秒一次
+    firstWaveAt: 60, // 第一波 1:00 來
+    waveInterval: 120, // 之後每 2 分鐘一次（3:00、5:00、7:00…），原本每 60 秒太頻繁
     waveWarning: 3, // 來襲前幾秒開始警告
     waveRadius: 22, // 包圍圈半徑（該點在建築裡會再往外推）；跟 minPlayerDist 一樣確保在畫面外
   },
@@ -537,13 +538,13 @@ export const CONFIG = {
     // 前 45 秒熱身；1:00 起殭屍要兩槍才死、數量明顯變多；之後血量成長跟得上能力升級
     // 血量加速成長（跟得上玩家傷害 × 攻速 × 多發的相乘成長）：1:00 13、3:00 32、5:00 60、7:00 110
     // runner = 快速型殭屍佔比（1:00 起出現）；tanks = 每波屍潮帶幾隻坦克
-    // chunkMax = 進入新區塊時每塊最多刷幾隻（最少 spawner.chunkMin）：開局就有一定數量（8，原 5），之後平緩成長（5:00 為 14，之後每分鐘 +1.6）
+    // chunkMax = 進入新區塊時每塊最多刷幾隻（最少 spawner.chunkMin）：地圖殭屍算經驗包，整體 +4（開局 12，5:00 為 18，之後每分鐘 +1.6）
     table: [
-      { t: 0, chunkMax: 8, wave: 15, hpMul: 1.0, runner: 0, tanks: 0 },
-      { t: 45, chunkMax: 9, wave: 22, hpMul: 1.05, runner: 0, tanks: 1 },
-      { t: 90, chunkMax: 10, wave: 32, hpMul: 1.8, runner: 0.15, tanks: 1 },
-      { t: 180, chunkMax: 11, wave: 45, hpMul: 3.2, runner: 0.2, tanks: 2 },
-      { t: 300, chunkMax: 14, wave: 60, hpMul: 6.0, runner: 0.25, tanks: 3 },
+      { t: 0, chunkMax: 12, wave: 15, hpMul: 1.0, runner: 0, tanks: 0 },
+      { t: 45, chunkMax: 13, wave: 22, hpMul: 1.05, runner: 0, tanks: 1 },
+      { t: 90, chunkMax: 14, wave: 32, hpMul: 1.8, runner: 0.15, tanks: 1 },
+      { t: 180, chunkMax: 15, wave: 45, hpMul: 3.2, runner: 0.2, tanks: 2 },
+      { t: 300, chunkMax: 18, wave: 60, hpMul: 6.0, runner: 0.25, tanks: 3 },
     ],
     perMinute: { chunkMax: 1.6, wave: 8, hpMul: 2.5, runner: 0.02, tanks: 0.5 },
     runnerMax: 0.35, // 快速型佔比上限
