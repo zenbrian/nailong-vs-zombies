@@ -115,6 +115,12 @@ export class EnemySystem {
   /** 變慢（冰奶、奶漬）：剩餘秒數與速度倍率（1 = 正常） */
   readonly slowT: Float32Array;
   readonly slowMul: Float32Array;
+  /** 冰奶標記剩餘秒數（供【碎冰爆裂】判定） */
+  readonly chillT: Float32Array;
+  /** 奶漬潮濕標記剩餘秒數（供【導電奶海】判定） */
+  readonly wetT: Float32Array;
+  /** 麻痺定身剩餘秒數（供【導電奶海】覺醒定身） */
+  readonly stunT: Float32Array;
   /** 碰到奶蛙時「帶刺奶皮／衝撞」的冷卻 */
   private readonly touchCd: Float32Array;
   /** 最近一次被哪一發射擊（子彈 volley 編號）打中；同一發重複命中時傷害打折 */
@@ -142,9 +148,26 @@ export class EnemySystem {
    * 碰到奶蛙時的反擊（由 Game 每步依普卡設定）：
    * thorns = 帶刺奶皮傷害（0 = 沒有）、ram = 奔跑衝撞傷害（0 = 沒有）
    */
-  readonly contact = { thorns: 0, thornsKb: 0, thornsCd: 0.5, ram: 0, ramKb: 0, ramCd: 0.6 };
+  readonly contact = {
+    thorns: 0,
+    thornsKb: 0,
+    thornsCd: 0.5,
+    thornsMul: 1,
+    ram: 0,
+    ramKb: 0,
+    ramCd: 0.6,
+    resetOrbOnRam: false,
+  };
   /** 這一步衝撞到幾隻（給 Game 播音效、震鏡頭） */
   rammed = 0;
+  /** 這一步觸發了幾次帶刺奶皮反彈（給【血怒反甲】觸發反擊震盪） */
+  thornsTriggered = 0;
+  /** 難度模式執行期倍率（由 Game 依所選難度設定） */
+  readonly difficulty = {
+    speedMul: 1,
+    damageMul: 1,
+    behemothThrowCd: CONFIG.behemoth.throwCooldown as number,
+  };
 
   /** 這一步是否略過互推與建築碰撞（遠處殭屍輪流算，見 CONFIG.enemy.farSimDist） */
   private readonly skipStep: Uint8Array;
@@ -194,6 +217,9 @@ export class EnemySystem {
     this.orbCooldown = new Float32Array(n);
     this.slowT = new Float32Array(n);
     this.slowMul = new Float32Array(n);
+    this.chillT = new Float32Array(n);
+    this.wetT = new Float32Array(n);
+    this.stunT = new Float32Array(n);
     this.touchCd = new Float32Array(n);
     this.lastVolley = new Uint32Array(n);
     this.volleyHits = new Uint8Array(n);
@@ -301,6 +327,9 @@ export class EnemySystem {
     this.orbCooldown[i] = 0;
     this.slowT[i] = 0;
     this.slowMul[i] = 1;
+    this.chillT[i] = 0;
+    this.wetT[i] = 0;
+    this.stunT[i] = 0;
     this.touchCd[i] = 0;
     this.lastVolley[i] = 0;
     this.volleyHits[i] = 0;
@@ -344,6 +373,9 @@ export class EnemySystem {
     this.orbCooldown[i] = this.orbCooldown[l];
     this.slowT[i] = this.slowT[l];
     this.slowMul[i] = this.slowMul[l];
+    this.chillT[i] = this.chillT[l];
+    this.wetT[i] = this.wetT[l];
+    this.stunT[i] = this.stunT[l];
     this.touchCd[i] = this.touchCd[l];
     this.lastVolley[i] = this.lastVolley[l];
     this.volleyHits[i] = this.volleyHits[l];
@@ -356,9 +388,21 @@ export class EnemySystem {
   }
 
   /** 讓殭屍變慢：mul = 速度倍率（0.6 = 慢 40%），持續 time 秒；同時有好幾種時取最慢、最久的 */
-  applySlow(i: number, mul: number, time: number): void {
+  applySlow(i: number, mul: number, time: number, source?: 'ice' | 'puddle'): void {
     if (this.slowT[i] <= 0 || mul < this.slowMul[i]) this.slowMul[i] = mul;
     if (time > this.slowT[i]) this.slowT[i] = time;
+    if (source === 'ice' && time > this.chillT[i]) this.chillT[i] = time;
+    // 潮濕狀態多保留 0.6s 寬限，讓剛離開奶漬的殭屍依然能觸發導電奶海
+    if (source === 'puddle') {
+      const wetHold = Math.max(time, 0.6);
+      if (wetHold > this.wetT[i]) this.wetT[i] = wetHold;
+    }
+  }
+
+  /** 麻痺定身（導電奶海覺醒用；頭目級時間減半避免被無限控死） */
+  applyStun(i: number, time: number): void {
+    const t = this.kind[i] === BEHEMOTH ? time * 0.45 : this.kind[i] === TANK ? time * 0.7 : time;
+    if (t > this.stunT[i]) this.stunT[i] = t;
   }
 
   /** 受擊：扣血、閃白、擊退，並立刻進入追擊 */
@@ -410,11 +454,17 @@ export class EnemySystem {
         this.loseTimer[i] = 0;
       }
 
-      let speed = e.speed * e.kinds[this.kind[i]].speedMul;
+      let speed = e.speed * e.kinds[this.kind[i]].speedMul * this.difficulty.speedMul;
       if (this.slowT[i] > 0) {
         speed *= this.slowMul[i];
         this.slowT[i] -= dt;
         if (this.slowT[i] <= 0) this.slowMul[i] = 1;
+      }
+      if (this.chillT[i] > 0) this.chillT[i] = Math.max(0, this.chillT[i] - dt);
+      if (this.wetT[i] > 0) this.wetT[i] = Math.max(0, this.wetT[i] - dt);
+      if (this.stunT[i] > 0) {
+        speed = 0;
+        this.stunT[i] = Math.max(0, this.stunT[i] - dt);
       }
       if (this.state[i] === CHASE) {
         if (this.kind[i] === BEHEMOTH) {
@@ -441,7 +491,7 @@ export class EnemySystem {
               );
               this.bState[i] = BH_RECOVER;
               this.bTimer[i] = bh.recoverTime;
-              this.bCd[i] = bh.throwCooldown;
+              this.bCd[i] = this.difficulty.behemothThrowCd;
             }
           } else if (bs === BH_RECOVER) {
             this.vx[i] = 0;
@@ -577,6 +627,7 @@ export class EnemySystem {
     // ── 2. 套用位移、推開奶蛙、接觸傷害 ──
     const ct = this.contact;
     this.rammed = 0;
+    this.thornsTriggered = 0;
     for (let i = 0; i < n; i++) {
       this.px[i] = this.x[i];
       this.pz[i] = this.z[i];
@@ -602,14 +653,16 @@ export class EnemySystem {
           if (ct.ram > 0 && p.running) {
             this.hit(i, ct.ram, ox / od, oz / od, ct.ramKb);
             this.touchCd[i] = ct.ramCd;
+            if (ct.resetOrbOnRam) this.orbCooldown[i] = 0;
             this.rammed++;
             rammed = true;
           } else if (ct.thorns > 0) {
-            this.hit(i, ct.thorns, ox / od, oz / od, ct.thornsKb);
+            this.hit(i, ct.thorns * ct.thornsMul, ox / od, oz / od, ct.thornsKb);
             this.touchCd[i] = ct.thornsCd;
+            this.thornsTriggered++;
           }
         }
-        if (!rammed) p.takeDamage(e.contactDamage * e.kinds[this.kind[i]].damageMul);
+        if (!rammed) p.takeDamage(e.contactDamage * e.kinds[this.kind[i]].damageMul * this.difficulty.damageMul);
       }
       const ox2 = this.x[i] - p.x;
       const oz2 = this.z[i] - p.z;

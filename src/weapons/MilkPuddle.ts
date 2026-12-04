@@ -101,7 +101,7 @@ export class MilkPuddle {
         const dx = enemies.x[i] - this.x[k];
         const dz = enemies.z[i] - this.z[k];
         const rr = r + enemies.rad[i] * 0.5;
-        if (dx * dx + dz * dz <= rr * rr) enemies.applySlow(i, mul, c.slowHold);
+        if (dx * dx + dz * dz <= rr * rr) enemies.applySlow(i, mul, c.slowHold, 'puddle');
       }
     }
   }

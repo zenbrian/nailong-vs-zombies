@@ -3,8 +3,12 @@ import { CONFIG } from '../config';
 import { EnemySystem } from '../entities/EnemySystem';
 import type { Player } from '../entities/Player';
 import type { SpatialHash } from '../systems/SpatialHash';
+import type { SynergyTier } from '../systems/Synergies';
 
 const MAX_ORBS = 8;
+const NORMAL_ORB_COLOR = new THREE.Color(CONFIG.orbitShield.color);
+const TURBO_ORB_COLOR_1 = new THREE.Color(0xff9c3b);
+const TURBO_ORB_COLOR_2 = new THREE.Color(0xffd05a);
 
 /**
  * 副武器：電漿球。幾顆電漿球繞著奶蛙轉，碰到殭屍就電一下（同一隻有命中冷卻）。
@@ -18,6 +22,9 @@ export class OrbitShield {
   private angle = 0;
   private prevAngle = 0;
   private time = 0;
+  private turboBlend = 0;
+  private turboRadiusMul = 1;
+  private readonly glowMat: THREE.ShaderMaterial;
   private readonly core: THREE.InstancedMesh;
   private readonly glow: THREE.InstancedMesh;
   /** 每顆剛打到殭屍後的閃光剩餘秒數 */
@@ -41,11 +48,9 @@ export class OrbitShield {
     const glowGeo = new THREE.IcosahedronGeometry(c.size * 0.5 * c.glowScale, 2);
     this.fade = new THREE.InstancedBufferAttribute(new Float32Array(MAX_ORBS * (1 + c.trailCount)), 1);
     glowGeo.setAttribute('aFade', this.fade);
-    this.glow = new THREE.InstancedMesh(
-      glowGeo,
-      new THREE.ShaderMaterial({
-        uniforms: { uColor: { value: new THREE.Color(c.color) }, uOpacity: { value: c.glowOpacity } },
-        vertexShader: /* glsl */ `
+    this.glowMat = new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: new THREE.Color(c.color) }, uOpacity: { value: c.glowOpacity } },
+      vertexShader: /* glsl */ `
           attribute float aFade;
           varying vec3 vN;
           varying float vFade;
@@ -54,7 +59,7 @@ export class OrbitShield {
             vN = normalize(normalMatrix * mat3(instanceMatrix) * normal);
             gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
           }`,
-        fragmentShader: /* glsl */ `
+      fragmentShader: /* glsl */ `
           uniform vec3 uColor;
           uniform float uOpacity;
           varying vec3 vN;
@@ -63,12 +68,11 @@ export class OrbitShield {
             float f = max(normalize(vN).z, 0.0);
             gl_FragColor = vec4(uColor * (f * f * f) * uOpacity * vFade, 1.0);
           }`,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-      MAX_ORBS * (1 + c.trailCount),
-    );
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.glow = new THREE.InstancedMesh(glowGeo, this.glowMat, MAX_ORBS * (1 + c.trailCount));
     for (const m of [this.core, this.glow]) {
       m.count = 0;
       m.frustumCulled = false;
@@ -77,12 +81,39 @@ export class OrbitShield {
     this.glow.renderOrder = 2;
   }
 
-  update(dt: number, p: Player, enemies: EnemySystem, hash: SpatialHash): boolean {
+  reset(): void {
+    this.angle = 0;
+    this.prevAngle = 0;
+    this.time = 0;
+    this.turboBlend = 0;
+    this.turboRadiusMul = 1;
+    this.flash.fill(0);
+    (this.glowMat.uniforms.uColor.value as THREE.Color).copy(NORMAL_ORB_COLOR);
+    this.glowMat.uniforms.uOpacity.value = CONFIG.orbitShield.glowOpacity;
+    this.core.count = 0;
+    this.glow.count = 0;
+  }
+
+  update(dt: number, p: Player, enemies: EnemySystem, hash: SpatialHash, turboTier: SynergyTier = 0): boolean {
     const n = Math.min(this.stats.count, MAX_ORBS);
     if (n === 0) return false;
     const c = CONFIG.orbitShield;
+    // 【極速電鋸】（衝撞 + 電漿球）：奔跑時高速超頻、軌道外擴、傷害與擊退大幅強化
+    const turboOn = turboTier > 0 && p.running;
+    const targetBlend = turboOn ? 1 : 0;
+    this.turboBlend += (targetBlend - this.turboBlend) * Math.min(1, dt * 10);
+    const speedMul = 1 + (turboTier === 2 ? 1.1 : 0.7) * this.turboBlend;
+    this.turboRadiusMul = 1 + (turboTier === 2 ? 0.28 : 0.2) * this.turboBlend;
+    const dmgMul = turboOn ? (turboTier === 2 ? 1.65 : 1.35) : 1;
+    const kb = CONFIG.enemy.knockback * (turboOn && turboTier === 2 ? 2.2 : turboOn ? 1.35 : 1);
+    const orbitRadius = c.radius * this.turboRadiusMul;
+
+    const uColor = this.glowMat.uniforms.uColor.value as THREE.Color;
+    uColor.copy(NORMAL_ORB_COLOR).lerp(turboTier === 2 ? TURBO_ORB_COLOR_2 : TURBO_ORB_COLOR_1, this.turboBlend);
+    this.glowMat.uniforms.uOpacity.value = c.glowOpacity * (1 + 0.35 * this.turboBlend);
+
     this.prevAngle = this.angle;
-    this.angle += c.angularSpeed * dt;
+    this.angle += c.angularSpeed * speedMul * dt;
     this.time += dt;
 
     let hitAny = false;
@@ -90,8 +121,8 @@ export class OrbitShield {
     for (let k = 0; k < n; k++) {
       if (this.flash[k] > 0) this.flash[k] = Math.max(0, this.flash[k] - dt);
       const a = this.angle + (k / n) * Math.PI * 2;
-      const ox = p.x + Math.sin(a) * c.radius;
-      const oz = p.z + Math.cos(a) * c.radius;
+      const ox = p.x + Math.sin(a) * orbitRadius;
+      const oz = p.z + Math.cos(a) * orbitRadius;
       const m = hash.query(ox, oz, queryR, this.buf);
       for (let q = 0; q < m; q++) {
         const i = this.buf[q];
@@ -104,7 +135,7 @@ export class OrbitShield {
         const ex = enemies.x[i] - p.x;
         const ez = enemies.z[i] - p.z;
         const el = Math.hypot(ex, ez) || 1;
-        enemies.hit(i, this.stats.damage, ex / el, ez / el);
+        enemies.hit(i, this.stats.damage * dmgMul, ex / el, ez / el, kb);
         enemies.orbCooldown[i] = c.hitCooldown;
         this.flash[k] = c.flashTime;
         hitAny = true;
@@ -132,28 +163,29 @@ export class OrbitShield {
       this.fade.needsUpdate = true;
     }
     const base = this.prevAngle + (this.angle - this.prevAngle) * alpha;
+    const orbitRadius = c.radius * this.turboRadiusMul;
     const t = this.time;
     const d = this.dummy;
     for (let k = 0; k < n; k++) {
       const a = base + (k / n) * Math.PI * 2;
       // 上下微浮
       const y = c.height + Math.sin(t * 3 + k * 1.7) * 0.06;
-      d.position.set(px + Math.sin(a) * c.radius, y, pz + Math.cos(a) * c.radius);
+      d.position.set(px + Math.sin(a) * orbitRadius, y, pz + Math.cos(a) * orbitRadius);
       d.rotation.set(t * 5 + k, t * 7 + k * 2, 0);
       // 核心：電流般快速、不規則的跳動；命中時脹大
       const f = this.flash[k] / c.flashTime;
       const jitter = 1 + c.flicker * (Math.sin(t * 37 + k * 5.1) * 0.6 + Math.sin(t * 23 + k * 2.3) * 0.4);
-      d.scale.setScalar(jitter * (1 + 0.35 * f));
+      d.scale.setScalar(jitter * (1 + 0.35 * f + 0.16 * this.turboBlend));
       d.updateMatrix();
       this.core.setMatrixAt(k, d.matrix);
       // 光暈：慢一點的呼吸＋命中閃大
-      d.scale.setScalar((1 + 0.12 * Math.sin(t * 9 + k * 1.3)) * (1 + c.flashGlow * f));
+      d.scale.setScalar((1 + 0.12 * Math.sin(t * 9 + k * 1.3)) * (1 + c.flashGlow * f + 0.2 * this.turboBlend));
       d.updateMatrix();
       this.glow.setMatrixAt(k, d.matrix);
       // 拖尾：沿著繞行的圓弧往後排，越後面越小（亮度在 aFade）
       for (let j = 1; j <= T; j++) {
-        const b = a - j * c.trailStep;
-        d.position.set(px + Math.sin(b) * c.radius, y, pz + Math.cos(b) * c.radius);
+        const b = a - j * c.trailStep * (1 + 0.35 * this.turboBlend);
+        d.position.set(px + Math.sin(b) * orbitRadius, y, pz + Math.cos(b) * orbitRadius);
         d.scale.setScalar(1 - (j / (T + 1)) * 0.65);
         d.updateMatrix();
         this.glow.setMatrixAt(j * n + k, d.matrix);

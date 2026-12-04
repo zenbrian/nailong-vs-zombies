@@ -11,6 +11,8 @@ import {
   ICON_SOUND_ON,
 } from './pixelIcons';
 import { ALL_SPECIALS, type RedId, type Specials } from '../systems/Specials';
+import { getDifficultyMode, type DifficultyId } from '../systems/Difficulty';
+import { SYNERGIES, type SynergyDef, type SynergyStateMap } from '../systems/Synergies';
 
 /** HTML 疊加層 HUD。只在數值變化時更新 DOM，避免每幀重排。 */
 export class Hud {
@@ -26,6 +28,7 @@ export class Hud {
   private readonly xpFill: HTMLElement;
   private readonly xpText: HTMLElement;
   private readonly timeText: HTMLElement;
+  private readonly diffBadgeEl: HTMLElement;
   private readonly levelText: HTMLElement;
   private readonly killText: HTMLElement;
   private readonly candyText: HTMLElement;
@@ -56,6 +59,14 @@ export class Hud {
   private readonly hurtEl: HTMLElement;
   private readonly lowHpEl: HTMLElement;
   private lowHpShown = false;
+
+  /** 更新 HUD 角落目前難度小字 */
+  setDifficulty(diff: DifficultyId): void {
+    const mode = getDifficultyMode(diff);
+    this.diffBadgeEl.textContent = mode.label;
+    this.diffBadgeEl.style.setProperty('--diff-color', mode.color);
+    this.diffBadgeEl.dataset.diff = diff;
+  }
 
   /** 主畫面期間隱藏遊戲中 HUD */
   setVisible(on: boolean): void {
@@ -124,6 +135,53 @@ export class Hud {
   private readonly buffEls = new Map<string, { el: HTMLElement; fill: HTMLElement | null }>();
   private buffKey = '';
   private lastRunFree = false;
+  /** 已啟動的雙卡連動徽章列 + 連動啟動／覺醒快訊橫幅 */
+  private readonly synergiesEl: HTMLElement;
+  private synKey = '';
+  private readonly synBannerEl: HTMLElement;
+  private synBannerTimer = 0;
+
+  updateSynergies(states: SynergyStateMap): void {
+    const key = SYNERGIES.map((d) => `${d.id}:${states[d.id]}`).join(',');
+    if (key === this.synKey) return;
+    this.synKey = key;
+    this.synergiesEl.innerHTML = '';
+    let count = 0;
+    for (const d of SYNERGIES) {
+      const tier = states[d.id];
+      if (tier === 0) continue;
+      count++;
+      const el = document.createElement('div');
+      el.className = `syn-chip ${tier === 2 ? 'awakened' : 'active'}`;
+      el.style.setProperty('--syn-color', d.color);
+      el.title = `${d.name}${tier === 2 ? '（覺醒）' : ''}：${tier === 2 ? d.stage2Desc : d.stage1Desc}`;
+      el.innerHTML = `<span class="syn-chip-icon">${d.icon}</span><span class="syn-chip-name">${d.name}</span>${tier === 2 ? '<span class="syn-chip-max">MAX</span>' : ''}`;
+      this.synergiesEl.appendChild(el);
+    }
+    this.synergiesEl.classList.toggle('empty', count === 0);
+  }
+
+  /** 首次啟動連動或達成覺醒時，在畫面上方顯示 2.6 秒霓虹街機橫幅 */
+  showSynergyBanner(def: SynergyDef, tier: 1 | 2): void {
+    window.clearTimeout(this.synBannerTimer);
+    const awakened = tier === 2;
+    this.synBannerEl.className = awakened ? 'awakened' : 'active';
+    this.synBannerEl.style.setProperty('--syn-color', def.color);
+    this.synBannerEl.innerHTML =
+      `<div class="sb-kicker">${awakened ? '★ SYNERGY AWAKENED 覺醒達成 ★' : '⚡ SYNERGY ACTIVE 連動啟動 ⚡'}</div>` +
+      `<div class="sb-title">${def.icon} ${def.name}${awakened ? ' MAX' : ''}</div>` +
+      `<div class="sb-desc">${awakened ? def.stage2Desc : def.stage1Desc}</div>`;
+    void this.synBannerEl.offsetWidth;
+    this.synBannerEl.classList.add('visible');
+    this.synBannerTimer = window.setTimeout(() => {
+      this.synBannerEl.classList.remove('visible');
+    }, 2600);
+  }
+
+  hideSynergyBanner(): void {
+    window.clearTimeout(this.synBannerTimer);
+    this.synBannerEl.classList.remove('visible');
+  }
 
   updateSpecials(fx: Specials): void {
     const su = CONFIG.specialUpgrades;
@@ -205,19 +263,24 @@ export class Hud {
               </div>
             </div>
             <div class="hud-buffs empty"></div>
+            <div class="hud-synergies empty"></div>
           </div>
           <div class="hud-center">
             <div class="time px-title">00:00</div>
           </div>
           <div class="hud-right-group">
-            <div class="hud-right px-box">${ICON_SKULL}<span class="kills">0</span>${ICON_CANDY}<span class="candies">0</span></div>
-            <button type="button" class="hud-mute hud-bgm px-box" aria-label="切換 BGM" title="關閉 BGM">${ICON_MUSIC_ON}</button>
-            <button type="button" class="hud-mute hud-sfx px-box" aria-label="切換音效" title="關閉音效">${ICON_SOUND_ON}</button>
+            <div class="hud-right-top">
+              <div class="hud-right px-box">${ICON_SKULL}<span class="kills">0</span>${ICON_CANDY}<span class="candies">0</span></div>
+              <button type="button" class="hud-mute hud-bgm px-box" aria-label="切換 BGM" title="關閉 BGM">${ICON_MUSIC_ON}</button>
+              <button type="button" class="hud-mute hud-sfx px-box" aria-label="切換音效" title="關閉音效">${ICON_SOUND_ON}</button>
+            </div>
+            <div class="hud-diff" data-diff="easy">簡單</div>
           </div>
         </div>
       </div>
       <div id="boss-hp-layer"></div>
       <div id="wave-warning"><div class="wave-text px-title">!! 屍潮來襲 !!</div></div>
+      <div id="synergy-banner"></div>
       <div id="lowhp-vignette"></div>
       <div id="adrenaline-fx"><div class="adr-pulse"></div><div class="adr-lines"></div><div class="adr-rush"></div></div>
       <div id="hurt-flash"></div>`,
@@ -239,6 +302,8 @@ export class Hud {
     this.hpStat = q('#hud .hp');
     this.adrenEl = root.querySelector<HTMLElement>('#adrenaline-fx')!;
     this.buffsEl = q('#hud .hud-buffs');
+    this.synergiesEl = q('#hud .hud-synergies');
+    this.synBannerEl = root.querySelector<HTMLElement>('#synergy-banner')!;
     this.hpFill = q('#hud .hp .fill');
     this.hpTrail = q('#hud .hp .trail');
     this.hpCur = q('#hud .hp .num .cur');
@@ -250,6 +315,7 @@ export class Hud {
     this.xpFill = q('#hud .xp-bar .fill');
     this.xpText = q('#hud .xp-row .xp-pct');
     this.timeText = q('#hud .time');
+    this.diffBadgeEl = q('#hud .hud-diff');
     this.levelText = q('#hud .level');
     this.killText = q('#hud .kills');
     this.candyText = q('#hud .candies');

@@ -1,33 +1,59 @@
 /**
  * 永久存檔層（localStorage）：
- * - 向下相容原本的 bestTime 與 candyBank key，既有玩家的紀錄與奶糖存款不會遺失。
- * - 集中管理最佳存活時間、單局最高擊殺、永久奶糖存款、已解鎖／選中角色，方便日後擴充商店與多角色。
+ * - 最佳紀錄依難度分開儲存；舊版 bestTime / bestKills 自動歸入「簡單（easy）」，既有玩家紀錄不會遺失。
+ * - 集中管理各難度最佳存活時間與單局最高擊殺、永久奶糖存款、已解鎖／選中角色、上次選擇的難度。
  */
 
+import { CONFIG } from '../config';
 import { CHARACTERS } from './Characters';
+import { getDifficultyMode, isDifficultyId, type DifficultyId } from './Difficulty';
+import { STORAGE_PREFIX } from './StorageMigration';
 
-const BEST_TIME_KEY = 'nailong-vs-zombies.bestTime';
-const BEST_KILLS_KEY = 'nailong-vs-zombies.bestKills';
-const CANDY_BANK_KEY = 'nailong-vs-zombies.candyBank';
-const SELECTED_CHAR_KEY = 'nailong-vs-zombies.selectedChar';
-const UNLOCKED_CHARS_KEY = 'nailong-vs-zombies.unlockedChars';
+const BEST_TIME_KEY = STORAGE_PREFIX + 'bestTime';
+const BEST_KILLS_KEY = STORAGE_PREFIX + 'bestKills';
+const CANDY_BANK_KEY = STORAGE_PREFIX + 'candyBank';
+const SELECTED_CHAR_KEY = STORAGE_PREFIX + 'selectedChar';
+const UNLOCKED_CHARS_KEY = STORAGE_PREFIX + 'unlockedChars';
+const SELECTED_DIFF_KEY = STORAGE_PREFIX + 'selectedDifficulty';
 
 const DEFAULT_CHAR = 'naiwa';
+const DEFAULT_DIFF: DifficultyId = 'easy';
 
-export interface SaveSnapshot {
+export interface DifficultyRecord {
   bestTime: number;
   bestKills: number;
+}
+
+export interface SaveSnapshot {
+  /** 舊欄位別名：等同當前選中難度的最佳紀錄 */
+  bestTime: number;
+  bestKills: number;
+  /** 各難度獨立最佳紀錄（舊紀錄歸入 easy） */
+  records: Record<DifficultyId, DifficultyRecord>;
   candyBank: number;
   selectedCharId: string;
+  selectedDifficulty: DifficultyId;
   unlockedChars: string[];
 }
 
 export interface RunSaveResult {
+  difficulty: DifficultyId;
+  baseCandies: number;
+  candyMul: number;
+  finalCandies: number;
   prevBestTime: number;
   prevBestKills: number;
   isNewBestTime: boolean;
   isNewBestKills: boolean;
   save: SaveSnapshot;
+}
+
+function bestTimeKey(diff: DifficultyId): string {
+  return diff === 'easy' ? BEST_TIME_KEY : `${BEST_TIME_KEY}_${diff}`;
+}
+
+function bestKillsKey(diff: DifficultyId): string {
+  return diff === 'easy' ? BEST_KILLS_KEY : `${BEST_KILLS_KEY}_${diff}`;
 }
 
 function readNum(key: string): number {
@@ -67,51 +93,107 @@ function readUnlocked(): string[] {
   }
 }
 
+function readRecords(): Record<DifficultyId, DifficultyRecord> {
+  return {
+    easy: { bestTime: readNum(bestTimeKey('easy')), bestKills: Math.floor(readNum(bestKillsKey('easy'))) },
+    normal: { bestTime: readNum(bestTimeKey('normal')), bestKills: Math.floor(readNum(bestKillsKey('normal'))) },
+    hard: { bestTime: readNum(bestTimeKey('hard')), bestKills: Math.floor(readNum(bestKillsKey('hard'))) },
+  };
+}
+
+/**
+ * 檢查難度是否已解鎖：
+ * CONFIG.difficulty.hardUnlockRequired = false 時全部解鎖；
+ * 若日後打開，則需在「普通」存活滿 CONFIG.difficulty.hardUnlockNormalSec 秒才解鎖「困難」。
+ */
+export function isDifficultyUnlocked(diff: DifficultyId, records: Record<DifficultyId, DifficultyRecord>): boolean {
+  if (diff !== 'hard') return true;
+  if (!CONFIG.difficulty.hardUnlockRequired) return true;
+  return records.normal.bestTime >= CONFIG.difficulty.hardUnlockNormalSec;
+}
+
 export function loadSave(): SaveSnapshot {
   const unlockedChars = readUnlocked();
+  const records = readRecords();
   let selectedCharId = DEFAULT_CHAR;
+  let selectedDifficulty: DifficultyId = DEFAULT_DIFF;
   try {
-    const saved = localStorage.getItem(SELECTED_CHAR_KEY);
-    if (saved && unlockedChars.includes(saved)) selectedCharId = saved;
+    const savedChar = localStorage.getItem(SELECTED_CHAR_KEY);
+    if (savedChar && unlockedChars.includes(savedChar)) selectedCharId = savedChar;
+    const savedDiff = localStorage.getItem(SELECTED_DIFF_KEY);
+    if (isDifficultyId(savedDiff) && isDifficultyUnlocked(savedDiff, records)) selectedDifficulty = savedDiff;
   } catch {
     // ignore
   }
+  const curRec = records[selectedDifficulty];
   return {
-    bestTime: readNum(BEST_TIME_KEY),
-    bestKills: Math.floor(readNum(BEST_KILLS_KEY)),
+    bestTime: curRec.bestTime,
+    bestKills: curRec.bestKills,
+    records,
     candyBank: Math.floor(readNum(CANDY_BANK_KEY)),
     selectedCharId,
+    selectedDifficulty,
     unlockedChars,
   };
 }
 
-/** 單局結束時寫入最佳時間、最高擊殺與累積奶糖存款 */
-export function recordRunResult(timeSec: number, kills: number, candiesEarned: number): RunSaveResult {
+/** 單局結束時依難度寫入最佳時間、最高擊殺，並將奶糖乘上難度倍率（無條件捨去）存入存款 */
+export function recordRunResult(
+  timeSec: number,
+  kills: number,
+  baseCandies: number,
+  difficulty: DifficultyId = 'easy',
+): RunSaveResult {
   const cur = loadSave();
-  const prevBestTime = cur.bestTime;
-  const prevBestKills = cur.bestKills;
+  const rec = cur.records[difficulty];
+  const prevBestTime = rec.bestTime;
+  const prevBestKills = rec.bestKills;
   const isNewBestTime = timeSec > prevBestTime;
   const isNewBestKills = kills > prevBestKills;
 
   const bestTime = isNewBestTime ? timeSec : prevBestTime;
   const bestKills = isNewBestKills ? kills : prevBestKills;
-  const candyBank = cur.candyBank + Math.max(0, Math.floor(candiesEarned));
 
-  if (isNewBestTime) writeStr(BEST_TIME_KEY, String(bestTime));
-  if (isNewBestKills) writeStr(BEST_KILLS_KEY, String(bestKills));
+  const candyMul = getDifficultyMode(difficulty).candyMul;
+  const cleanBase = Math.max(0, Math.floor(baseCandies));
+  const finalCandies = Math.floor(cleanBase * candyMul);
+  const candyBank = cur.candyBank + finalCandies;
+
+  if (isNewBestTime) writeStr(bestTimeKey(difficulty), String(bestTime));
+  if (isNewBestKills) writeStr(bestKillsKey(difficulty), String(bestKills));
   writeStr(CANDY_BANK_KEY, String(candyBank));
 
+  const nextRecords: Record<DifficultyId, DifficultyRecord> = {
+    ...cur.records,
+    [difficulty]: { bestTime, bestKills },
+  };
+  const selectedRec = nextRecords[cur.selectedDifficulty];
+
   return {
+    difficulty,
+    baseCandies: cleanBase,
+    candyMul,
+    finalCandies,
     prevBestTime,
     prevBestKills,
     isNewBestTime,
     isNewBestKills,
-    save: { ...cur, bestTime, bestKills, candyBank },
+    save: {
+      ...cur,
+      bestTime: selectedRec.bestTime,
+      bestKills: selectedRec.bestKills,
+      records: nextRecords,
+      candyBank,
+    },
   };
 }
 
 export function saveSelectedCharacter(charId: string): void {
   writeStr(SELECTED_CHAR_KEY, charId);
+}
+
+export function saveSelectedDifficulty(diff: DifficultyId): void {
+  writeStr(SELECTED_DIFF_KEY, diff);
 }
 
 /** 用永久奶糖解鎖角色；成功回傳最新存檔，奶糖不足回傳 null */

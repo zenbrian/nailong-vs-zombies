@@ -548,6 +548,48 @@ export const CONFIG = {
     perMinute: { chunkMax: 1.6, wave: 8, hpMul: 2.5, runner: 0.02, tanks: 0.5 },
     runnerMax: 0.35, // 快速型佔比上限
     tanksMax: 8, // 每波坦克上限
+    // 難度模式：集中管理所有難度倍率（日後調整只改這裡）
+    // hardUnlockRequired = false 代表困難預設解鎖；改為 true 時需先在「普通」存活滿 hardUnlockNormalSec 秒
+    hardUnlockRequired: false,
+    hardUnlockNormalSec: 180,
+    modes: {
+      easy: {
+        label: '簡單',
+        color: '#52e59f',
+        candyMul: 1, // 結算奶糖倍率（無條件捨去）
+        timeScale: 1.0, // 難度時間流速倍率
+        timeOffset: 0, // 難度時間偏移（秒）
+        hpMul: 1.0, // 殭屍血量倍率
+        countMul: 1.0, // 殭屍數量倍率（區塊刷怪、屍潮）
+        speedMul: 1.0, // 殭屍移動速度倍率
+        damageMul: 1.0, // 敵人傷害倍率（碰撞＋巨石砸地＋裂地持續傷）
+        behemothThrowCd: 4.5, // 巨石巨屍拋石冷卻（秒）
+      },
+      normal: {
+        label: '普通',
+        color: '#ffa93a',
+        candyMul: 1.25,
+        timeScale: 1.25,
+        timeOffset: 0,
+        hpMul: 1.1,
+        countMul: 1.15,
+        speedMul: 1.02,
+        damageMul: 1.2,
+        behemothThrowCd: 4.5,
+      },
+      hard: {
+        label: '困難',
+        color: '#ff4f6a',
+        candyMul: 1.5,
+        timeScale: 1.55,
+        timeOffset: 0,
+        hpMul: 1.25,
+        countMul: 1.3,
+        speedMul: 1.04,
+        damageMul: 1.4,
+        behemothThrowCd: 3.8,
+      },
+    },
   },
 
   spatialHash: {

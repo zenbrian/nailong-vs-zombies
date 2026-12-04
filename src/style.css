@@ -552,12 +552,28 @@ body::after {
   line-height: 1;
 }
 
-/* 右上：擊殺數＋靜音鈕 */
+/* 右上：擊殺數＋靜音鈕＋目前難度小字 */
 .hud-right-group {
   justify-self: end;
   display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+.hud-right-top {
+  display: flex;
   align-items: center;
   gap: 10px;
+}
+.hud-diff {
+  font-size: 11px;
+  letter-spacing: 1px;
+  padding: 2px 7px;
+  color: var(--diff-color, #52e59f);
+  background: rgba(14, 7, 26, 0.78);
+  border: 1px solid var(--diff-color, #52e59f);
+  text-shadow: 1px 1px 0 var(--px-ink);
+  box-shadow: 0 0 0 1px var(--px-ink);
 }
 .hud-right {
   display: flex;
@@ -957,9 +973,30 @@ body::after {
   color: #ff9cf0;
   text-shadow: 2px 2px 0 var(--px-ink);
 }
-.go-best {
-  font-family: var(--font-num);
+.go-diff {
+  display: inline-block;
+  padding: 1px 7px;
+  font-size: 12px;
+  color: var(--diff-color, #52e59f);
+  border: 1px solid var(--diff-color, #52e59f);
+  background: rgba(14, 7, 26, 0.72);
+  vertical-align: middle;
+}
+.go-candy-formula {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.go-candy-formula small {
+  font-family: var(--font-num), var(--font-text);
   font-size: 8px;
+  color: var(--px-gold);
+  opacity: 0.9;
+}
+.go-best {
+  font-family: var(--font-num), var(--font-text);
+  font-size: 9px;
   color: var(--px-teal);
   text-shadow: 1px 1px 0 var(--px-ink);
 }
@@ -1098,7 +1135,62 @@ body::after {
   max-width: 44vw;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+}
+/* 主畫面：左上角難度標籤與角色卡下方難度三段切換 */
+.ts-best-diff {
+  font-size: 11px;
+  font-weight: bold;
+  text-shadow: 1px 1px 0 var(--px-ink);
+}
+.ts-diff {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  padding: 5px;
+}
+.ts-diff-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 4px;
+  border: 1px solid rgba(154, 136, 186, 0.35);
+  background: rgba(16, 8, 30, 0.72);
+  color: rgba(235, 226, 248, 0.78);
+  font: inherit;
+  cursor: pointer;
+  transition: transform 0.08s, background 0.12s, border-color 0.12s, color 0.12s;
+}
+.ts-diff-btn b {
+  font-size: 13px;
+  line-height: 1.1;
+  text-shadow: 1px 1px 0 var(--px-ink);
+}
+.ts-diff-btn span {
+  font-family: var(--font-num), var(--font-text);
+  font-size: 7px;
+  opacity: 0.82;
+}
+.ts-diff-btn:hover:not(:disabled) {
+  background: rgba(44, 24, 72, 0.88);
+  border-color: var(--diff-color);
+  color: var(--px-white);
+}
+.ts-diff-btn.active {
+  background: rgba(34, 18, 58, 0.96);
+  border-color: var(--diff-color);
+  color: var(--diff-color);
+  box-shadow: inset 0 0 0 1px var(--diff-color), 0 0 10px rgba(0, 0, 0, 0.45);
+}
+.ts-diff-btn.active span {
+  color: var(--px-gold);
+  opacity: 1;
+}
+.ts-diff-btn.locked {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .ts-card {
   padding: 12px 14px;
@@ -1432,6 +1524,185 @@ body::after {
     card-in 0.2s steps(4) 0.18s both,
     sp-glow 0.8s ease-in-out 0.4s infinite;
 }
+/* ── 雙卡連動亮框（立即啟動／立即覺醒／強化進度） ── */
+.lu-card.synergy {
+  --syn-edge: var(--px-teal);
+  --syn-glow: rgba(63, 242, 224, 0.45);
+  box-shadow:
+    0 -3px 0 0 var(--syn-edge),
+    0 3px 0 0 var(--syn-edge),
+    -3px 0 0 0 var(--syn-edge),
+    3px 0 0 0 var(--syn-edge),
+    0 -6px 0 0 var(--px-ink),
+    0 6px 0 0 var(--px-ink),
+    -6px 0 0 0 var(--px-ink),
+    6px 0 0 0 var(--px-ink),
+    0 0 24px 7px var(--syn-glow);
+  animation:
+    card-in 0.2s steps(4) 0.1s both,
+    sp-glow 1.3s ease-in-out 0.35s infinite;
+}
+.lu-card.syn-unlock {
+  background: linear-gradient(to bottom, rgba(18, 86, 108, 0.92), var(--px-panel));
+}
+.lu-card.syn-awaken {
+  --syn-edge: #ff70f0;
+  --syn-glow: rgba(255, 112, 240, 0.52);
+  background: linear-gradient(to bottom, rgba(112, 26, 124, 0.94), var(--px-panel));
+}
+.lu-card.syn-boost {
+  box-shadow:
+    0 -2px 0 0 rgba(63, 242, 224, 0.72),
+    0 2px 0 0 rgba(63, 242, 224, 0.72),
+    -2px 0 0 0 rgba(63, 242, 224, 0.72),
+    2px 0 0 0 rgba(63, 242, 224, 0.72),
+    0 -5px 0 0 var(--px-ink),
+    0 5px 0 0 var(--px-ink),
+    -5px 0 0 0 var(--px-ink),
+    5px 0 0 0 var(--px-ink),
+    0 0 14px 3px rgba(63, 242, 224, 0.24);
+}
+.lu-tag.syn {
+  background: var(--px-teal);
+  color: var(--px-ink);
+}
+.lu-tag.syn-max {
+  background: linear-gradient(90deg, #ff6ef2, #ffd23f);
+  color: var(--px-ink);
+}
+.lu-syn {
+  margin-top: 9px;
+  padding: 5px 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: left;
+  border-radius: 2px;
+  background: rgba(11, 6, 22, 0.72);
+  border: 1px solid rgba(63, 242, 224, 0.45);
+}
+.lu-syn.unlock {
+  border-color: var(--px-teal);
+  color: #b8fff8;
+}
+.lu-syn.awaken {
+  border-color: #ff70f0;
+  color: #ffe2fb;
+  background: rgba(58, 12, 68, 0.76);
+}
+.lu-syn.unlock b,
+.lu-syn.awaken b {
+  display: block;
+  font-size: 11px;
+  margin-bottom: 2px;
+  color: var(--px-gold);
+}
+.lu-syn.unlock small,
+.lu-syn.awaken small {
+  display: block;
+  font-size: 10.5px;
+  opacity: 0.92;
+}
+.lu-syn.boost {
+  text-align: center;
+  color: #9ff8ef;
+  border-color: rgba(63, 242, 224, 0.35);
+}
+.lu-syn.maxed {
+  text-align: center;
+  color: #ffd23f;
+  border-color: rgba(255, 210, 63, 0.4);
+}
+
+/* ── HUD 左上角：已啟動連動徽章列 ── */
+.hud-synergies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-width: 280px;
+}
+.hud-synergies.empty {
+  display: none;
+}
+.syn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
+  color: var(--px-white);
+  background: rgba(18, 9, 34, 0.86);
+  border: 1px solid var(--syn-color, var(--px-teal));
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.55);
+}
+.syn-chip.awakened {
+  background: linear-gradient(90deg, rgba(84, 22, 102, 0.92), rgba(34, 14, 58, 0.92));
+  box-shadow: 0 0 10px var(--syn-color, #ff70f0);
+}
+.syn-chip-icon {
+  font-size: 12px;
+  line-height: 1;
+}
+.syn-chip-name {
+  text-shadow: 1px 1px 0 var(--px-ink);
+}
+.syn-chip-max {
+  font-family: var(--font-num);
+  font-size: 6px;
+  padding: 1px 3px;
+  background: var(--px-gold);
+  color: var(--px-ink);
+}
+
+/* ── 連動啟動／覺醒霓虹街機快訊橫幅 ── */
+#synergy-banner {
+  position: fixed;
+  top: calc(var(--safe-t) + 64px);
+  left: 50%;
+  transform: translate(-50%, -14px) scale(0.95);
+  z-index: 42;
+  pointer-events: none;
+  opacity: 0;
+  min-width: 250px;
+  max-width: min(440px, 88vw);
+  padding: 9px 16px;
+  text-align: center;
+  background: rgba(17, 7, 32, 0.93);
+  border: 2px solid var(--syn-color, var(--px-teal));
+  box-shadow:
+    0 0 0 2px var(--px-ink),
+    0 0 24px rgba(63, 242, 224, 0.42);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+#synergy-banner.awakened {
+  background: linear-gradient(180deg, rgba(78, 16, 98, 0.95), rgba(24, 8, 44, 0.95));
+  box-shadow:
+    0 0 0 2px var(--px-ink),
+    0 0 30px rgba(255, 112, 240, 0.58);
+}
+#synergy-banner.visible {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
+#synergy-banner .sb-kicker {
+  font-family: var(--font-num), var(--font-text);
+  font-size: 8px;
+  letter-spacing: 0.8px;
+  color: var(--syn-color, var(--px-teal));
+  text-shadow: 1px 1px 0 var(--px-ink);
+}
+#synergy-banner .sb-title {
+  margin-top: 4px;
+  font-size: 19px;
+  font-weight: bold;
+  color: var(--px-gold);
+  text-shadow: 2px 2px 0 var(--px-ink);
+}
+#synergy-banner .sb-desc {
+  margin-top: 3px;
+  font-size: 12px;
+  color: rgba(240, 232, 255, 0.94);
+  line-height: 1.35;
+}
 @keyframes sp-glow {
   50% {
     filter: brightness(1.18);
@@ -1439,18 +1710,19 @@ body::after {
 }
 @media (hover: hover) {
   .lu-card.gold:hover,
-  .lu-card.red:hover {
+  .lu-card.red:hover,
+  .lu-card.synergy:hover {
     background: var(--px-panel-hi);
     box-shadow:
-      0 -3px 0 0 var(--sp),
-      0 3px 0 0 var(--sp),
-      -3px 0 0 0 var(--sp),
-      3px 0 0 0 var(--sp),
+      0 -3px 0 0 var(--syn-edge, var(--sp)),
+      0 3px 0 0 var(--syn-edge, var(--sp)),
+      -3px 0 0 0 var(--syn-edge, var(--sp)),
+      3px 0 0 0 var(--syn-edge, var(--sp)),
       0 -6px 0 0 var(--px-ink),
       0 6px 0 0 var(--px-ink),
       -6px 0 0 0 var(--px-ink),
       6px 0 0 0 var(--px-ink),
-      0 0 34px 12px var(--sp-glow);
+      0 0 34px 12px var(--syn-glow, var(--sp-glow));
   }
 }
 .lu-card.gold .lu-name {
@@ -1533,6 +1805,15 @@ body::after {
   .lu-icon {
     font-size: 26px;
   }
+  .lu-syn {
+    margin-top: 6px;
+    padding: 4px 5px;
+    font-size: 10px;
+  }
+  .lu-syn.unlock small,
+  .lu-syn.awaken small {
+    font-size: 9.5px;
+  }
   #title-screen {
     padding: calc(var(--safe-t) + 8px) calc(var(--safe-r) + 12px) calc(var(--safe-b) + 8px) calc(var(--safe-l) + 12px);
   }
@@ -1547,7 +1828,17 @@ body::after {
   }
   .ts-right {
     width: 224px;
-    gap: 10px;
+    gap: 8px;
+  }
+  .ts-diff {
+    padding: 4px;
+    gap: 4px;
+  }
+  .ts-diff-btn {
+    padding: 3px 2px;
+  }
+  .ts-diff-btn b {
+    font-size: 11px;
   }
   .ts-card {
     padding: 8px 10px;

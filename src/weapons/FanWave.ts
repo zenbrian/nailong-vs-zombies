@@ -4,6 +4,7 @@ import type { ParticleSystem } from '../entities/ParticleSystem';
 import type { CombatMods } from '../systems/Abilities';
 import type { SpatialHash } from '../systems/SpatialHash';
 import type { ChunkManager } from '../world/ChunkManager';
+import type { SynergyTier } from '../systems/Synergies';
 
 const MAX_WAVES = 14;
 const ARC_SEGMENTS = 24;
@@ -111,6 +112,9 @@ export class FanWave {
   private readonly waves: WaveSlot[] = [];
   private readonly queryBuf = new Int32Array(512);
   private readonly root = new THREE.Group();
+  /** 【過載穿透】累積的穿透計數與下次光波充能層數 */
+  private overchargeHits = 0;
+  private overchargeStacks = 0;
 
   /** 由 Abilities.recomputeStats 計算填入 */
   readonly stats = {
@@ -188,6 +192,8 @@ export class FanWave {
 
   reset(): void {
     this.cooldown = 0;
+    this.overchargeHits = 0;
+    this.overchargeStacks = 0;
     for (const w of this.waves) {
       w.active = false;
       w.hitIds.clear();
@@ -204,6 +210,7 @@ export class FanWave {
     dirX: number,
     dirZ: number,
     berserk: boolean,
+    overchargeTier: SynergyTier = 0,
   ): boolean {
     if (this.cooldown > 0) this.cooldown -= dt;
     if (!firing || this.cooldown > 0) return false;
@@ -211,6 +218,9 @@ export class FanWave {
     const slot = this.waves.find((w) => !w.active) ?? this.waves[0];
     const s = this.stats;
     const halfArc = Math.min((150 * Math.PI) / 360, s.arcRad * 0.5);
+    const stacks = overchargeTier > 0 ? this.overchargeStacks : 0;
+    this.overchargeStacks = 0;
+    const ocMul = stacks > 0 ? 1 + stacks * (overchargeTier === 2 ? 0.25 : 0.18) : 1;
 
     slot.active = true;
     slot.ox = fromX;
@@ -221,15 +231,16 @@ export class FanWave {
     slot.speed = s.speed;
     slot.radius = 0.55;
     slot.prevRadius = 0.25;
-    slot.damage = s.damage;
+    slot.damage = s.damage * ocMul;
     slot.knockback = s.knockback;
     slot.berserk = berserk;
     slot.hitIds.clear();
 
     updateArcGeometry(slot.coreMesh.geometry, 0.82, 1.0, halfArc);
     updateArcGeometry(slot.glowMesh.geometry, 0.52, 1.06, halfArc * 1.05);
-    slot.coreMat.color.setHex(berserk ? 0xffd2cc : 0xfffbe0);
-    slot.glowMat.color.setHex(berserk ? 0xff5a4f : 0x7ef3ff);
+    const charged = stacks > 0;
+    slot.coreMat.color.setHex(berserk ? 0xffd2cc : charged ? 0xffffff : 0xfffbe0);
+    slot.glowMat.color.setHex(berserk ? 0xff5a4f : charged ? 0xffd23f : 0x7ef3ff);
     slot.group.position.set(fromX, 0.72, fromZ);
     slot.group.rotation.y = slot.yaw;
     slot.group.scale.setScalar(slot.radius);
@@ -249,6 +260,7 @@ export class FanWave {
     lastStandMul: number,
     particles: ParticleSystem,
     cb: FanWaveHitCallback,
+    overchargeTier: SynergyTier = 0,
   ): void {
     const buf = this.queryBuf;
     for (const w of this.waves) {
@@ -293,7 +305,16 @@ export class FanWave {
         const crit = mods.critChance > 0 && Math.random() < mods.critChance;
         if (crit) dmg *= mods.critMul;
         enemies.hit(i, dmg, nx, nz, w.knockback);
-        if (mods.iceSlow > 0) enemies.applySlow(i, 1 - mods.iceSlow, mods.iceTime);
+        if (mods.iceSlow > 0) enemies.applySlow(i, 1 - mods.iceSlow, mods.iceTime, 'ice');
+        if (overchargeTier > 0) {
+          const perStack = overchargeTier === 2 ? 3 : 4;
+          const maxStacks = overchargeTier === 2 ? 4 : 3;
+          this.overchargeHits++;
+          if (this.overchargeHits >= perStack) {
+            this.overchargeHits = 0;
+            if (this.overchargeStacks < maxStacks) this.overchargeStacks++;
+          }
+        }
         particles.hit(enemies.x[i], 0.78, enemies.z[i], nx, nz);
         cb.onHit(i, enemies.x[i], 0.78, enemies.z[i], dmg, crit);
       }

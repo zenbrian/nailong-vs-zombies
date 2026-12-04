@@ -1,5 +1,7 @@
 import { CONFIG } from '../config';
+import { getAbilityDef } from '../systems/Abilities';
 import type { Choice } from '../systems/Progression';
+import { SYNERGY_AWAKEN_SUM } from '../systems/Synergies';
 
 /**
  * 升級三選一。卡片出現後短暫鎖住，避免正在推搖桿的手指剛好點到。
@@ -64,10 +66,38 @@ export class LevelUpModal {
           `<div class="lu-lv">能力已全滿</div><div class="lu-desc">回復 ${c.amount} 血</div>`;
       } else {
         const lvText = c.nextLevel === 1 ? '<span class="lu-new">新！</span>' : `Lv ${c.nextLevel - 1} → ${c.nextLevel}`;
+        let topTag = '';
+        let synHtml = '';
+        const h = c.synergyHint;
+        if (h) {
+          const partnerName = getAbilityDef(h.partnerId).name;
+          if (h.kind === 'unlock') {
+            card.classList.add('synergy', 'syn-unlock');
+            topTag = `<div class="lu-tag syn">⚡ 連動啟動</div>`;
+            synHtml =
+              `<div class="lu-syn unlock">` +
+              `<b>${h.def.icon} 與「${partnerName}」組成【${h.def.name}】</b>` +
+              `<small>${h.def.stage1Desc}</small></div>`;
+          } else if (h.kind === 'awaken') {
+            card.classList.add('synergy', 'syn-awaken');
+            topTag = `<div class="lu-tag syn-max">🌟 立即覺醒</div>`;
+            synHtml =
+              `<div class="lu-syn awaken">` +
+              `<b>${h.def.icon} 【${h.def.name}】覺醒 MAX！</b>` +
+              `<small>${h.def.stage2Desc}</small></div>`;
+          } else if (h.kind === 'boost') {
+            card.classList.add('syn-boost');
+            synHtml = `<div class="lu-syn boost">🔗 ${h.def.icon} 強化【${h.def.name}】（${h.nextSum}/${SYNERGY_AWAKEN_SUM} 覺醒）</div>`;
+          } else {
+            synHtml = `<div class="lu-syn maxed">✨ ${h.def.icon} 【${h.def.name}】已覺醒</div>`;
+          }
+        }
         card.innerHTML =
+          topTag +
           `<div class="lu-icon">${c.def.icon}</div><div class="lu-name">${c.def.name}</div>` +
           `<div class="lu-lv"><span class="lu-cat">${c.def.category}</span>${lvText}</div>` +
-          `<div class="lu-desc">${c.def.describe(c.nextLevel)}</div>`;
+          `<div class="lu-desc">${c.def.describe(c.nextLevel)}</div>` +
+          synHtml;
       }
       const key = document.createElement('div');
       key.className = 'lu-key';

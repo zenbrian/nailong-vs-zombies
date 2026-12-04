@@ -381,6 +381,81 @@ export class ParticleSystem {
     );
   }
 
+  /** 連動【碎冰爆裂】：青白冰霜擴散環＋四散冰晶碎片 */
+  iceShatter(x: number, z: number, radius: number, awakened: boolean): void {
+    const col = awakened ? 0xb5f8ff : 0x7ae8ff;
+    this.spawn(SPRITE.RING, x, 0.35, z, 0, 0, 0, 0.32, 0.4, radius * 1.9, col, { glow: true, alpha: 0.9 });
+    const count = awakened ? 10 : 6;
+    for (let k = 0; k < count; k++) {
+      const a = (k / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const sp = 2.8 + Math.random() * 3.4;
+      this.spawn(
+        SPRITE.SPARKLE,
+        x,
+        0.55,
+        z,
+        Math.sin(a) * sp,
+        1.8 + Math.random() * 2.2,
+        Math.cos(a) * sp,
+        0.42,
+        awakened ? 0.34 : 0.26,
+        0.05,
+        k % 2 === 0 ? 0xeaffff : col,
+        { glow: true, gravity: 10, drag: 2, spin: 8 },
+      );
+    }
+  }
+
+  /** 連動【導電奶海】：藍白高壓電弧爆裂環＋跳動電火花 */
+  electricBurst(x: number, z: number, radius: number, awakened: boolean): void {
+    const col = awakened ? 0xc2ffff : 0x6ff6ff;
+    this.spawn(SPRITE.RING, x, 0.22, z, 0, 0, 0, 0.26, 0.35, radius * 1.85, col, { glow: true, alpha: 0.92 });
+    const count = awakened ? 8 : 5;
+    for (let k = 0; k < count; k++) {
+      const a = (k / count) * Math.PI * 2 + Math.random() * 0.5;
+      const sp = 3.2 + Math.random() * 3.2;
+      this.spawn(
+        SPRITE.TRACER,
+        x,
+        0.45,
+        z,
+        Math.sin(a) * sp,
+        0.8 + Math.random() * 1.4,
+        Math.cos(a) * sp,
+        0.16,
+        awakened ? 0.11 : 0.08,
+        0.03,
+        k % 2 === 0 ? 0xffffff : col,
+        { glow: true, align: true, stretch: 4.5, drag: 4 },
+      );
+    }
+  }
+
+  /** 連動【血怒反甲】：暗紅霓虹反擊震盪環＋迸射紅火花 */
+  bloodCounterWave(x: number, z: number, radius: number, awakened: boolean): void {
+    const col = awakened ? 0xff4f8b : 0xff3055;
+    this.spawn(SPRITE.RING, x, 0.3, z, 0, 0, 0, 0.32, 0.5, radius * 2.0, col, { glow: true, alpha: 0.95 });
+    const count = awakened ? 10 : 6;
+    for (let k = 0; k < count; k++) {
+      const a = (k / count) * Math.PI * 2 + Math.random() * 0.3;
+      const sp = 3.4 + Math.random() * 2.8;
+      this.spawn(
+        SPRITE.SPARKLE,
+        x,
+        0.55,
+        z,
+        Math.sin(a) * sp,
+        1.2 + Math.random() * 1.6,
+        Math.cos(a) * sp,
+        0.38,
+        0.28,
+        0.05,
+        awakened ? 0xff9ec2 : 0xff5a70,
+        { glow: true, drag: 2.5, spin: 6 },
+      );
+    }
+  }
+
   update(frameDt: number): void {
     const dt = frameDt;
     if (dt > 0) {

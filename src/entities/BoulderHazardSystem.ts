@@ -146,6 +146,30 @@ function createCraterTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** 程式繪製柔邊暗紅餘熱警示暈（取代生硬幾何細框，用加法混色標示實際傷害範圍並呼吸脈動） */
+function createHeatGlowTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const g = canvas.getContext('2d')!;
+  const c = size / 2;
+
+  // 中心微暖餘熱＋靠近傷害邊界的柔和暗紅警示帶，外緣完全羽化到 0（無硬幾何線）
+  const grad = g.createRadialGradient(c, c, 0, c, c, c);
+  grad.addColorStop(0, 'rgba(255, 75, 30, 0.36)');
+  grad.addColorStop(0.5, 'rgba(210, 35, 28, 0.16)');
+  grad.addColorStop(0.76, 'rgba(255, 58, 38, 0.42)');
+  grad.addColorStop(0.88, 'rgba(255, 42, 48, 0.22)');
+  grad.addColorStop(1, 'rgba(255, 20, 30, 0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
  * 巨石巨屍的巨石拋投、地面預警紅圈與殘留裂地持續傷害區（物件池、零執行期 GC）。
  * - 拋物線最高點約 7.5m，直接越過建築與障礙砸入死路，迫使玩家保持走位。
@@ -159,6 +183,8 @@ export class BoulderHazardSystem {
   private static readonly HAZARD_ENTRY_DELAY = 0.12;
   private hazardTickCd = BoulderHazardSystem.HAZARD_ENTRY_DELAY;
   private pulseTime = 0;
+  /** 難度傷害倍率（同步套用在巨石砸地與裂地持續傷害） */
+  damageMul = 1;
 
   constructor(scene: THREE.Scene) {
     const bh = CONFIG.behemoth;
@@ -239,14 +265,18 @@ export class BoulderHazardSystem {
     }
 
     const fallbackTex = createCraterTexture();
-    const craterGeo = new THREE.PlaneGeometry(bh.hazardRadius * 2.35, bh.hazardRadius * 2.35).rotateX(-Math.PI / 2);
-    const rimGeo = new THREE.RingGeometry(bh.hazardRadius - 0.09, bh.hazardRadius, 36).rotateX(-Math.PI / 2);
+    const heatGlowTex = createHeatGlowTexture();
+    const craterGeo = new THREE.PlaneGeometry(bh.hazardRadius * 2.55, bh.hazardRadius * 2.55).rotateX(-Math.PI / 2);
+    const rimGeo = new THREE.PlaneGeometry(bh.hazardRadius * 2.45, bh.hazardRadius * 2.45).rotateX(-Math.PI / 2);
     for (let i = 0; i < bh.maxHazards; i++) {
       const mat = new THREE.MeshBasicMaterial({
         map: fallbackTex,
         transparent: true,
         opacity: 0.96,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       const mesh = new THREE.Mesh(craterGeo, mat);
       mesh.position.y = 0.032;
@@ -255,14 +285,17 @@ export class BoulderHazardSystem {
       scene.add(mesh);
 
       const rimMat = new THREE.MeshBasicMaterial({
-        color: 0xff5a3a,
+        map: heatGlowTex,
         transparent: true,
-        opacity: 0.4,
+        opacity: 0.52,
         depthWrite: false,
-        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       });
       const rim = new THREE.Mesh(rimGeo, rimMat);
-      rim.position.y = 0.038;
+      rim.position.y = 0.036;
       rim.renderOrder = 2;
       rim.visible = false;
       scene.add(rim);
@@ -281,23 +314,43 @@ export class BoulderHazardSystem {
       });
     }
 
-    // 非同步載入高精細岩石裂地焦痕 PNG 貼圖，載好後替換備案 Canvas 貼圖
-    new THREE.TextureLoader().load(
-      `${import.meta.env.BASE_URL}textures/crater_hazard.png`,
-      (tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 4;
-        for (const h of this.hazards) {
-          h.mat.map = tex;
+    // 非同步載入兩款暗夜柏油裂地餘燼 PNG 貼圖（交替分配，減少場上重複感）
+    const loader = new THREE.TextureLoader();
+    const craterTexes: (THREE.Texture | null)[] = [null, null];
+    let fallbackDisposed = false;
+    const applyCraterTextures = (): void => {
+      const t0 = craterTexes[0];
+      const t1 = craterTexes[1];
+      if (!t0 && !t1) return;
+      for (let i = 0; i < this.hazards.length; i++) {
+        const chosen = i % 2 === 0 ? (t0 ?? t1)! : (t1 ?? t0)!;
+        const h = this.hazards[i];
+        if (h.mat.map !== chosen) {
+          h.mat.map = chosen;
           h.mat.needsUpdate = true;
         }
+      }
+      if (!fallbackDisposed) {
+        fallbackDisposed = true;
         fallbackTex.dispose();
-      },
-      undefined,
-      () => {
-        // 載入失敗時沿用程式備案貼圖
-      },
-    );
+      }
+    };
+    const urls = [`${import.meta.env.BASE_URL}textures/crater_hazard.png`, `${import.meta.env.BASE_URL}textures/crater_hazard_2.png`];
+    urls.forEach((url, idx) => {
+      loader.load(
+        url,
+        (tex) => {
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.anisotropy = 4;
+          craterTexes[idx] = tex;
+          applyCraterTextures();
+        },
+        undefined,
+        () => {
+          // 載入失敗時沿用另一款或程式備案貼圖
+        },
+      );
+    });
   }
 
   /** 開局預編譯材質 shader 用，避免 2:00 第一次丟巨石時畫面頓一下 */
@@ -458,7 +511,7 @@ export class BoulderHazardSystem {
       this.hazardTickCd -= dt;
       if (this.hazardTickCd <= 0) {
         this.hazardTickCd = bh.hazardTickInterval;
-        player.takeHazardDamage(bh.hazardTickDamage);
+        player.takeHazardDamage(bh.hazardTickDamage * this.damageMul);
         cb.onHazardTick?.(player.x, player.z);
       }
     } else {
@@ -529,9 +582,11 @@ export class BoulderHazardSystem {
     for (const h of this.hazards) {
       if (!h.active) continue;
       const fade = h.life < 0.8 ? h.life / 0.8 : 1;
+      // 餘熱警示暈提早開始冷卻熄滅，讓玩家直覺感知傷害區快結束
+      const heatFade = h.life < 1.3 ? Math.max(0, h.life / 1.3) : 1;
       const glow = 0.72 + 0.28 * Math.sin(this.pulseTime * 5 + h.x);
-      h.mat.opacity = 0.92 * fade;
-      h.rimMat.opacity = 0.58 * glow * fade;
+      h.mat.opacity = 0.96 * fade;
+      h.rimMat.opacity = 0.56 * glow * heatFade;
     }
   }
 
@@ -552,7 +607,7 @@ export class BoulderHazardSystem {
     const dx = player.x - tx;
     const dz = player.z - tz;
     if (dx * dx + dz * dz <= r * r) {
-      player.takeHazardDamage(bh.impactDamage);
+      player.takeHazardDamage(bh.impactDamage * this.damageMul);
       // 剛被砸中：裂地持續傷害等一個完整間隔再開始，不要同一瞬間疊加
       this.hazardTickCd = Math.max(this.hazardTickCd, bh.hazardTickInterval);
     }
@@ -578,10 +633,11 @@ export class BoulderHazardSystem {
     slot.emberCd = 0.05;
     slot.mesh.position.set(x, 0.032, z);
     slot.mesh.rotation.y = Math.random() * Math.PI * 2;
+    slot.mesh.scale.setScalar(0.95 + Math.random() * 0.1);
     slot.mesh.visible = true;
-    slot.mat.opacity = 0.92;
-    slot.rim.position.set(x, 0.038, z);
+    slot.mat.opacity = 0.96;
+    slot.rim.position.set(x, 0.036, z);
     slot.rim.visible = true;
-    slot.rimMat.opacity = 0.58;
+    slot.rimMat.opacity = 0.56;
   }
 }

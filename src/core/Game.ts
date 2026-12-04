@@ -21,7 +21,7 @@ import { MilkPuddle } from '../weapons/MilkPuddle';
 import { Progression, type Choice } from '../systems/Progression';
 import { createCombatMods, recomputeStats, type StatTargets } from '../systems/Abilities';
 import { getCharacter, type CharacterDef } from '../systems/Characters';
-import { loadSave, recordRunResult, saveSelectedCharacter, unlockCharacterWithCandy } from '../systems/SaveData';
+import { loadSave, recordRunResult, saveSelectedCharacter, saveSelectedDifficulty, unlockCharacterWithCandy } from '../systems/SaveData';
 import { GOLD_SPECIALS } from '../systems/Specials';
 import { LevelUpModal } from '../ui/LevelUpModal';
 import { TitleScreen } from '../ui/TitleScreen';
@@ -33,7 +33,7 @@ import type { VehicleModelSet } from '../world/VehicleModels';
 import { SpatialHash } from '../systems/SpatialHash';
 import { Spawner } from '../systems/Spawner';
 import { SoundEngine } from '../systems/Audio';
-import { createDifficulty, difficultyAt } from '../systems/Difficulty';
+import { createDifficulty, difficultyAt, getDifficultyMode, type DifficultyId } from '../systems/Difficulty';
 import { Joystick } from '../input/Joystick';
 import { Keyboard } from '../input/Keyboard';
 import { Mouse } from '../input/Mouse';
@@ -107,10 +107,13 @@ export class Game {
   private readonly mods = createCombatMods();
   /** 暴擊數字太多時節流（上一次顯示的時間） */
   private lastCritText = 0;
+  /** 【血怒反甲】血紅反擊震盪冷卻（秒） */
+  private bloodCounterCd = 0;
   private readonly pickups: PickupSystem;
   private readonly screenPt = { x: 0, y: 0 };
   private readonly progression = new Progression();
   private readonly statTargets: StatTargets;
+  private difficultyId: DifficultyId = 'easy';
   private readonly diff = createDifficulty();
   private readonly queryBuf = new Int32Array(512);
 
@@ -172,6 +175,7 @@ export class Game {
 
     const save = loadSave();
     const initChar = getCharacter(save.selectedCharId);
+    this.difficultyId = save.selectedDifficulty;
     this.charModels.set(initChar.id, playerModel);
     if (initChar.id !== 'naiwa' && buddyBaseModel && buddyBaseModel !== playerModel) {
       this.charModels.set('naiwa', buddyBaseModel);
@@ -257,12 +261,16 @@ export class Game {
     this.titleScreen.onToggleSfx = this.hud.onToggleSfx;
     this.titleScreen.onToggleBgm = this.hud.onToggleBgm;
     this.titleScreen.onSelectCharacter = (ch) => void this.applyCharacter(ch);
+    this.titleScreen.onSelectDifficulty = (diff) => {
+      this.difficultyId = diff;
+      saveSelectedDifficulty(diff);
+    };
     this.titleScreen.onUnlockCharacter = (ch) => {
       const updated = unlockCharacterWithCandy(ch.id, ch.unlockCost);
       if (updated) this.audio.cardPick('gold');
       return updated;
     };
-    this.titleScreen.onStart = (ch) => this.startRun(ch);
+    this.titleScreen.onStart = (ch, diff) => this.startRun(ch, diff);
     this.titleScreen.show(save);
     // 受傷特效：鏡頭震動（傷害越大晃越大，連續挨打會疊加）＋畫面四周暗紅一閃＋受傷音效
     this.player.onHurt = (amount) => {
@@ -351,7 +359,7 @@ export class Game {
     const t0 = performance.now();
     const p = this.player;
     const en = this.enemies;
-    difficultyAt(this.time, this.diff);
+    difficultyAt(this.time, this.diff, this.difficultyId);
 
     // 1. 用目前位置建空間雜湊（本步的瞄準、殭屍互推、子彈判定都用它）
     this.hash.build(en.x, en.z, en.count);
@@ -387,6 +395,14 @@ export class Game {
     }
 
     // 移動
+    const syn = this.progression.synergies;
+    const lastStandMul = this.mods.lastStand > 0 && p.maxHp > 0 ? 1 + this.mods.lastStand * (1 - p.hp / p.maxHp) : 1;
+    // 【血怒反甲】反彈傷害同步吃背水一戰增傷；【極速電鋸】覺醒時衝撞重置電漿球冷卻；【過載穿透】曳光變色
+    en.contact.thornsMul = syn.bloodThorns > 0 ? lastStandMul : 1;
+    en.contact.resetOrbOnRam = syn.turboSaw === 2;
+    this.projectiles.overchargeTier = syn.overchargePierce;
+    if (this.bloodCounterCd > 0) this.bloodCounterCd = Math.max(0, this.bloodCounterCd - dt);
+
     const wasExhausted = p.exhausted;
     p.godMode = this.debugInvincible;
     p.update(dt, this.intent, this.chunks);
@@ -408,9 +424,50 @@ export class Game {
       this.audio.ram();
       this.particles.hit(p.x + p.moveX * 0.5, 0.8, p.z + p.moveZ * 0.5, p.moveX, p.moveZ);
     }
-    if (this.orbit.update(dt, p, en, this.hash)) this.audio.orbitHit();
-    if (this.shockwave.update(dt, p, en, this.hash)) this.audio.shockwave();
-    if (this.chain.update(dt, p, en, this.hash) > 0) this.audio.chainZap();
+    // 【血怒反甲】（帶刺奶皮 + 背水一戰）：反彈觸發血紅反擊震盪（覺醒額外回復 2% 最大血量）
+    if (en.thornsTriggered > 0 && syn.bloodThorns > 0 && this.bloodCounterCd <= 0) {
+      this.bloodCounterCd = 1.2;
+      const tier = syn.bloodThorns;
+      const waveR = tier === 2 ? 3.8 : 2.8;
+      const waveDmg = en.contact.thorns * lastStandMul * (tier === 2 ? 1.5 : 1.0);
+      const hitN = this.hash.query(p.x, p.z, waveR + EnemySystem.maxRadius, this.queryBuf);
+      for (let q = 0; q < hitN; q++) {
+        const j = this.queryBuf[q];
+        if (j >= en.count || en.hp[j] <= 0) continue;
+        const dx = en.x[j] - p.x;
+        const dz = en.z[j] - p.z;
+        const rr = waveR + en.rad[j];
+        if (dx * dx + dz * dz > rr * rr) continue;
+        const d = Math.hypot(dx, dz) || 1;
+        en.hit(j, waveDmg, dx / d, dz / d, tier === 2 ? 1.45 : 1.05);
+      }
+      this.particles.bloodCounterWave(p.x, p.z, waveR, tier === 2);
+      this.audio.shockwave();
+      this.rig.addTrauma(0.16);
+      if (tier === 2 && p.hp > 0 && p.hp < p.maxHp) {
+        p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.02);
+        this.hud.lifestealFlash();
+      }
+    }
+    const baseShotDmg =
+      CONFIG.milkShot.damage * p.character.multipliers.damage * (1 + 0.35 * this.progression.levels.dmg);
+    if (this.orbit.update(dt, p, en, this.hash, syn.turboSaw)) this.audio.orbitHit();
+    if (
+      this.shockwave.update(
+        dt,
+        p,
+        en,
+        this.hash,
+        syn.shatterIce,
+        baseShotDmg,
+        this.mods.iceSlow,
+        this.mods.iceTime,
+        this.particles,
+      )
+    ) {
+      this.audio.shockwave();
+    }
+    if (this.chain.update(dt, p, en, this.hash, syn.conductMilk, this.particles) > 0) this.audio.chainZap();
     this.puddle.update(dt, p, en, this.hash);
     // 粉色夥伴：跟隨、自動瞄準、開槍（子彈跟奶蛙的一起判定）
     if (this.buddy.active) {
@@ -461,17 +518,34 @@ export class Game {
     this.projectiles.update(dt);
     this.resolveBulletWalls();
     this.resolveBulletHits();
-    const lastStandMul = this.mods.lastStand > 0 && p.maxHp > 0 ? 1 + this.mods.lastStand * (1 - p.hp / p.maxHp) : 1;
-    this.fanWave.updateWaves(dt, en, this.hash, this.chunks, this.mods, lastStandMul, this.particles, {
-      onHit: (enemyIdx, bx, by, bz, dmg, crit) => {
-        this.audio.hit(crit || en.kind[enemyIdx] === TANK || en.kind[enemyIdx] === BEHEMOTH);
-        if (crit) this.showCrit(bx, by, bz, dmg);
+    this.fanWave.updateWaves(
+      dt,
+      en,
+      this.hash,
+      this.chunks,
+      this.mods,
+      lastStandMul,
+      this.particles,
+      {
+        onHit: (enemyIdx, bx, by, bz, dmg, crit) => {
+          this.audio.hit(crit || en.kind[enemyIdx] === TANK || en.kind[enemyIdx] === BEHEMOTH);
+          if (crit) {
+            this.showCrit(bx, by, bz, dmg);
+            if (
+              syn.critArc > 0 &&
+              this.chain.triggerCritArc(enemyIdx, en, this.hash, syn.critArc, syn.conductMilk, this.particles)
+            ) {
+              this.audio.chainZap();
+            }
+          }
+        },
       },
-    });
+      syn.overchargePierce,
+    );
 
     if (p.character.weapon === 'fanwave') {
       // 奶蛋專屬：從蛋身前方施放穿透全場的發光扇形光波
-      if (this.fanWave.tryFire(dt, firing, p.x, p.z, aimX, aimZ, fx.has('berserk'))) {
+      if (this.fanWave.tryFire(dt, firing, p.x, p.z, aimX, aimZ, fx.has('berserk'), syn.overchargePierce)) {
         p.onShot();
         const flame = fx.has('berserk') ? BERSERK_MUZZLE : 0x7ef3ff;
         this.particles.muzzle(p.x + aimX * 0.55, 0.72, p.z + aimZ * 0.55, aimX, aimZ, flame);
@@ -595,6 +669,7 @@ export class Game {
     const buf = this.queryBuf;
     const m = this.mods;
     const p = this.player;
+    const syn = this.progression.synergies;
     // 背水一戰：血越少傷害越高（只加在奶蛙自己的子彈）
     const lastStandMul = m.lastStand > 0 && p.maxHp > 0 ? 1 + m.lastStand * (1 - p.hp / p.maxHp) : 1;
     for (let b = 0; b < pr.count; b++) {
@@ -612,6 +687,10 @@ export class Game {
         if (dx * dx + dz * dz > hitR * hitR) continue;
         const sp = Math.hypot(pr.vx[b], pr.vz[b]) || 1;
         let dmg = pr.damage[b] * (pr.owner[b] === 0 ? lastStandMul : 1);
+        // 【過載穿透】（散射 + 貫穿）：每多穿透 1 隻傷害疊加提升
+        if (syn.overchargePierce > 0 && pr.hits[b] > 0) {
+          dmg *= 1 + pr.hits[b] * (syn.overchargePierce === 2 ? 0.3 : 0.18);
+        }
         // 同一發射擊打中同一隻：武器原本的顆數全傷害，超過的（散射加的）只算部分傷害，避免近距離整排子彈灌同一隻
         if (en.lastVolley[i] === pr.volley[b]) {
           if (en.volleyHits[i] < 255) en.volleyHits[i]++;
@@ -623,12 +702,22 @@ export class Game {
         const crit = m.critChance > 0 && Math.random() < m.critChance;
         if (crit) dmg *= m.critMul;
         en.hit(i, dmg, pr.vx[b] / sp, pr.vz[b] / sp, CONFIG.enemy.knockback * pr.kb[b]);
-        if (m.iceSlow > 0) en.applySlow(i, 1 - m.iceSlow, m.iceTime);
+        if (m.iceSlow > 0) en.applySlow(i, 1 - m.iceSlow, m.iceTime, 'ice');
         this.particles.hit(bx, pr.y, bz, pr.vx[b] / sp, pr.vz[b] / sp);
         this.audio.hit(crit || en.kind[i] === TANK || en.kind[i] === BEHEMOTH);
-        if (crit) this.showCrit(bx, pr.y, bz, dmg);
+        if (crit) {
+          this.showCrit(bx, pr.y, bz, dmg);
+          // 【暴擊引雷】（暴擊 + 連鎖閃電）：從受擊目標免費劈出金色微型連鎖閃電
+          if (
+            syn.critArc > 0 &&
+            this.chain.triggerCritArc(i, en, this.hash, syn.critArc, syn.conductMilk, this.particles)
+          ) {
+            this.audio.chainZap();
+          }
+        }
         if (pr.pierce[b] > 0) {
           pr.pierce[b]--;
+          if (pr.hits[b] < 255) pr.hits[b]++;
           pr.lastHit[b] = en.id[i];
         } else {
           pr.remove(b);
@@ -794,7 +883,8 @@ export class Game {
   }
 
   private onPickAbility = (c: Choice): void => {
-    this.progression.apply(c, this.statTargets);
+    const milestones = this.progression.apply(c, this.statTargets);
+    this.hud.updateSynergies(this.progression.synergies);
     if (c.kind === 'special') {
       this.audio.cardPick(c.def.tier, c.def.id);
       this.applySpecialVisuals();
@@ -816,6 +906,12 @@ export class Game {
         const sec = CONFIG.specialUpgrades.redDuration;
         this.hud.floatText(`${c.def.name} ${sec}s`, 'red', this.screenPt.x, this.screenPt.y);
       }
+    } else if (milestones.length > 0) {
+      // 湊成新連動或達成覺醒：播華麗金卡級回饋音＋專屬粒子＋上方霓虹橫幅
+      const top = milestones.reduce((a, b) => (b.tier > a.tier ? b : a));
+      this.audio.cardPick('gold');
+      this.particles.sparkle(this.player.x, 1.05, this.player.z, top.def.colorHex);
+      this.hud.showSynergyBanner(top.def, top.tier);
     } else {
       this.audio.cardPick(c.kind === 'heal' ? 'heal' : 'normal');
     }
@@ -832,8 +928,11 @@ export class Game {
     this.state = 'gameover';
     this.releaseInputs();
     this.hud.setWaveWarning(false);
+    this.hud.hideSynergyBanner();
 
-    const res = recordRunResult(this.time, this.kills, this.candies);
+    const res = recordRunResult(this.time, this.kills, this.candies, this.difficultyId);
+    const mode = getDifficultyMode(this.difficultyId);
+    const diffRec = res.save.records[this.difficultyId];
     const isNewRecord =
       (res.isNewBestTime && res.prevBestTime > 0) || (res.isNewBestKills && res.prevBestKills > 0);
 
@@ -841,18 +940,22 @@ export class Game {
     this.audio.gameOver(isNewRecord);
 
     const lv = this.progression.level;
+    const candyDisplay =
+      res.candyMul > 1
+        ? `<b class="go-candy-formula">+${res.finalCandies}<small>${res.baseCandies}×${res.candyMul}</small></b>`
+        : `<b>+${res.finalCandies}</b>`;
     this.gameOverOverlay.innerHTML =
       `<div class="px-title big">GAME OVER</div>` +
-      `<div class="ov-sub">${this.player.character.name}倒下了</div>` +
+      `<div class="ov-sub">${this.player.character.name}倒下了　<span class="go-diff" style="--diff-color:${mode.color}">${mode.label}</span></div>` +
       (isNewRecord ? `<div class="go-best-new">★ NEW RECORD 新紀錄 ★</div>` : '') +
       `<div class="go-stats px-box">` +
       `<div><span>存活</span><b>${fmtTime(this.time)}</b></div>` +
       `<div><span>等級</span><b>${lv}</b></div>` +
       `<div><span>擊殺</span><b>${this.kills}</b></div>` +
-      `<div><span>奶糖</span><b>+${this.candies}</b></div>` +
+      `<div><span>奶糖</span>${candyDisplay}</div>` +
       `</div>` +
       `<div class="go-candy">奶糖存款 ${res.save.candyBank}</div>` +
-      `<div class="go-best">BEST ${fmtTime(res.save.bestTime)}　MAX ☠ ${res.save.bestKills}</div>` +
+      `<div class="go-best">${mode.label} BEST ${fmtTime(diffRec.bestTime)}　MAX ☠ ${diffRec.bestKills}</div>` +
       `<div class="go-actions">` +
       `<button type="button" class="go-menu px-btn secondary">回主畫面</button>` +
       `<button type="button" class="go-restart px-btn">▶ 再來一局</button>` +
@@ -877,11 +980,15 @@ export class Game {
   }
 
   /** 從主畫面按「開始遊戲」：鏡頭平滑拉遠到 55° 俯視、顯示 HUD 並開始刷怪 */
-  startRun(ch?: CharacterDef): void {
+  startRun(ch?: CharacterDef, diff?: DifficultyId): void {
     if (this.state !== 'menu') return;
     if (ch) {
       this.player.character = ch;
       saveSelectedCharacter(ch.id);
+    }
+    if (diff) {
+      this.difficultyId = diff;
+      saveSelectedDifficulty(diff);
     }
     this.audio.unlock();
     this.titleScreen.hide();
@@ -921,10 +1028,13 @@ export class Game {
     this.star.reset();
     this.milkShot.reset();
     this.fanWave.reset();
+    this.orbit.reset();
     this.shockwave.reset();
     this.chain.reset();
     this.puddle.reset();
     this.progression.reset();
+    this.hud.updateSynergies(this.progression.synergies);
+    this.hud.hideSynergyBanner();
     this.spawner.reset();
     this.chunks.reset();
     this.player.setShowcasePose();
@@ -958,10 +1068,17 @@ export class Game {
     this.lowHpBeatTimer = 0;
     this.lowHpBeatStep = 0;
     this.zombieVoiceTimer = 1.6;
+    this.bloodCounterCd = 0;
     this.player.reset();
     this.buddy.reset();
     this.dog.reset();
     this.star.reset();
+    const mode = getDifficultyMode(this.difficultyId);
+    this.enemies.difficulty.speedMul = mode.speedMul;
+    this.enemies.difficulty.damageMul = mode.damageMul;
+    this.enemies.difficulty.behemothThrowCd = mode.behemothThrowCd;
+    this.boulders.damageMul = mode.damageMul;
+    this.hud.setDifficulty(this.difficultyId);
     this.enemies.reset();
     this.boulders.reset();
     this.hud.updateBossBars(this.bossBarBuf, 0);
@@ -970,10 +1087,14 @@ export class Game {
     this.particles.reset();
     this.milkShot.reset();
     this.fanWave.reset();
+    this.orbit.reset();
     this.shockwave.reset();
     this.chain.reset();
     this.puddle.reset();
     this.progression.reset();
+    this.hud.updateSynergies(this.progression.synergies);
+    this.hud.hideSynergyBanner();
+    this.projectiles.overchargeTier = 0;
     recomputeStats(this.progression.levels, this.statTargets, this.progression.specials);
     this.player.hp = this.player.maxHp;
     this.player.energy = this.player.maxEnergy;

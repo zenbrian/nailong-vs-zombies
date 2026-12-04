@@ -1,9 +1,10 @@
+import { STORAGE_PREFIX } from './StorageMigration';
 import { CONFIG } from '../config';
 import { BgmSequencer } from './Bgm';
 
-const LEGACY_MUTE_KEY = 'nailong-vs-zombies.audioMuted';
-const SFX_MUTE_KEY = 'nailong-vs-zombies.sfxMuted';
-const BGM_MUTE_KEY = 'nailong-vs-zombies.bgmMuted';
+const LEGACY_MUTE_KEY = STORAGE_PREFIX + 'audioMuted';
+const SFX_MUTE_KEY = STORAGE_PREFIX + 'sfxMuted';
+const BGM_MUTE_KEY = STORAGE_PREFIX + 'bgmMuted';
 
 export interface ShotAudioOpts {
   sniper?: boolean;

@@ -1,5 +1,7 @@
+import { CONFIG } from '../config';
 import { CHARACTERS, getCharacter, type CharacterDef } from '../systems/Characters';
-import type { SaveSnapshot } from '../systems/SaveData';
+import { DIFFICULTY_IDS, getDifficultyMode, isDifficultyId, type DifficultyId } from '../systems/Difficulty';
+import { isDifficultyUnlocked, type SaveSnapshot } from '../systems/SaveData';
 import {
   ICON_CANDY,
   ICON_LOCK,
@@ -34,9 +36,11 @@ function statPips(value: number, cls: string): string {
 export class TitleScreen {
   private readonly el: HTMLElement;
   private readonly candyVal: HTMLElement;
+  private readonly bestDiffVal: HTMLElement;
   private readonly bestTimeVal: HTMLElement;
   private readonly bestKillsVal: HTMLElement;
   private readonly cardEl: HTMLElement;
+  private readonly diffEl: HTMLElement;
   private readonly actionBtn: HTMLButtonElement;
   private readonly rosterEl: HTMLElement;
   private readonly bgmBtn: HTMLButtonElement;
@@ -44,10 +48,12 @@ export class TitleScreen {
 
   private save: SaveSnapshot;
   private previewId: string;
+  private diffId: DifficultyId;
   private visible = false;
 
-  onStart: ((char: CharacterDef) => void) | null = null;
+  onStart: ((char: CharacterDef, diff: DifficultyId) => void) | null = null;
   onSelectCharacter: ((char: CharacterDef) => void) | null = null;
+  onSelectDifficulty: ((diff: DifficultyId) => void) | null = null;
   onUnlockCharacter: ((char: CharacterDef) => SaveSnapshot | null) | null = null;
   onToggleBgm: (() => void) | null = null;
   onToggleSfx: (() => void) | null = null;
@@ -55,6 +61,7 @@ export class TitleScreen {
   constructor(root: HTMLElement, initialSave: SaveSnapshot) {
     this.save = initialSave;
     this.previewId = initialSave.selectedCharId;
+    this.diffId = initialSave.selectedDifficulty;
 
     this.el = document.createElement('div');
     this.el.id = 'title-screen';
@@ -64,8 +71,8 @@ export class TitleScreen {
           <div class="ts-chip px-box" title="永久保存的奶糖存款">
             ${ICON_CANDY}<span class="ts-lbl">奶糖</span><b class="ts-candy">0</b>
           </div>
-          <div class="ts-chip px-box" title="最佳存活時間與單局最高擊殺">
-            ${ICON_TROPHY}<span class="ts-lbl">BEST</span><b class="ts-best-time">00:00</b>
+          <div class="ts-chip px-box" title="目前所選難度的最佳存活時間與單局最高擊殺">
+            ${ICON_TROPHY}<span class="ts-best-diff">簡單</span><span class="ts-lbl">BEST</span><b class="ts-best-time">00:00</b>
             <span class="ts-sep"></span>
             ${ICON_SKULL}<b class="ts-best-kills">0</b>
           </div>
@@ -78,12 +85,13 @@ export class TitleScreen {
 
       <div class="ts-main">
         <div class="ts-brand">
-          <div class="ts-logo px-title">NAILONG<br/><span>vs ZOMBIES</span></div>
-          <div class="ts-sub">奶蛙打殭屍</div>
+          <div class="ts-logo px-title">NAIWA<br/><span>vs ZOMBIES</span></div>
+          <div class="ts-sub">奶蛙大戰僵屍</div>
         </div>
 
         <div class="ts-right">
           <div class="ts-card px-box"></div>
+          <div class="ts-diff px-box" role="radiogroup" aria-label="難度選擇"></div>
           <button type="button" class="ts-action px-btn">▶ 開始遊戲</button>
         </div>
       </div>
@@ -95,9 +103,11 @@ export class TitleScreen {
     root.appendChild(this.el);
 
     this.candyVal = this.el.querySelector('.ts-candy')!;
+    this.bestDiffVal = this.el.querySelector('.ts-best-diff')!;
     this.bestTimeVal = this.el.querySelector('.ts-best-time')!;
     this.bestKillsVal = this.el.querySelector('.ts-best-kills')!;
     this.cardEl = this.el.querySelector('.ts-card')!;
+    this.diffEl = this.el.querySelector('.ts-diff')!;
     this.actionBtn = this.el.querySelector('.ts-action')!;
     this.rosterEl = this.el.querySelector('.ts-roster')!;
     this.bgmBtn = this.el.querySelector('.ts-bgm')!;
@@ -107,6 +117,19 @@ export class TitleScreen {
     this.bgmBtn.addEventListener('click', () => this.onToggleBgm?.());
     this.sfxBtn.addEventListener('click', () => this.onToggleSfx?.());
     this.actionBtn.addEventListener('click', () => this.handleAction());
+
+    this.diffEl.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.ts-diff-btn');
+      if (!btn || btn.disabled) return;
+      const id = btn.dataset.diff;
+      if (!isDifficultyId(id) || id === this.diffId) return;
+      if (!isDifficultyUnlocked(id, this.save.records)) return;
+      this.diffId = id;
+      const rec = this.save.records[id];
+      this.save = { ...this.save, selectedDifficulty: id, bestTime: rec.bestTime, bestKills: rec.bestKills };
+      this.onSelectDifficulty?.(id);
+      this.render();
+    });
 
     this.rosterEl.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.ts-slot');
@@ -140,6 +163,7 @@ export class TitleScreen {
   show(save: SaveSnapshot): void {
     this.save = save;
     this.previewId = save.selectedCharId;
+    this.diffId = save.selectedDifficulty;
     this.visible = true;
     this.render();
     this.el.classList.add('visible');
@@ -164,7 +188,7 @@ export class TitleScreen {
     const ch = getCharacter(this.previewId);
     if (ch.comingSoon) return;
     if (this.save.unlockedChars.includes(ch.id)) {
-      this.onStart?.(ch);
+      this.onStart?.(ch, this.diffId);
       return;
     }
     const updated = this.onUnlockCharacter?.(ch);
@@ -177,9 +201,28 @@ export class TitleScreen {
   }
 
   private render(): void {
+    const mode = getDifficultyMode(this.diffId);
+    const rec = this.save.records[this.diffId];
     this.candyVal.textContent = String(this.save.candyBank);
-    this.bestTimeVal.textContent = this.save.bestTime > 0 ? fmtTime(this.save.bestTime) : '--:--';
-    this.bestKillsVal.textContent = String(this.save.bestKills);
+    this.bestDiffVal.textContent = mode.label;
+    this.bestDiffVal.style.color = mode.color;
+    this.bestTimeVal.textContent = rec.bestTime > 0 ? fmtTime(rec.bestTime) : '--:--';
+    this.bestKillsVal.textContent = String(rec.bestKills);
+
+    this.diffEl.innerHTML = DIFFICULTY_IDS.map((id) => {
+      const m = getDifficultyMode(id);
+      const unlocked = isDifficultyUnlocked(id, this.save.records);
+      const active = id === this.diffId;
+      const mulText = m.candyMul > 1 ? `🍬×${m.candyMul}` : '×1';
+      const tip = unlocked
+        ? `${m.label}模式（結算奶糖 ×${m.candyMul}）`
+        : `在普通模式存活滿 ${Math.floor(CONFIG.difficulty.hardUnlockNormalSec / 60)} 分鐘解鎖`;
+      return (
+        `<button type="button" class="ts-diff-btn${active ? ' active' : ''}${unlocked ? '' : ' locked'}" ` +
+        `data-diff="${id}" style="--diff-color:${m.color}" title="${tip}"${unlocked ? '' : ' disabled'}>` +
+        `<b>${unlocked ? m.label : `🔒${m.label}`}</b><span>${mulText}</span></button>`
+      );
+    }).join('');
 
     const ch = getCharacter(this.previewId);
     const unlocked = !ch.comingSoon && this.save.unlockedChars.includes(ch.id);

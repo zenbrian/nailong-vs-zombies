@@ -203,6 +203,14 @@ export function createLevels(): AbilityLevels {
   return l;
 }
 
+const ABILITY_BY_ID: Readonly<Record<AbilityId, AbilityDef>> = Object.fromEntries(
+  ABILITIES.map((a) => [a.id, a]),
+) as Record<AbilityId, AbilityDef>;
+
+export function getAbilityDef(id: AbilityId): AbilityDef {
+  return ABILITY_BY_ID[id];
+}
+
 /**
  * 從「基礎值 + 各能力等級」重算所有執行期數值。
  * 每次都從 CONFIG 重算（而不是在現值上疊加），所以不會累積誤差，也方便之後做存檔 / 重來。

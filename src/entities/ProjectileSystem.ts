@@ -25,6 +25,8 @@ export class ProjectileSystem {
   readonly damage: Float32Array;
   /** 還能再穿透幾隻 */
   readonly pierce: Int16Array;
+  /** 已穿透幾隻（供【過載穿透】計算增傷與高能曳光變色） */
+  readonly hits: Uint8Array;
   /** 上一次打中的殭屍 id（穿透時避免連續幾步打中同一隻） */
   readonly lastHit: Uint32Array;
   /** 誰射的：0 = 奶蛙、1 = 粉色夥伴（曳光彈畫成粉色） */
@@ -48,6 +50,8 @@ export class ProjectileSystem {
   tracerLen = 1;
   tintG = 1;
   tintB = 1;
+  /** 【過載穿透】連動層級（0/1/2），穿透後轉為金白高能曳光 */
+  overchargeTier: 0 | 1 | 2 = 0;
 
   constructor(scene: THREE.Scene) {
     const n = this.max;
@@ -60,6 +64,7 @@ export class ProjectileSystem {
     this.life = new Float32Array(n);
     this.damage = new Float32Array(n);
     this.pierce = new Int16Array(n);
+    this.hits = new Uint8Array(n);
     this.lastHit = new Uint32Array(n);
     this.owner = new Uint8Array(n);
     this.kb = new Float32Array(n);
@@ -106,6 +111,7 @@ export class ProjectileSystem {
     this.life[i] = life;
     this.damage[i] = damage;
     this.pierce[i] = pierce;
+    this.hits[i] = 0;
     this.lastHit[i] = 0;
     this.owner[i] = owner;
     this.kb[i] = kb;
@@ -141,6 +147,7 @@ export class ProjectileSystem {
     this.life[i] = this.life[last];
     this.damage[i] = this.damage[last];
     this.pierce[i] = this.pierce[last];
+    this.hits[i] = this.hits[last];
     this.lastHit[i] = this.lastHit[last];
     this.owner[i] = this.owner[last];
     this.kb[i] = this.kb[last];
@@ -153,12 +160,17 @@ export class ProjectileSystem {
     const c = CONFIG.projectile;
     const h = c.spriteSize;
     const w = h * c.spriteStretch * this.tracerLen;
+    const oc = this.overchargeTier;
     for (let i = 0; i < this.count; i++) {
       const rx = this.px[i] + (this.x[i] - this.px[i]) * alpha;
       const rz = this.pz[i] + (this.z[i] - this.pz[i]) * alpha;
+      const supercharged = oc > 0 && this.hits[i] >= (oc === 2 ? 1 : 2);
+      const sw = supercharged ? w * 1.32 : w;
+      const sh = supercharged ? h * 1.28 : h;
+      const g = supercharged ? 0.96 : this.tintG * (this.owner[i] ? BUDDY_TINT_G : 1);
+      const b = supercharged ? (oc === 2 ? 0.92 : 0.62) : this.tintB * (this.owner[i] ? BUDDY_TINT_B : 1);
       // 曳光彈：沿速度方向轉、拉出光尾
-      this.sprites.set(i, rx, this.y, rz, w, h, 0, SPRITE.TRACER, true, this.vx[i], 0, this.vz[i], 1,
-        this.tintG * (this.owner[i] ? BUDDY_TINT_G : 1), this.tintB * (this.owner[i] ? BUDDY_TINT_B : 1), 1);
+      this.sprites.set(i, rx, this.y, rz, sw, sh, 0, SPRITE.TRACER, true, this.vx[i], 0, this.vz[i], 1, g, b, 1);
     }
     this.sprites.commit(this.count);
   }

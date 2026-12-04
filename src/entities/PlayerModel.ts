@@ -141,7 +141,7 @@ vec3 pinkHue(vec3 c) {
         )
         .replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.rgb = pinkHue(diffuseColor.rgb);');
     };
-    mat.customProgramCacheKey = () => 'pink-nailong';
+    mat.customProgramCacheKey = () => 'pink-naiwa';
     mesh.material = mat;
   });
   return { root, bones };
