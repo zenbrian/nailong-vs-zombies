@@ -4,7 +4,7 @@ import { Loop } from './Loop';
 import { PlayerSlot } from './PlayerSlot';
 import { ParticleSystem } from '../entities/ParticleSystem';
 import { ProjectileSystem } from '../entities/ProjectileSystem';
-import { BEHEMOTH, BH_WINDUP, CHASE, EnemySystem, RUNNER, TANK, WANDER } from '../entities/EnemySystem';
+import { BEHEMOTH, BH_WINDUP, BOSS, CHASE, EnemySystem, RUNNER, TANK, WANDER } from '../entities/EnemySystem';
 import { BoulderHazardSystem } from '../entities/BoulderHazardSystem';
 import { CANDY, ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
 import { clonePlayerModel, loadPlayerModel, type PlayerModel } from '../entities/PlayerModel';
@@ -15,6 +15,7 @@ import { recomputeStats } from '../systems/Abilities';
 import { getCharacter, type CharacterDef } from '../systems/Characters';
 import {
   loadSave,
+  recordClear,
   recordMultiplayerCandies,
   recordRunResult,
   saveSelectedCharacter,
@@ -31,6 +32,8 @@ import type { BuildingModelSet } from '../world/BuildingModels';
 import type { VehicleModelSet } from '../world/VehicleModels';
 import { SpatialHash } from '../systems/SpatialHash';
 import { Spawner } from '../systems/Spawner';
+import { BossDirector, type BossHooks } from '../systems/BossDirector';
+import { BossHud } from '../ui/BossHud';
 import { SoundEngine } from '../systems/Audio';
 import { createDifficulty, difficultyAt, getDifficultyMode, type DifficultyId } from '../systems/Difficulty';
 import { Joystick } from '../input/Joystick';
@@ -58,7 +61,7 @@ import {
   type ClientState,
 } from '../net/Protocol';
 
-export type GameState = 'menu' | 'playing' | 'paused' | 'levelup' | 'gameover';
+export type GameState = 'menu' | 'playing' | 'paused' | 'levelup' | 'gameover' | 'victory';
 
 /** 多人模式：隊友在這台裝置上的替身 */
 interface RemoteMate {
@@ -135,6 +138,12 @@ export class Game {
   /** 殭屍追擊尋路（繞過建築） */
   private readonly flow = new FlowField();
   private readonly spawner: Spawner;
+  /** Boss 與通關（目前只有單人模式） */
+  private readonly boss: BossDirector;
+  private readonly bossHud: BossHud;
+  private readonly bossHooks: BossHooks;
+  /** 打倒最後一隻 Boss 後，過幾秒才跳通關畫面（讓爆炸演出播完） */
+  private victoryDelay = 0;
   /** 暴擊數字太多時節流（上一次顯示的時間） */
   private lastCritText = 0;
   private readonly pickups: PickupSystem;
@@ -269,6 +278,7 @@ export class Game {
     this.hash = new SpatialHash(this.enemies.max);
     // Spawner 要在第一次 chunks.update 之前建立，才收得到開局周圍區塊的事件
     this.spawner = new Spawner(this.chunks, this.enemies, this.rig, this.flow);
+    this.boss = new BossDirector(this.scene);
     this.chunks.update(this.local.player.x, this.local.player.z);
     // 主畫面階段先清空刷出的殭屍與補給，保留乾淨的暗夜街景舞台
     this.enemies.reset();
@@ -289,6 +299,45 @@ export class Game {
 
     this.hud = new Hud(root);
     this.hud.setVisible(false);
+    this.bossHud = new BossHud(root);
+    this.bossHooks = {
+      announce: () => {
+        this.bossHud.announce('⚠ 一分鐘後 Boss 來襲', '往圈內集合！待在圈外會扣血', 4.2);
+        this.audio.waveWarning();
+      },
+      halfway: () => this.bossHud.announce('Boss 還有 30 秒', '', 2.4),
+      countdown: (n) => {
+        this.bossHud.countdown(n);
+        this.audio.heartbeat(true, 'lowhp');
+      },
+      spawned: (name, slot) => {
+        this.bossHud.intro(name, `BOSS ${slot + 1} / ${CONFIG.boss.count}`);
+        this.audio.behemothRoar();
+        this.audio.waveSpawn();
+        this.rig.addTrauma(0.55);
+      },
+      enraged: () => {
+        this.bossHud.announce('Boss 狂暴了！', '', 2.4);
+        this.audio.behemothRoar();
+        this.rig.addTrauma(0.35);
+      },
+      defeated: (slot, cleared) => {
+        if (cleared) {
+          this.bossHud.announce('全部 Boss 擊倒！', '通關！', 2.4, 'good');
+          this.victoryDelay = 2.4;
+        } else {
+          this.bossHud.announce(
+            `擊倒 Boss！（${slot + 1} / ${CONFIG.boss.count}）`,
+            `下一隻 Boss ${fmtTime(CONFIG.boss.interval)} 後出現`,
+            3.6,
+            'good',
+          );
+        }
+        this.audio.levelUp('gold');
+        this.audio.shockwave();
+        this.rig.addTrauma(0.5);
+      },
+    };
     this.titleScreen = new TitleScreen(root, save);
     const syncAudioUi = (): void => {
       this.hud.setSfxMuted(this.audio.sfxMuted);
@@ -365,7 +414,9 @@ export class Game {
       else if (el.closest('.go-leave')) this.leaveMp();
     });
     window.addEventListener('keydown', (e) => {
-      if (this.state === 'gameover' && this.mode === 'sp' && (e.code === 'Enter' || e.code === 'Space')) this.restart();
+      if ((this.state === 'gameover' || this.state === 'victory') && this.mode === 'sp' && (e.code === 'Enter' || e.code === 'Space')) {
+        this.restart();
+      }
     });
     this.createOverlay(
       'rotate-overlay',
@@ -429,6 +480,8 @@ export class Game {
     if (mp) this.hostReceive(dt);
     difficultyAt(this.time, this.diff, this.difficultyId);
     if (mp) this.applyTeamScaling();
+    // Boss（目前只有單人）
+    const bossOn = !mp && CONFIG.boss.enabled;
 
     // 1. 用目前位置建空間雜湊（本步的瞄準、殭屍互推、子彈判定都用它）
     this.hash.build(en.x, en.z, en.count);
@@ -439,8 +492,11 @@ export class Game {
     // 3. 紅卡倒數、連動效果、移動
     const lastStandMul = this.updateLocalBuffs(dt);
     const wasExhausted = p.exhausted;
-    p.godMode = this.debugInvincible;
+    // 打倒最後一隻 Boss 之後到通關畫面之間不會再受傷
+    p.godMode = this.debugInvincible || this.boss.cleared;
+    const wasInsideArena = this.boss.isInside(p.x, p.z, CONFIG.player.radius);
     p.update(dt, this.intent, this.chunks);
+    if (bossOn) this.boss.constrainPlayer(p, wasInsideArena); // 空氣牆：只進不出
     if (!wasExhausted && p.exhausted) this.audio.exhausted();
     if (mp) this.applyTether();
     // 區塊載入屬於遊戲邏輯（會觸發刷怪），放在邏輯步裡，不依賴畫面是否有在畫
@@ -460,10 +516,13 @@ export class Game {
         this.audio.boulderImpact();
       },
     });
+    if (bossOn) this.boss.update(dt, this.players, p, en, this.chunks, this.diff, this.bossHooks);
     this.localContactFx(lastStandMul);
     if (!p.downed) this.stepLocalWeapons(dt);
 
     // 4. 刷怪（新殭屍不在本步的雜湊裡，下一步才參與判定）
+    // Boss 戰期間（到通關畫面為止）完全不刷殭屍
+    this.spawner.spawnPaused = bossOn && (this.boss.fighting || this.boss.cleared);
     this.spawner.update(dt, this.time, this.players, this.diff);
     if (this.spawner.waveIncoming && !this.prevWaveIncoming) {
       this.audio.waveWarning();
@@ -492,14 +551,15 @@ export class Game {
         const kind = en.kind[i];
         const isTank = kind === TANK;
         const isBehemoth = kind === BEHEMOTH;
-        const isHeavy = isTank || isBehemoth;
+        const isBoss = kind === BOSS;
+        const isHeavy = isTank || isBehemoth || isBoss;
         // 擊殺與經驗算給最後打中的人（單人模式永遠是自己）
         const by = en.lastHitBy[i];
         let killerHpFrac = p.hp / p.maxHp;
         if (by === this.mySlot) {
           this.local.kills++;
           // 金卡「吸血」：回復最大血量的一定比例（坦克／巨石巨屍比較多）
-          if (ls) stolen += isBehemoth ? ls.behemothHealPct : isTank ? ls.tankHealPct : ls.healPct;
+          if (ls) stolen += isBehemoth || isBoss ? ls.behemothHealPct : isTank ? ls.tankHealPct : ls.healPct;
           // 殺死直接拿經驗（巨石巨屍給 25 XP；「大胃王」有加成）
           this.local.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[kind].xp * p.stats.xpMul);
         } else {
@@ -513,7 +573,21 @@ export class Game {
         }
         if (mp) this.killBatch.push(Math.round(en.x[i] * 10) / 10, Math.round(en.z[i] * 10) / 10, kind, by);
         this.particles.death(en.x[i], en.z[i]);
-        if (isBehemoth) {
+        if (isBoss) {
+          this.particles.boulderSmash(en.x[i], en.z[i], 2.4);
+          this.boss.onBossKilled(this.bossHooks);
+          // 最後一隻打完就直接通關，奶糖直接入袋；其他的掉在地上＋保底升一級
+          if (this.boss.cleared) {
+            this.local.candies += CONFIG.boss.rewardCandies;
+          } else {
+            this.pickups.spawnCandies(CONFIG.boss.rewardCandies, en.x[i], en.z[i], 1.4);
+            this.pickups.spawn(HEAL, en.x[i], en.z[i]);
+            // 保底升一級，而且這次升級一定有一張金卡（金卡全拿過就沒有）
+            const prog = this.local.progression;
+            prog.specials.force = 'gold';
+            prog.addXp(Math.max(1, prog.xpToNext() - prog.xp));
+          }
+        } else if (isBehemoth) {
           this.particles.boulderSmash(en.x[i], en.z[i], 1.5);
           this.pickups.spawnCandies(CONFIG.behemoth.candyDrops, en.x[i], en.z[i], 0.9);
           this.pickups.spawn(killerHpFrac < 0.7 ? HEAL : ENERGY, en.x[i], en.z[i]);
@@ -535,7 +609,10 @@ export class Game {
       this.stepLocalMp(dt);
       this.hostPostStep(dt);
     } else if (p.hp <= 0) this.gameOver();
-    else if (this.local.progression.pending > 0) this.openLevelUp();
+    else if (this.boss.cleared) {
+      this.victoryDelay -= dt;
+      if (this.victoryDelay <= 0) this.victory();
+    } else if (this.local.progression.pending > 0) this.openLevelUp();
 
     if (this.debug.enabled) this.debug.addStepTime(performance.now() - t0);
   };
@@ -699,7 +776,12 @@ export class Game {
     const fx = this.local.progression.specials;
     if (this.waveRushTimer > 0) this.waveRushTimer = Math.max(0, this.waveRushTimer - dt);
     const bgmIntensity: 0 | 1 | 2 =
-      waveIncoming || this.waveRushTimer > 0 || fx.has('berserk') || fx.has('adrenaline')
+      waveIncoming ||
+      this.waveRushTimer > 0 ||
+      fx.has('berserk') ||
+      fx.has('adrenaline') ||
+      (this.mode === 'sp' &&
+        (this.boss.fighting || (this.boss.phase === 'warn' && this.boss.secondsToBoss <= CONFIG.boss.countdownFrom)))
         ? 2
         : this.time >= 60 || this.enemies.count >= 24
           ? 1
@@ -1121,6 +1203,7 @@ export class Game {
     this.releaseInputs();
     this.hud.setWaveWarning(false);
     this.hud.hideSynergyBanner();
+    this.bossHud.reset();
 
     const res = recordRunResult(this.time, this.local.kills, this.local.candies, this.difficultyId);
     const mode = getDifficultyMode(this.difficultyId);
@@ -1148,6 +1231,78 @@ export class Game {
       `</div>` +
       `<div class="go-candy">奶糖存款 ${res.save.candyBank}</div>` +
       `<div class="go-best">${mode.label} BEST ${fmtTime(diffRec.bestTime)}　MAX ☠ ${diffRec.bestKills}</div>` +
+      `<div class="go-actions">` +
+      `<button type="button" class="go-menu px-btn secondary">回主畫面</button>` +
+      `<button type="button" class="go-restart px-btn">▶ 再來一局</button>` +
+      `</div>`;
+    this.gameOverOverlay.classList.add('visible');
+  }
+
+  /** 毒圈指引：不在安全區（縮圈中 = 最後的圈、Boss 戰 = 目前的圈）裡時，角色身邊出現指向安全區的箭頭與距離 */
+  private readonly zoneTarget = { x: 0, z: 0, r: 0 };
+  private readonly zonePt = { x: 0, y: 0 };
+  private updateZoneGuide(): void {
+    const p = this.local.player;
+    const active =
+      this.mode === 'sp' && (this.state === 'playing' || this.state === 'levelup') && this.boss.target(this.zoneTarget);
+    const t = this.zoneTarget;
+    const dist = active ? Math.hypot(p.viewX - t.x, p.viewZ - t.z) - t.r : 0;
+    // 進到圈內 1 公尺以上才收起來，避免在圈邊來回閃
+    const show = active && !p.downed && dist > -1;
+    this.bossHud.setZoneWarning(active && this.boss.outside);
+    if (!show) {
+      this.bossHud.setZoneGuide(false);
+      return;
+    }
+    // 方向用螢幕座標算（鏡頭有傾斜，世界方向直接畫會歪）
+    this.rig.toScreen(p.viewX, 0.4, p.viewZ, this.screenPt);
+    const px = this.screenPt.x;
+    const py = this.screenPt.y;
+    this.rig.toScreen(t.x, 0.4, t.z, this.zonePt);
+    const ang = Math.atan2(this.zonePt.y - py, this.zonePt.x - px);
+    const R = 84;
+    this.bossHud.setZoneGuide(true, px + Math.cos(ang) * R, py + Math.sin(ang) * R, ang, Math.max(0, dist), this.boss.outside);
+  }
+
+  /** 打倒全部 Boss：通關結算（存活紀錄照算，另外記通關次數、最快通關，可能解鎖下一個難度） */
+  private victory(): void {
+    this.state = 'victory';
+    this.releaseInputs();
+    this.hud.setWaveWarning(false);
+    this.hud.hideSynergyBanner();
+    this.levelUpModal.hide();
+    this.bossHud.reset();
+
+    const clear = recordClear(this.difficultyId, this.time);
+    const base = this.local.candies + CONFIG.boss.clearCandies;
+    const res = recordRunResult(this.time, this.local.kills, base, this.difficultyId);
+    const mode = getDifficultyMode(this.difficultyId);
+    const diffRec = res.save.records[this.difficultyId];
+
+    this.audio.stopBgm(0.6);
+    this.audio.levelUp('gold');
+    this.audio.gameOver(true);
+
+    const candyDisplay =
+      res.candyMul > 1
+        ? `<b class="go-candy-formula">+${res.finalCandies}<small>${res.baseCandies}×${res.candyMul}</small></b>`
+        : `<b>+${res.finalCandies}</b>`;
+    const unlockLine = clear.unlocked
+      ? `<div class="go-unlock">🔓 解鎖新難度「${getDifficultyMode(clear.unlocked).label}」！</div>`
+      : '';
+    this.gameOverOverlay.innerHTML =
+      `<div class="px-title big clear-title">CLEAR!</div>` +
+      `<div class="ov-sub">打倒了 ${CONFIG.boss.count} 隻 Boss　<span class="go-diff" style="--diff-color:${mode.color}">${mode.label}</span></div>` +
+      (clear.isBestClear && diffRec.clears > 1 ? `<div class="go-best-new">★ 最快通關 ★</div>` : '') +
+      unlockLine +
+      `<div class="go-stats px-box">` +
+      `<div><span>通關時間</span><b>${fmtTime(this.time)}</b></div>` +
+      `<div><span>等級</span><b>${this.local.progression.level}</b></div>` +
+      `<div><span>擊殺</span><b>${this.local.kills}</b></div>` +
+      `<div><span>奶糖</span>${candyDisplay}</div>` +
+      `</div>` +
+      `<div class="go-candy">含通關獎勵 ${CONFIG.boss.clearCandies}　奶糖存款 ${res.save.candyBank}</div>` +
+      `<div class="go-best">${mode.label} 最快通關 ${fmtTime(diffRec.bestClear)}　通關 ${diffRec.clears} 次</div>` +
       `<div class="go-actions">` +
       `<button type="button" class="go-menu px-btn secondary">回主畫面</button>` +
       `<button type="button" class="go-restart px-btn">▶ 再來一局</button>` +
@@ -1213,6 +1368,8 @@ export class Game {
     this.time = 0;
     this.enemies.reset();
     this.boulders.reset();
+    this.boss.reset();
+    this.bossHud.reset();
     this.hud.updateBossBars(this.bossBarBuf, 0);
     this.projectiles.reset();
     this.pickups.reset();
@@ -1257,7 +1414,12 @@ export class Game {
     this.boulders.damageMul = mode.damageMul;
     this.hud.setDifficulty(this.difficultyId);
     this.enemies.reset();
+    this.enemies.boss.speedMul = 1;
+    this.enemies.boss.damageMul = 1;
     this.boulders.reset();
+    this.boss.reset();
+    this.bossHud.reset();
+    this.victoryDelay = 0;
     this.hud.updateBossBars(this.bossBarBuf, 0);
     this.projectiles.reset();
     this.pickups.reset();
@@ -2283,6 +2445,15 @@ export class Game {
       }
     }
     this.hud.updateBossBars(this.bossBarBuf, bossBarN);
+    // Boss：毒圈動畫、下方血條
+    this.boss.render(performance.now() / 1000);
+    let bossFrac = -1;
+    if (this.mode === 'sp' && (this.state === 'playing' || this.state === 'paused' || this.state === 'levelup')) {
+      const bi = this.boss.bossIndex(this.enemies);
+      if (bi >= 0) bossFrac = this.enemies.hp[bi] / Math.max(1, this.enemies.maxHp[bi]);
+    }
+    this.bossHud.setBar(this.boss.name, bossFrac, this.boss.enraged);
+    this.updateZoneGuide();
     this.debug.update(frameDt, this.renderer, () => {
       const c = this.chunks;
       const en = this.enemies;
@@ -2296,6 +2467,7 @@ export class Game {
         `culled ${s.culled}  despawned ${s.despawned}  full-skip ${s.skippedFull}\n` +
         `bullets ${this.projectiles.count}  xp ${this.local.progression.xp.toFixed(1)}/${this.local.progression.xpToNext()} (×${p.stats.xpMul.toFixed(2)})\n` +
         `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}  candy ${this.pickups.countOf(CANDY)}  (run ${this.local.candies})\n` +
+        `boss ${this.boss.phase} ${this.boss.defeatedCount}/${CONFIG.boss.count}  next ${this.boss.secondsToBoss.toFixed(0)}s  (O 跳過 / U 砍血)\n` +
         `chunkMax ${this.diff.chunkMax.toFixed(1)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}  runner ${Math.round(this.diff.runner * 100)}%  tanks ${Math.floor(this.diff.tanks)}  behemoth ${en.countByKind(BEHEMOTH)}\n` +
         `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  seed ${c.seed.toString(16).padStart(8, '0')}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
         `gold ${fx.ownedGold.join(',') || '-'}  adrenaline ${fx.timers.adrenaline.toFixed(1)}s  berserk ${fx.timers.berserk.toFixed(1)}s  shot ${this.local.milkShot.stats.damage.toFixed(1)}dmg / ${this.local.milkShot.stats.interval.toFixed(3)}s${fx.force ? `  next: ${fx.force}` : ''}\n` +
@@ -2342,6 +2514,15 @@ export class Game {
       if (e.code === 'KeyI') this.debugInvincible = !this.debugInvincible;
       if (e.code === 'KeyK') this.debugSpawnRing(50);
       if (e.code === 'KeyH') this.debugSpawnBehemoth();
+      // Boss：O = 跳過等待（平時 → 廣播 → 倒數 → 登場）；U = Boss 血量先砍到一半以下（測狂暴），再按一次剩 1 滴
+      if (e.code === 'KeyO') this.boss.debugSkip();
+      if (e.code === 'KeyU') {
+        const bi = this.boss.bossIndex(this.enemies);
+        if (bi >= 0) {
+          const half = Math.floor(this.enemies.maxHp[bi] * 0.49);
+          this.enemies.hp[bi] = this.enemies.hp[bi] > half ? half : 1;
+        }
+      }
       if (e.code === 'KeyP') {
         // 在奶蛙前方放一顆愛心、一顆閃電、一撮奶糖
         this.pickups.spawn(HEAL, this.local.player.x - 2.5, this.local.player.z - 3);

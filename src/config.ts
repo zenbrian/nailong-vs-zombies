@@ -458,7 +458,7 @@ export const CONFIG = {
     outlineDist: 16, // 離奶蛙這個距離內畫描邊；目前與 lodFarDist 相同 = 近處模型一律有描邊（調小可省效能：後排改成不描邊）。原 11，16:9 畫面兩側看得到約 15.6，改 16 讓畫面內一律有描邊
     animFrameLerp: false, // 動畫格與格之間內插：開了更滑順，但殭屍的頂點運算加倍
     lodFarDist: 16, // 離奶蛙超過這個距離，改用低面數、無描邊的遠處模型。原 11 時畫面兩側看得到遠處模型（貼圖模糊、沒描邊），改 16 = 只在畫面外使用
-    // 殭屍種類（索引 = 種類編號：0 一般、1 快速、2 坦克、3 巨石巨屍）；數值都是乘在上面的基礎值上
+    // 殭屍種類（索引 = 種類編號：0 一般、1 快速、2 坦克、3 巨石巨屍、4 Boss）；數值都是乘在上面的基礎值上
     kinds: [
       { name: '一般', speedMul: 1, hpMul: 1, damageMul: 1, scale: 1, knockbackMul: 1, xp: 1 },
       // 快速型：比奶蛙走路快很多、但奔跑甩得掉（簡單 4.3、困難 4.5，奶蛙奔跑 5.0）；血少；身上偏紅。原 1.4 太快
@@ -467,6 +467,8 @@ export const CONFIG = {
       { name: '坦克', speedMul: 0.72, hpMul: 10, damageMul: 2, scale: 1.4, knockbackMul: 0.15, xp: 10 },
       // 巨石巨屍：2:00 起屍潮登場，血量比巨人更高、能高拋巨石越障並留下持續地形傷害區（反死路龜點）
       { name: '巨石巨屍', speedMul: 0.56, hpMul: 22, damageMul: 2.8, scale: 1.85, knockbackMul: 0.04, xp: 25 },
+      // Boss（暫時）：一般殭屍模型放大，只追人沒有招式；血量再乘上 boss.slotHpMul（見 CONFIG.boss）
+      { name: 'Boss', speedMul: 0.82, hpMul: 120, damageMul: 3, scale: 2.6, knockbackMul: 0, xp: 0 }, // 經驗改成「保底升一級」（見 Game）
     ] as readonly {
       name: string;
       speedMul: number;
@@ -516,6 +518,40 @@ export const CONFIG = {
     maxHazards: 8, // 最多同時保留幾塊地形傷害區
     // 擊殺獎勵
     candyDrops: 3,
+  },
+
+  /** Boss 與通關（規劃見 docs/PLAN-bosses.md）。目前只在單人模式啟用，Boss 先用放大的一般殭屍代替 */
+  boss: {
+    enabled: true,
+    count: 3, // 打倒幾隻算通關
+    interval: 210, // Boss 時鐘：每隔幾秒出一隻（只有場上沒有 Boss 時才計時）
+    warnTime: 60, // 出場前幾秒廣播並開始縮圈
+    countdownFrom: 10, // 最後幾秒中央大字倒數
+    name: '巨屍王', // 暫時的 Boss 名字（之後換成三大 Boss）
+    // 依出場順序（第 1／2／3 隻）的倍率；血量另外會乘上當下難度的 hpMul（已隨時間成長），所以這裡不用拉太開
+    slotHpMul: [1, 1.25, 1.6] as readonly number[],
+    slotDamageMul: [1, 1.25, 1.5] as readonly number[],
+    // 第 3 隻：血量低於一半進入狂暴
+    enrageAt: 0.5,
+    enrageSpeedMul: 1.3,
+    enrageDamageMul: 1.2,
+    stunMul: 0.2, // 定身時間倍率（避免被控到死）
+    // Boss 戰期間完全不刷殭屍（屍潮、地圖刷怪都停；見 Spawner.spawnPaused）
+    // 獎勵
+    rewardCandies: 5, // 每打倒一隻掉幾顆奶糖
+    clearCandies: 30, // 通關額外奶糖（再乘難度倍率）
+    unlockByClear: true, // 通關簡單解鎖普通、通關普通解鎖困難（已經玩過的難度一律視為已解鎖）
+    // 毒圈：廣播時圈住所有玩家，warnTime 內縮到最終半徑，Boss 登場後變成「只進不出」的空氣牆
+    arena: {
+      startPad: 8, // 起始圓 = 包住所有玩家的最小圓 + 這麼多
+      startMin: 30,
+      startMax: 60,
+      finalRadius: [16, 18, 20, 22] as readonly number[], // 依人數（索引 = 人數 - 1）
+      centerSearch: 8, // 最終圓心在起始圓心附近這個範圍內，挑建築最少的位置
+      outsideDps: 10, // 圈外每秒扣血
+      outsideTick: 0.5, // 圈外扣血間隔（秒）
+      bossSpawnFrac: 0.55, // Boss 出現在最終圓內、離圓心「半徑 × 這個比例」的位置（在玩家對面）
+    },
   },
 
   spawner: {

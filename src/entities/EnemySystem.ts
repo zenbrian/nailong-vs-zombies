@@ -24,6 +24,8 @@ export const NORMAL = 0;
 export const RUNNER = 1;
 export const TANK = 2;
 export const BEHEMOTH = 3;
+/** Boss（由 BossDirector 生成；目前是放大的一般殭屍） */
+export const BOSS = 4;
 
 /** 巨石巨屍拋石狀態機 */
 export const BH_CHASE = 0;
@@ -179,6 +181,8 @@ export class EnemySystem {
     damageMul: 1,
     behemothThrowCd: CONFIG.behemoth.throwCooldown as number,
   };
+  /** Boss 執行期倍率（出場順序、狂暴；由 BossDirector 設定，場上同時只會有一隻 Boss） */
+  readonly boss = { speedMul: 1, damageMul: 1 };
 
   /** 這一步是否略過互推與建築碰撞（遠處殭屍輪流算，見 CONFIG.enemy.farSimDist） */
   private readonly skipStep: Uint8Array;
@@ -584,7 +588,8 @@ export class EnemySystem {
       this.netSink.stun(this.id[i], time);
       return;
     }
-    const t = this.kind[i] === BEHEMOTH ? time * 0.45 : this.kind[i] === TANK ? time * 0.7 : time;
+    const k = this.kind[i];
+    const t = k === BOSS ? time * CONFIG.boss.stunMul : k === BEHEMOTH ? time * 0.45 : k === TANK ? time * 0.7 : time;
     if (t > this.stunT[i]) this.stunT[i] = t;
   }
 
@@ -662,6 +667,7 @@ export class EnemySystem {
       }
 
       let speed = e.speed * e.kinds[this.kind[i]].speedMul * this.difficulty.speedMul;
+      if (this.kind[i] === BOSS) speed *= this.boss.speedMul;
       if (this.slowT[i] > 0) {
         speed *= this.slowMul[i];
         this.slowT[i] -= dt;
@@ -885,7 +891,10 @@ export class EnemySystem {
           }
           this.attacker = attacker0;
         }
-        if (!rammed) p.takeDamage(e.contactDamage * e.kinds[this.kind[i]].damageMul * this.difficulty.damageMul);
+        if (!rammed) {
+          const bossMul = this.kind[i] === BOSS ? this.boss.damageMul : 1;
+          p.takeDamage(e.contactDamage * e.kinds[this.kind[i]].damageMul * this.difficulty.damageMul * bossMul);
+        }
         const ox2 = this.x[i] - p.x;
         const oz2 = this.z[i] - p.z;
         const od2b = ox2 * ox2 + oz2 * oz2;
@@ -1072,8 +1081,9 @@ export class EnemySystem {
           const o = slot * 3;
           b.animData[o] = chase ? ZOMBIE_CHASE_BASE : ZOMBIE_WANDER_BASE;
           b.animData[o + 1] = ph;
-          // z = 變慢 × 8 + 種類 × 2 + 閃白（0/1）：著色器拆開來，依種類上色、變慢時偏冰藍、再疊閃白
-          b.animData[o + 2] = (this.slowT[i] > 0 ? 8 : 0) + kind * 2 + (this.flash[i] > 0 ? 1 : 0);
+          // z = 變慢 × 16 + 種類 × 2 + 閃白（0/1）：著色器拆開來，依種類上色、變慢時偏冰藍、再疊閃白
+          // （種類最多到 7；原本變慢是 × 8，種類 4 以上會撞在一起）
+          b.animData[o + 2] = (this.slowT[i] > 0 ? 16 : 0) + kind * 2 + (this.flash[i] > 0 ? 1 : 0);
         }
         if (pass === 0) {
           for (const v of batches) v.near.outlined = v.near.count;

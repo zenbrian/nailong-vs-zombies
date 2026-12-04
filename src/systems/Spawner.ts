@@ -32,6 +32,8 @@ export class Spawner {
   private readonly pt = { x: 0, z: 0 };
   private waveTimer: number = CONFIG.spawner.firstWaveAt;
   private activeWave: ActiveWave | null = null;
+  /** Boss 戰期間暫停所有刷怪：屍潮計時、正在湧出的那一波、地圖區塊刷怪都停 */
+  spawnPaused = false;
 
   /** 距離下一波屍潮還有幾秒 */
   get secondsToWave(): number {
@@ -76,6 +78,7 @@ export class Spawner {
     this.lastSpawnAt.clear();
     this.waveTimer = CONFIG.spawner.firstWaveAt;
     this.activeWave = null;
+    this.spawnPaused = false;
     this.wavesSpawned = 0;
     this.lastWaveHadBehemoth = false;
     for (const k of Object.keys(this.stats) as (keyof typeof this.stats)[]) this.stats[k] = 0;
@@ -94,6 +97,13 @@ export class Spawner {
    * 生成點、清除、回收都看「離最近的玩家」多遠，避免生在任何隊友畫面內。
    */
   update(dt: number, time: number, ps: readonly Player[], diff: DifficultyParams): void {
+    if (this.spawnPaused) {
+      // 不要停在警告時間內，否則屍潮警報會一直亮著；暫停期間進入的新區塊直接略過不刷（恢復後不會一口氣補刷）
+      this.waveTimer = Math.max(this.waveTimer, CONFIG.spawner.waveWarning + 2);
+      this.activeWave = null;
+      this.pending.length = 0;
+      return;
+    }
     // (C) 屍潮：先推進上一波尚未出完的批次
     if (this.activeWave) {
       this.activeWave.timer -= dt;
