@@ -1,5 +1,5 @@
 /**
- * 建立 5 種 3D 建築模型（高低錯落 + 退縮屋頂件不遮視野 + 7-11 / 全家便利商店），輸出標準 .glb。
+ * 建立 5 種 3D 建築模型（高低錯落 + 退縮屋頂件不遮視野 + 暖色／冷色便利商店），輸出標準 .glb。
  *
  *   node tools/build-buildings.mjs
  *
@@ -13,7 +13,7 @@
  *   - ROOF       : [0.640, 0.015, 0.985, 0.485]（水泥屋頂 / 鐵皮浪板）
  *   - WINDOW     : [0.640, 0.515, 0.985, 0.735]（2~3 樓窗戶與冷氣）
  *   - STOREFRONT : [0.015, 0.640, 0.485, 0.860]（1 樓鐵捲門 / 超商發光落地窗）
- *   - FASCIA     : [0.015, 0.890, 0.610, 0.985]（水平橫招牌 / 7-11 橘綠紅 / 全家 綠白藍）
+ *   - FASCIA     : [0.015, 0.890, 0.610, 0.985]（水平橫招牌 / 暖色橘綠紅 / 冷色綠白藍）
  *   - ROOF_PROP  : [0.515, 0.640, 0.610, 0.860]（不鏽鋼水塔、冷氣室外機、女兒牆壓頂）
  *   - SIGN_VERT  : [0.640, 0.765, 0.985, 0.985]（大型立體招牌 / 屋頂雙面看板）
  */
@@ -258,15 +258,15 @@ function buildTall() {
   m.addBox(-0.6, h + 0.55, -0.6, 3.2, 1.1, 2.8, {
     top: UV.ROOF, front: UV.WALL, back: UV.WALL, left: UV.WALL, right: UV.WALL,
   });
-  // 雙圓形水塔 + 排風機箱（一般建築不放文字看板，讓 7-11 與全家成為視覺焦點）
+  // 雙圓形水塔 + 排風機箱（一般建築不放招牌，讓便利商店成為視覺焦點）
   m.addCylinder(1.75, h, -1.3, 0.52, 1.05, UV.ROOF_PROP, 10);
   m.addCylinder(1.75, h, 0.1, 0.52, 1.05, UV.ROOF_PROP, 10);
   m.addBox(-0.6, h + 1.38, -0.4, 1.6, 0.56, 1.2, UV.ROOF_PROP);
   return m;
 }
 
-/** 4 & 5. 台灣便利商店（7-11 / 全家 共用結構，各配專屬發光招牌與店面貼圖） */
-function buildConvenienceStore(isFamilyMart = false) {
+/** 4 & 5. 街角便利商店（暖色／冷色 共用結構，各配專屬無商標配色燈箱與店面貼圖） */
+function buildConvenienceStore(isCool = false) {
   const m = new MeshBuilder();
   const h = 3.45; // 1 樓挑高超商，視野清爽又醒目
 
@@ -301,16 +301,16 @@ function buildConvenienceStore(isFamilyMart = false) {
 
   // 明亮透光超商落地玻璃窗（正面 +Z 與 側面轉角窗）
   m.addQuad([-3.25, 0.08, HD + 0.03], [3.25, 0.08, HD + 0.03], [3.25, 2.48, HD + 0.03], [-3.25, 2.48, HD + 0.03], UV.STOREFRONT);
-  // 轉角側玻璃窗（7-11 偏右側、全家偏左側，兩家各有小變化）
-  if (isFamilyMart) {
+  // 轉角側玻璃窗（暖色偏右側、冷色偏左側，兩家各有小變化）
+  if (isCool) {
     m.addQuad([-HW - 0.03, 0.08, -2.6], [-HW - 0.03, 0.08, 3.0], [-HW - 0.03, 2.48, 3.0], [-HW - 0.03, 2.48, -2.6], UV.STOREFRONT);
   } else {
     m.addQuad([HW + 0.03, 0.08, 3.0], [HW + 0.03, 0.08, -2.6], [HW + 0.03, 2.48, -2.6], [HW + 0.03, 2.48, 3.0], UV.STOREFRONT);
   }
 
-  // 退縮屋頂大型「7-ELEVEN / 全家 FamilyMart」雙面發光立體招牌塔（俯瞰必看得到！）
-  // 立柱 + 招牌燈箱（正反雙面印商標，內縮在屋頂中央偏前，完全不擋路）
-  const signX = isFamilyMart ? -0.4 : 0.4;
+  // 退縮屋頂雙面發光立體招牌塔（純配色幾何燈箱，無商標無文字）
+  // 立柱 + 招牌燈箱（正反雙面，內縮在屋頂中央偏前，完全不擋路）
+  const signX = isCool ? -0.4 : 0.4;
   m.addBox(signX - 1.1, h + 0.4, 0.4, 0.16, 0.8, 0.16, UV.ROOF_PROP);
   m.addBox(signX + 1.1, h + 0.4, 0.4, 0.16, 0.8, 0.16, UV.ROOF_PROP);
   m.addBox(signX, h + 1.15, 0.4, 3.2, 1.35, 0.28, {
@@ -356,5 +356,5 @@ async function writeGlb(builder, name, outPath) {
 await writeGlb(buildLow(), 'bldg_low', 'public/models/bldg_low.glb');
 await writeGlb(buildMid(), 'bldg_mid', 'public/models/bldg_mid.glb');
 await writeGlb(buildTall(), 'bldg_tall', 'public/models/bldg_tall.glb');
-await writeGlb(buildConvenienceStore(false), 'bldg_711', 'public/models/bldg_711.glb');
-await writeGlb(buildConvenienceStore(true), 'bldg_familymart', 'public/models/bldg_familymart.glb');
+await writeGlb(buildConvenienceStore(false), 'bldg_store_warm', 'public/models/bldg_store_warm.glb');
+await writeGlb(buildConvenienceStore(true), 'bldg_store_cool', 'public/models/bldg_store_cool.glb');

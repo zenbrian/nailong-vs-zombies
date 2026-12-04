@@ -659,16 +659,16 @@ export const CONFIG = {
       textureUrl: 'textures/buildings/bldg_tall.jpg',
       height: 5.1,
     },
-    store711: {
-      modelUrl: 'models/bldg_711.glb',
-      textureUrl: 'textures/buildings/bldg_711.jpg',
-      emissiveUrl: 'textures/buildings/bldg_711_emissive.jpg',
+    storeWarm: {
+      modelUrl: 'models/bldg_store_warm.glb',
+      textureUrl: 'textures/buildings/bldg_store_warm.jpg',
+      emissiveUrl: 'textures/buildings/bldg_store_warm_emissive.jpg',
       height: 3.45,
     },
-    storeFamilyMart: {
-      modelUrl: 'models/bldg_familymart.glb',
-      textureUrl: 'textures/buildings/bldg_familymart.jpg',
-      emissiveUrl: 'textures/buildings/bldg_familymart_emissive.jpg',
+    storeCool: {
+      modelUrl: 'models/bldg_store_cool.glb',
+      textureUrl: 'textures/buildings/bldg_store_cool.jpg',
+      emissiveUrl: 'textures/buildings/bldg_store_cool_emissive.jpg',
       height: 3.45,
     },
   },

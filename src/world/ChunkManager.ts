@@ -13,7 +13,7 @@ import {
 } from './RoadTemplates';
 import type { VehicleModelSet } from './VehicleModels';
 
-const BUILDING_KINDS: readonly BuildingKind[] = ['low', 'mid', 'tall', 'store711', 'storeFamilyMart'];
+const BUILDING_KINDS: readonly BuildingKind[] = ['low', 'mid', 'tall', 'storeWarm', 'storeCool'];
 
 /** 世界空間 AABB 障礙物（90 度旋轉後仍嚴格軸對齊） */
 export interface WorldBox {
@@ -197,13 +197,13 @@ export class ChunkManager {
       const byKind = {} as Record<BuildingKind, THREE.InstancedMesh>;
       for (const kind of BUILDING_KINDS) {
         const asset = buildings[kind];
-        const cap = kind === 'store711' || kind === 'storeFamilyMart' ? maxChunks * 2 : maxChunks * 10;
+        const cap = kind === 'storeWarm' || kind === 'storeCool' ? maxChunks * 2 : maxChunks * 10;
         const m = new THREE.InstancedMesh(asset.geometry, asset.material, cap);
         m.count = 0;
         m.frustumCulled = false;
         m.visible = showBldgs;
         // 預先建立 instanceColor 緩衝，確保開局 renderer.compile 一次編完 shader 不卡頓
-        if (kind !== 'store711' && kind !== 'storeFamilyMart') m.setColorAt(0, this.buildingTints[0]);
+        if (kind !== 'storeWarm' && kind !== 'storeCool') m.setColorAt(0, this.buildingTints[0]);
         scene.add(m);
         byKind[kind] = m;
       }
@@ -591,8 +591,8 @@ export class ChunkManager {
       low: 0,
       mid: 0,
       tall: 0,
-      store711: 0,
-      storeFamilyMart: 0,
+      storeWarm: 0,
+      storeCool: 0,
     };
     const sedanCounts = new Int32Array(this.sedanBatches.length);
     const truckCounts = new Int32Array(this.truckBatches.length);
@@ -673,16 +673,16 @@ export class ChunkManager {
         }
 
         if (box.role === 'building') {
-          // 開局 (0,0) 只在西北角放 1 間超商（依 seed 隨機 7-11 或全家，不會同路口擠兩間）；其他區塊最多 1 間且低機率出現
+          // 開局 (0,0) 只在西北角放 1 間超商（依 seed 隨機暖色或冷色超商，不會同路口擠兩間）；其他區塊最多 1 間且低機率出現
           let forcedKind: BuildingKind | undefined;
           let forceFaceSouth = false;
           if (c.cx === 0 && c.cz === 0 && rz < 0 && rx < 0) {
-            forcedKind = (this.worldSeed & 1) === 0 ? 'store711' : 'storeFamilyMart';
+            forcedKind = (this.worldSeed & 1) === 0 ? 'storeWarm' : 'storeCool';
             forceFaceSouth = true;
           }
           const allowStore = !chunkHasStore && !(c.cx === 0 && c.cz === 0);
           const rb = resolveBuilding(box, c.hash, bldgIdx++, allowStore, forcedKind);
-          if (rb.kind === 'store711' || rb.kind === 'storeFamilyMart') chunkHasStore = true;
+          if (rb.kind === 'storeWarm' || rb.kind === 'storeCool') chunkHasStore = true;
 
           // 除錯灰模 / 無模型備案方塊（高度同步該棟實際樓高）
           d.rotation.set(0, 0, 0);
@@ -705,7 +705,7 @@ export class ChunkManager {
             const bi = bldgCounts[rb.kind]++;
             mesh.setMatrixAt(bi, d.matrix);
             // 一般建築用 GPU 實例染色套暗夜冷紫背景濾鏡（每種高度只佔 1 draw call 仍有多種色調）
-            if (rb.kind !== 'store711' && rb.kind !== 'storeFamilyMart') {
+            if (rb.kind !== 'storeWarm' && rb.kind !== 'storeCool') {
               mesh.setColorAt(bi, this.buildingTints[rb.skinIdx]);
             }
           }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { CONFIG } from '../config';
 
-export type BuildingKind = 'low' | 'mid' | 'tall' | 'store711' | 'storeFamilyMart';
+export type BuildingKind = 'low' | 'mid' | 'tall' | 'storeWarm' | 'storeCool';
 
 export interface BuildingTypeAsset {
   geometry: THREE.BufferGeometry;
@@ -65,35 +65,35 @@ async function loadBuildingType(
 /**
  * 載入 5 種高低錯落 3D 建築（每種只佔 1 個 InstancedMesh，合計僅 5 個 Draw Call）：
  * - 一般建築（low / mid / tall）：使用 256×256 貼圖 + InstancedMesh.setColorAt 暗夜冷紫背景濾鏡染色
- * - 7-11 / 全家便利商店：本體牆面／屋頂套暗夜背景濾鏡，僅招牌與落地窗透過 emissiveMap 單獨微發光
+ * - 暖色／冷色便利商店：本體牆面／屋頂套暗夜背景濾鏡，僅招牌與落地窗透過 emissiveMap 單獨微發光（純配色無商標）
  */
 export async function loadBuildingModels(): Promise<BuildingModelSet | null> {
   const b = CONFIG.buildings;
   const isMobile = window.matchMedia('(pointer: coarse)').matches;
   const anisotropy = isMobile ? 1 : 4;
 
-  const [low, mid, tall, store711, storeFamilyMart] = await Promise.all([
+  const [low, mid, tall, storeWarm, storeCool] = await Promise.all([
     loadBuildingType(b.low.modelUrl, b.low.textureUrl, anisotropy, 0xffffff),
     loadBuildingType(b.mid.modelUrl, b.mid.textureUrl, anisotropy, 0xffffff),
     loadBuildingType(b.tall.modelUrl, b.tall.textureUrl, anisotropy, 0xffffff),
     loadBuildingType(
-      b.store711.modelUrl,
-      b.store711.textureUrl,
+      b.storeWarm.modelUrl,
+      b.storeWarm.textureUrl,
       anisotropy,
       b.storeBaseTint,
-      b.store711.emissiveUrl,
+      b.storeWarm.emissiveUrl,
       b.storeEmissiveIntensity,
     ),
     loadBuildingType(
-      b.storeFamilyMart.modelUrl,
-      b.storeFamilyMart.textureUrl,
+      b.storeCool.modelUrl,
+      b.storeCool.textureUrl,
       anisotropy,
       b.storeBaseTint,
-      b.storeFamilyMart.emissiveUrl,
+      b.storeCool.emissiveUrl,
       b.storeEmissiveIntensity,
     ),
   ]);
 
-  if (!low || !mid || !tall || !store711 || !storeFamilyMart) return null;
-  return { low, mid, tall, store711, storeFamilyMart };
+  if (!low || !mid || !tall || !storeWarm || !storeCool) return null;
+  return { low, mid, tall, storeWarm, storeCool };
 }
