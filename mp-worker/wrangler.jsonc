@@ -1,0 +1,12 @@
+{
+  // 多人模式房間列表＋牽線 Worker，掛在 playnaiwa.com/mp/*（部署步驟見 README.md）
+  "name": "naiwa-mp",
+  "main": "src/worker.ts",
+  "compatibility_date": "2025-06-01",
+  "routes": [{ "pattern": "playnaiwa.com/mp/*", "zone_name": "playnaiwa.com" }],
+  "durable_objects": {
+    "bindings": [{ "name": "HUB", "class_name": "HubObject" }]
+  },
+  // 免費方案只能用 SQLite 儲存的 Durable Object
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HubObject"] }]
+}

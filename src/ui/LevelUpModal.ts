@@ -13,6 +13,7 @@ export class LevelUpModal {
   private choices: Choice[] = [];
   private onPick: ((c: Choice) => void) | null = null;
   private unlockAt = 0;
+  private readonly timerEl: HTMLElement;
   /** 滑鼠懸停在未鎖定卡片上時通知（播放選單滴答音） */
   onHover: (() => void) | null = null;
 
@@ -20,11 +21,12 @@ export class LevelUpModal {
     this.el = document.createElement('div');
     this.el.id = 'levelup-overlay';
     this.el.className = 'overlay';
-    this.el.innerHTML = `<div class="lu-title px-title"></div><div class="lu-sub"></div><div class="lu-cards"></div>`;
+    this.el.innerHTML = `<div class="lu-title px-title"></div><div class="lu-sub"></div><div class="lu-timer"></div><div class="lu-cards"></div>`;
     root.appendChild(this.el);
     this.titleEl = this.el.querySelector('.lu-title')!;
     this.subEl = this.el.querySelector('.lu-sub')!;
     this.cardsEl = this.el.querySelector('.lu-cards')!;
+    this.timerEl = this.el.querySelector('.lu-timer')!;
 
     // 擋住所有觸控，不讓它穿到搖桿層
     this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -114,6 +116,26 @@ export class LevelUpModal {
   hide(): void {
     this.el.classList.remove('visible');
     this.onPick = null;
+    this.setCountdown(null);
+  }
+
+  get isOpen(): boolean {
+    return this.onPick !== null;
+  }
+
+  /** 多人模式選卡倒數（null = 不顯示）；畫面不暗、看得到隊友在打 */
+  setCountdown(sec: number | null): void {
+    this.el.classList.toggle('mp', sec !== null);
+    this.timerEl.textContent = sec === null ? '' : `${Math.max(0, Math.ceil(sec))} 秒後自動選`;
+  }
+
+  /** 時間到：隨機選一張（不管卡片鎖定） */
+  autoPick(): void {
+    if (!this.onPick || this.choices.length === 0) return;
+    const c = this.choices[Math.floor(Math.random() * this.choices.length)];
+    const fn = this.onPick;
+    this.onPick = null;
+    fn(c);
   }
 
   private pick(idx: number): void {

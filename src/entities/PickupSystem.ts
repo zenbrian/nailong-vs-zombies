@@ -97,7 +97,42 @@ export class PickupSystem {
       this.rings.push(ring);
     }
 
-    chunks.onChunkActivated((cx, cz) => this.pending.push(cx, cz));
+    chunks.onChunkActivated((cx, cz) => {
+      if (this.enabled) this.pending.push(cx, cz);
+    });
+  }
+
+  /** 多人模式的隊友端不自己生補給（補給都是房主生的，見 applyNet） */
+  enabled = true;
+
+  /** 網路同步用：目前場上的補給（種類與位置） */
+  get netType(): Uint8Array {
+    return this.type;
+  }
+  get netX(): Float32Array {
+    return this.x;
+  }
+  get netZ(): Float32Array {
+    return this.z;
+  }
+
+  /** 隊友端：照房主送來的補給清單畫出來 */
+  applyNet(n: number, types: Uint8Array, xs: Float32Array, zs: Float32Array): void {
+    n = Math.min(n, this.max);
+    this.counts.fill(0);
+    for (let i = 0; i < n; i++) {
+      const t = types[i];
+      // 同一格是同種類、距離很近：當成同一顆，從原本的位置插值過去（吸過來時比較順）
+      const same = i < this.count && this.type[i] === t && Math.abs(this.x[i] - xs[i]) < 1.5 && Math.abs(this.z[i] - zs[i]) < 1.5;
+      this.px[i] = same ? this.x[i] : xs[i];
+      this.pz[i] = same ? this.z[i] : zs[i];
+      if (!same) this.phase[i] = (Math.abs(xs[i] * 7.3 + zs[i] * 3.1) % 6.283) || 0;
+      this.x[i] = xs[i];
+      this.z[i] = zs[i];
+      this.type[i] = t;
+      this.counts[t]++;
+    }
+    this.count = n;
   }
 
   reset(): void {
@@ -172,28 +207,44 @@ export class PickupSystem {
    * 一個邏輯步：處理新區塊的隨機生成 → 吸附 → 拾取。
    * onCollect 回傳 true 代表真的用掉了（例如沒滿血）；回傳 false 就留在地上。
    */
-  update(dt: number, time: number, p: Player, onCollect: (t: PickupType, x: number, z: number) => boolean): void {
+  update(
+    dt: number,
+    time: number,
+    ps: readonly Player[],
+    onCollect: (t: PickupType, x: number, z: number, p: Player) => boolean,
+  ): void {
     this.processChunks(time);
 
     const c = CONFIG.pickup;
-    const range2 = p.stats.pickupRange * p.stats.pickupRange;
     const collect2 = c.collectDist * c.collectDist;
     const despawn2 = c.despawnDist * c.despawnDist;
     for (let i = 0; i < this.count; i++) {
       this.px[i] = this.x[i];
       this.pz[i] = this.z[i];
       const t = this.type[i] as PickupType;
-      const useful = t === HEAL ? p.hp < p.maxHp : t === ENERGY ? p.energy < p.maxEnergy : true;
-      const dx = p.x - this.x[i];
-      const dz = p.z - this.z[i];
-      const d2 = dx * dx + dz * dz;
-
-      if (d2 > despawn2) {
+      // 找「用得到這顆」的玩家裡最近的那個（倒地的人不撿）；離所有玩家都太遠就回收
+      let p: Player | null = null;
+      let d2 = Infinity;
+      let nearAny = Infinity;
+      for (const q of ps) {
+        const qx = q.x - this.x[i];
+        const qz = q.z - this.z[i];
+        const qd = qx * qx + qz * qz;
+        if (qd < nearAny) nearAny = qd;
+        if (q.downed) continue;
+        const ok = t === HEAL ? q.hp < q.maxHp : t === ENERGY ? q.energy < q.maxEnergy : true;
+        if (ok && qd < d2) {
+          d2 = qd;
+          p = q;
+        }
+      }
+      if (nearAny > despawn2) {
         this.remove(i);
         i--;
         continue;
       }
-      if (useful && d2 < collect2 && onCollect(t, this.x[i], this.z[i])) {
+      const useful = p !== null;
+      if (p && d2 < collect2 && onCollect(t, this.x[i], this.z[i], p)) {
         this.remove(i);
         i--;
         continue;
@@ -204,8 +255,11 @@ export class PickupSystem {
         this.speed[i] = 0;
         continue;
       }
-      if (!this.magnet[i] && d2 < range2) this.magnet[i] = 1;
+      const range = p!.stats.pickupRange;
+      if (!this.magnet[i] && d2 < range * range) this.magnet[i] = 1;
       if (this.magnet[i]) {
+        const dx = p!.x - this.x[i];
+        const dz = p!.z - this.z[i];
         this.speed[i] = Math.min(c.magnetMaxSpeed, this.speed[i] + c.magnetAccel * dt);
         const d = Math.sqrt(d2);
         const step = Math.min(d, this.speed[i] * dt);

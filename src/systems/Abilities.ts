@@ -6,7 +6,6 @@ import type { OrbitShield } from '../weapons/OrbitShield';
 import type { Shockwave } from '../weapons/Shockwave';
 import type { ChainLightning } from '../weapons/ChainLightning';
 import type { MilkPuddle } from '../weapons/MilkPuddle';
-import type { EnemySystem } from '../entities/EnemySystem';
 import type { Specials } from './Specials';
 
 export type AbilityId =
@@ -60,8 +59,8 @@ export interface StatTargets {
   chain: ChainLightning;
   puddle: MilkPuddle;
   mods: CombatMods;
-  /** 殭屍碰到奶蛙時的反擊（帶刺奶皮、衝撞），就是 EnemySystem.contact */
-  contact: EnemySystem['contact'];
+  /** 殭屍碰到這個玩家時的反擊（帶刺奶皮、衝撞），就是 Player.contact */
+  contact: Player['contact'];
 }
 
 const pctOf = (v: number): string => `${Math.round(v * 100)}%`;

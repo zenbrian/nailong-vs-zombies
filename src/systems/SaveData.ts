@@ -209,3 +209,19 @@ export function unlockCharacterWithCandy(charId: string, cost: number): SaveSnap
   writeStr(SELECTED_CHAR_KEY, charId);
   return { ...cur, candyBank, unlockedChars, selectedCharId: charId };
 }
+
+/**
+ * 多人模式結算：只把奶糖（乘難度倍率）存進存款；多人的存活時間與擊殺不算進單人最佳紀錄。
+ */
+export function recordMultiplayerCandies(
+  baseCandies: number,
+  difficulty: DifficultyId,
+): { baseCandies: number; candyMul: number; finalCandies: number; candyBank: number } {
+  const cur = loadSave();
+  const candyMul = getDifficultyMode(difficulty).candyMul;
+  const cleanBase = Math.max(0, Math.floor(baseCandies));
+  const finalCandies = Math.floor(cleanBase * candyMul);
+  const candyBank = cur.candyBank + finalCandies;
+  writeStr(CANDY_BANK_KEY, String(candyBank));
+  return { baseCandies: cleanBase, candyMul, finalCandies, candyBank };
+}

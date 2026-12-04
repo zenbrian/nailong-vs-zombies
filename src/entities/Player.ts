@@ -49,6 +49,45 @@ export class Player {
   invulnTimer = 0;
   godMode = false;
 
+  // ── 多人模式 ──
+  /** 玩家編號（0~3；單人模式是 0）：擊殺歸屬、網路同步用 */
+  teamIndex = 0;
+  /** 倒地中（多人模式血量歸 0 時；不能開火、只能慢慢爬，等隊友救） */
+  downed = false;
+  /** 這局倒地過幾次（決定救人要多久） */
+  downCount = 0;
+  /** 被救的進度 0~1（房主算好送過來） */
+  reviveProgress = 0;
+  /** 正在選卡（多人選卡不暫停：這段時間無敵、殭屍不追） */
+  choosing = false;
+  /**
+   * 遠端玩家的替身（房主或隊友畫面上的其他玩家）：位置由網路更新，不自己移動；
+   * 被打到時不扣血，而是累積在 netDamage，送給那個玩家自己扣（防禦加成在他那邊算）。
+   */
+  remote = false;
+  netDamage = 0;
+  private netTargetX = 0;
+  private netTargetZ = 0;
+  /** 殭屍追不追、打不打這個玩家（倒地、選卡中都不會被追） */
+  get targetable(): boolean {
+    return !this.downed && !this.choosing && this.hp > 0;
+  }
+  /** 碰到殭屍時的反擊（帶刺奶皮、衝撞）：每個玩家自己的數值，recomputeStats 設定 */
+  readonly contact = {
+    thorns: 0,
+    thornsKb: 0,
+    thornsCd: 0.5,
+    thornsMul: 1,
+    ram: 0,
+    ramKb: 0,
+    ramCd: 0.6,
+    resetOrbOnRam: false,
+  };
+  /** 這一步衝撞到幾隻、觸發幾次帶刺奶皮（EnemySystem 寫入，給 Game 播音效、觸發連動） */
+  rammed = 0;
+  thornsTriggered = 0;
+  private colorRing: THREE.Mesh | null = null;
+
   /** 執行期數值：升級能力會改這裡（見 Abilities.recomputeStats），不動 CONFIG */
   readonly stats = {
     walkSpeed: CONFIG.player.walkSpeed as number,
@@ -169,6 +208,7 @@ export class Player {
         this.muzzleLocal.set(0, 0.72, 0.62);
       }
       this.applySilhouetteState();
+      if (this.teamColor !== null) model.setOutlineColor(this.teamColor);
     } else {
       this.model = null;
       this.bones = null;
@@ -210,6 +250,13 @@ export class Player {
     this.hazardSlowMul = 1;
     this.regenTimer = 0;
     this.invulnTimer = 0;
+    this.downed = false;
+    this.downCount = 0;
+    this.reviveProgress = 0;
+    this.choosing = false;
+    this.netDamage = 0;
+    this.netTargetX = this.netTargetZ = 0;
+    this.rammed = this.thornsTriggered = 0;
     this.lean = 0;
     this.bobAmp = 0;
     this.gaitPhase = this.gaitWalk = this.gaitRun = 0;
@@ -221,8 +268,72 @@ export class Player {
 
   /** 直接移到某個位置（不插值，夥伴瞬移、出場用） */
   teleport(x: number, z: number): void {
-    this.x = this.prevX = this.renderX = x;
-    this.z = this.prevZ = this.renderZ = z;
+    this.x = this.prevX = this.renderX = this.netTargetX = x;
+    this.z = this.prevZ = this.renderZ = this.netTargetZ = z;
+  }
+
+  /** 遠端玩家：收到網路狀態（位置先記成目標，stepRemote 平滑追過去） */
+  setNetState(
+    x: number,
+    z: number,
+    yaw: number,
+    moveX: number,
+    moveZ: number,
+    running: boolean,
+    aiming: boolean,
+    aimX: number,
+    aimZ: number,
+  ): void {
+    // 跳太遠（重生、瞬移）就直接過去，不要滑過整張地圖
+    if (Math.abs(x - this.x) > 6 || Math.abs(z - this.z) > 6) this.teleport(x, z);
+    this.netTargetX = x;
+    this.netTargetZ = z;
+    this.yaw = yaw;
+    this.moveX = moveX;
+    this.moveZ = moveZ;
+    this.moving = moveX !== 0 || moveZ !== 0;
+    this.running = running;
+    this.aiming = aiming;
+    this.aimX = aimX;
+    this.aimZ = aimZ;
+  }
+
+  /** 遠端玩家的固定步長更新：往網路位置平滑靠近（約 70ms 追上），不跑移動邏輯 */
+  stepRemote(dt: number): void {
+    this.prevX = this.x;
+    this.prevZ = this.z;
+    const k = Math.min(1, dt * 15);
+    this.x += (this.netTargetX - this.x) * k;
+    this.z += (this.netTargetZ - this.z) * k;
+    if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+  }
+
+  /** 多人模式的玩家顏色：腳下色圈＋描邊；null = 單人模式（沒有色圈、描邊恢復原色） */
+  private teamColor: number | null = null;
+  setTeamColor(hex: number | null): void {
+    this.teamColor = hex;
+    this.model?.setOutlineColor(hex);
+    if (hex === null) {
+      if (this.colorRing) this.colorRing.visible = false;
+      return;
+    }
+    if (!this.colorRing) {
+      const r = CONFIG.player.radius;
+      this.colorRing = new THREE.Mesh(
+        new THREE.RingGeometry(r * 1.15, r * 1.55, 32).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.85, depthWrite: false }),
+      );
+      this.colorRing.position.y = 0.03;
+      this.colorRing.renderOrder = 3;
+      this.root.add(this.colorRing);
+    }
+    (this.colorRing.material as THREE.MeshBasicMaterial).color.setHex(hex);
+    this.colorRing.visible = true;
+  }
+
+  /** 開火位置與方向（給網路送出瞄準狀態用） */
+  get aimState(): { aiming: boolean; x: number; z: number } {
+    return { aiming: this.aiming, x: this.aimX, z: this.aimZ };
   }
 
   /** 是否拿著槍（有手持武器時才有） */
@@ -271,6 +382,29 @@ export class Player {
     this.prevZ = this.z;
 
     this.moving = intent.active;
+    if (this.downed) {
+      // 倒地：只能慢慢爬，不能跑、不能瞄準，能量照常回
+      this.running = false;
+      this.aiming = false;
+      if (this.moving) {
+        const speed = s.walkSpeed * CONFIG.multiplayer.revive.crawlSpeedMul;
+        this.moveX = intent.x;
+        this.moveZ = intent.z;
+        this.x += intent.x * speed * dt;
+        this.z += intent.z * speed * dt;
+      } else {
+        this.moveX = this.moveZ = 0;
+      }
+      if (chunks) {
+        for (let pass = 0; pass < 2; pass++) {
+          if (!chunks.resolveCircle(this.x, this.z, CONFIG.player.radius, this.colPos)) break;
+          this.x = this.colPos.x;
+          this.z = this.colPos.z;
+        }
+      }
+      if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+      return;
+    }
 
     const runFree = s.runFree || this.godMode;
     if (this.exhausted && (runFree || this.energy >= this.maxEnergy * e.exhaustRecoverRatio)) this.exhausted = false;
@@ -326,7 +460,13 @@ export class Player {
   onHurt: ((amount: number) => void) | null = null;
 
   takeDamage(amount: number): void {
-    if (this.godMode || this.invulnTimer > 0 || this.hp <= 0) return;
+    if (this.godMode || this.invulnTimer > 0 || this.hp <= 0 || this.downed || this.choosing) return;
+    if (this.remote) {
+      // 替身：記下原始傷害交給本人扣；替身這邊也開無敵時間，避免一直重複算
+      this.netDamage += amount;
+      this.invulnTimer = CONFIG.player.invulnTime;
+      return;
+    }
     amount *= this.stats.damageTakenMul;
     this.hp = clamp(this.hp - amount, 0, this.maxHp);
     this.invulnTimer = CONFIG.player.invulnTime;
@@ -335,9 +475,22 @@ export class Player {
 
   /** 地形持續傷害：由地形系統自行節流，不吃一般碰撞無敵時間、也不蓋寫碰撞無敵 */
   takeHazardDamage(amount: number): void {
-    if (this.godMode || this.hp <= 0) return;
+    if (this.godMode || this.hp <= 0 || this.downed || this.choosing) return;
+    if (this.remote) {
+      this.netDamage += amount;
+      return;
+    }
     amount *= this.stats.damageTakenMul;
     this.hp = clamp(this.hp - amount, 0, this.maxHp);
+    this.onHurt?.(amount);
+  }
+
+  /** 收到房主送來的傷害（原始值；防禦加成在這裡算，無敵時間房主那邊已經擋過） */
+  applyNetDamage(amount: number): void {
+    if (this.godMode || this.hp <= 0 || this.downed || this.choosing || this.invulnTimer > 0) return;
+    amount *= this.stats.damageTakenMul;
+    this.hp = clamp(this.hp - amount, 0, this.maxHp);
+    this.invulnTimer = CONFIG.player.invulnTime;
     this.onHurt?.(amount);
   }
 
@@ -347,7 +500,8 @@ export class Player {
     this.root.position.set(this.renderX, 0, this.renderZ);
     this.root.rotation.y = this.yaw;
 
-    const targetLean = this.running ? 0.26 : this.moving ? 0.06 : 0;
+    // 倒地：整個身體往前趴下
+    const targetLean = this.downed ? 1.35 : this.running ? 0.26 : this.moving ? 0.06 : 0;
     this.lean = damp(this.lean, targetLean, 10, frameDt);
     this.body.rotation.x = this.lean;
 

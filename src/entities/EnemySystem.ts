@@ -32,6 +32,19 @@ export const BH_RECOVER = 2;
 
 const WHITE = new THREE.Color(0xffffff);
 
+/** 兩個角度的差（-π~π） */
+function dampDiff(a: number, b: number): number {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/** 殭屍外觀款式：由編號雜湊決定（多人模式每台裝置一致） */
+function variantOf(id: number, n: number): number {
+  return (Math.imul(id, 2654435761) >>> 0) % n;
+}
+
 /** 一個細節層級的繪製批次：本體（＋描邊，遠處版本沒有） */
 interface LodBatch {
   body: THREE.InstancedMesh;
@@ -145,23 +158,21 @@ export class EnemySystem {
   onBehemothCancel: ((enemyId: number) => void) | null = null;
 
   /**
-   * 碰到奶蛙時的反擊（由 Game 每步依普卡設定）：
-   * thorns = 帶刺奶皮傷害（0 = 沒有）、ram = 奔跑衝撞傷害（0 = 沒有）
+   * 現在是誰在出手（玩家編號 0~3）：Game 跑每個玩家的武器前設定，hit() 記到 lastHitBy，
+   * 殭屍死掉時擊殺與經驗算給最後打中的人。
    */
-  readonly contact = {
-    thorns: 0,
-    thornsKb: 0,
-    thornsCd: 0.5,
-    thornsMul: 1,
-    ram: 0,
-    ramKb: 0,
-    ramCd: 0.6,
-    resetOrbOnRam: false,
-  };
-  /** 這一步衝撞到幾隻（給 Game 播音效、震鏡頭） */
-  rammed = 0;
-  /** 這一步觸發了幾次帶刺奶皮反彈（給【血怒反甲】觸發反擊震盪） */
-  thornsTriggered = 0;
+  attacker = 0;
+  /** 最後打中這隻的玩家編號 */
+  readonly lastHitBy: Uint8Array;
+  /**
+   * 多人模式的隊友端：殭屍由房主模擬，這邊只是照房主送來的狀態畫出來。
+   * 自己的武器打中時不在本地扣血，改成透過 netSink 回報給房主。
+   */
+  netSink: {
+    hit(id: number, damage: number, dirX: number, dirZ: number, knockback: number): void;
+    slow(id: number, mul: number, time: number, ice: boolean, puddle: boolean): void;
+    stun(id: number, time: number): void;
+  } | null = null;
   /** 難度模式執行期倍率（由 Game 依所選難度設定） */
   readonly difficulty = {
     speedMul: 1,
@@ -230,6 +241,7 @@ export class EnemySystem {
     this.bTargetZ = new Float32Array(n);
     this.bFlightT = new Float32Array(n);
     this.skipStep = new Uint8Array(n);
+    this.lastHitBy = new Uint8Array(n);
 
     const e = CONFIG.enemy;
     this.baseColor = new THREE.Color(e.color);
@@ -286,6 +298,166 @@ export class EnemySystem {
   }
 
   /** 取得第 i 隻殭屍在本幀插值後的世界座標（供頭頂血條與手中巨石對位） */
+  /** 網路同步用：第 i 隻的狀態旗標（bit0 追擊、1 變慢、2 閃白、3 屍潮、4 冰奶、5 潮濕、6 麻痺） */
+  netFlags(i: number): number {
+    return (
+      (this.state[i] === CHASE ? 1 : 0) |
+      (this.slowT[i] > 0 ? 2 : 0) |
+      (this.flash[i] > 0 ? 4 : 0) |
+      (this.horde[i] ? 8 : 0) |
+      (this.chillT[i] > 0 ? 16 : 0) |
+      (this.wetT[i] > 0 ? 32 : 0) |
+      (this.stunT[i] > 0 ? 64 : 0)
+    );
+  }
+
+  /** 網路同步用：巨石巨屍動作（高 2 位 = 拋石狀態、低 6 位 = 動作進度 0~63） */
+  netAnim(i: number): number {
+    if (this.kind[i] !== BEHEMOTH) return 0;
+    const bh = CONFIG.behemoth;
+    const s = this.bState[i];
+    const dur = s === BH_WINDUP ? bh.windupTime : s === BH_RECOVER ? bh.recoverTime : 1;
+    const u = s === BH_CHASE ? 0 : Math.max(0, Math.min(1, 1 - this.bTimer[i] / dur));
+    return (s << 6) | Math.round(u * 63);
+  }
+
+  private readonly netOld = new Map<number, number>();
+  private netScratch: Float32Array[] | null = null;
+  private netScratchU: Uint32Array | null = null;
+  private netScratchB: Uint8Array | null = null;
+
+  /**
+   * 隊友端：套用房主送來的殭屍狀態。位置先記成「目標」，netTick 每步平滑追過去。
+   * 本地才有的狀態（電漿球冷卻、散射命中次數、腳步相位）依編號保留。
+   */
+  applyNet(
+    n: number,
+    ids: Uint32Array,
+    xs: Float32Array,
+    zs: Float32Array,
+    yaws: Float32Array,
+    kinds: Uint8Array,
+    flags: Uint8Array,
+    hps: Uint8Array,
+    anims: Uint8Array,
+  ): void {
+    const m = this.max;
+    if (!this.netScratch) {
+      this.netTx = new Float32Array(m);
+      this.netTz = new Float32Array(m);
+      this.netScratch = Array.from({ length: 9 }, () => new Float32Array(m));
+      this.netScratchU = new Uint32Array(m);
+      this.netScratchB = new Uint8Array(m);
+    }
+    const [rx, rz, fl, gp, oc, tc, yw, cx, cz] = this.netScratch;
+    const lv = this.netScratchU!;
+    const vh = this.netScratchB!;
+    const old = this.netOld;
+    old.clear();
+    for (let i = 0; i < this.count; i++) {
+      old.set(this.id[i], i);
+      rx[i] = this.px[i];
+      rz[i] = this.pz[i];
+      cx[i] = this.x[i];
+      cz[i] = this.z[i];
+      fl[i] = this.flash[i];
+      gp[i] = this.gaitPhase[i];
+      oc[i] = this.orbCooldown[i];
+      tc[i] = this.touchCd[i];
+      yw[i] = this.yaw[i];
+      lv[i] = this.lastVolley[i];
+      vh[i] = this.volleyHits[i];
+    }
+    const e = CONFIG.enemy;
+    const bh = CONFIG.behemoth;
+    const tx = this.netTx!;
+    const tz = this.netTz!;
+    n = Math.min(n, m);
+    for (let j = 0; j < n; j++) {
+      const id = ids[j];
+      const oi = old.get(id);
+      const kind = kinds[j];
+      const f = flags[j];
+      this.id[j] = id;
+      this.kind[j] = kind;
+      this.rad[j] = e.radius * e.kinds[kind].scale;
+      tx[j] = xs[j];
+      tz[j] = zs[j];
+      // 跳太遠（剛出現、被擊退很遠）就直接過去
+      if (oi !== undefined && Math.abs(cx[oi] - xs[j]) < 6 && Math.abs(cz[oi] - zs[j]) < 6) {
+        this.x[j] = cx[oi];
+        this.z[j] = cz[oi];
+        this.px[j] = rx[oi];
+        this.pz[j] = rz[oi];
+      } else {
+        this.x[j] = this.px[j] = xs[j];
+        this.z[j] = this.pz[j] = zs[j];
+      }
+      if (oi !== undefined) {
+        this.flash[j] = Math.max(fl[oi], f & 4 ? e.flashTime : 0);
+        this.gaitPhase[j] = gp[oi];
+        this.orbCooldown[j] = oc[oi];
+        this.touchCd[j] = tc[oi];
+        this.lastVolley[j] = lv[oi];
+        this.volleyHits[j] = vh[oi];
+      } else {
+        this.flash[j] = f & 4 ? e.flashTime : 0;
+        this.gaitPhase[j] = (id % 97) / 97;
+        this.orbCooldown[j] = this.touchCd[j] = 0;
+        this.lastVolley[j] = 0;
+        this.volleyHits[j] = 0;
+      }
+      // 朝向：快照給的是量化後的角度，接近時保留原本的（避免 1/256 圈的跳動）
+      const prevYaw = oi !== undefined ? yw[oi] : yaws[j];
+      this.yaw[j] = Math.abs(dampDiff(prevYaw, yaws[j])) < 0.03 ? prevYaw : yaws[j];
+      this.state[j] = f & 1 ? CHASE : WANDER;
+      this.slowT[j] = f & 2 ? 1 : 0;
+      this.slowMul[j] = 1;
+      this.horde[j] = f & 8 ? 1 : 0;
+      this.chillT[j] = f & 16 ? 1 : 0;
+      this.wetT[j] = f & 32 ? 1 : 0;
+      this.stunT[j] = f & 64 ? 1 : 0;
+      this.maxHp[j] = 255;
+      this.hp[j] = hps[j];
+      this.variant[j] = this.variantBatches ? variantOf(id, this.variantBatches.length) : 0;
+      const a = anims[j];
+      const bs = a >> 6;
+      const u = (a & 63) / 63;
+      this.bState[j] = bs;
+      this.bTimer[j] = bs === BH_WINDUP ? (1 - u) * bh.windupTime : bs === BH_RECOVER ? (1 - u) * bh.recoverTime : 0;
+    }
+    this.count = n;
+  }
+
+  private netTx: Float32Array | null = null;
+  private netTz: Float32Array | null = null;
+
+  /** 隊友端每個邏輯步：往房主給的位置平滑靠近，並倒數本地的閃白／冷卻計時 */
+  netTick(dt: number): void {
+    const tx = this.netTx;
+    const tz = this.netTz;
+    if (!tx || !tz) return;
+    const k = Math.min(1, dt * 12);
+    const inv = 1 / dt;
+    for (let i = 0; i < this.count; i++) {
+      this.px[i] = this.x[i];
+      this.pz[i] = this.z[i];
+      this.x[i] += (tx[i] - this.x[i]) * k;
+      this.z[i] += (tz[i] - this.z[i]) * k;
+      this.vx[i] = (this.x[i] - this.px[i]) * inv;
+      this.vz[i] = (this.z[i] - this.pz[i]) * inv;
+      if (this.flash[i] > 0) this.flash[i] -= dt;
+      if (this.orbCooldown[i] > 0) this.orbCooldown[i] -= dt;
+      if (this.touchCd[i] > 0) this.touchCd[i] -= dt;
+    }
+  }
+
+  /** 隊友端用編號找殭屍目前在陣列裡的位置（找不到回傳 -1） */
+  indexOfId(id: number): number {
+    for (let i = 0; i < this.count; i++) if (this.id[i] === id) return i;
+    return -1;
+  }
+
   getRenderPos(i: number, alpha: number, out: { x: number; z: number }): void {
     out.x = this.px[i] + (this.x[i] - this.px[i]) * alpha;
     out.z = this.pz[i] + (this.z[i] - this.pz[i]) * alpha;
@@ -321,9 +493,11 @@ export class EnemySystem {
     this.loseTimer[i] = 0;
     this.flash[i] = 0;
     this.phase[i] = Math.random() * Math.PI * 2;
-    this.variant[i] = this.variantBatches ? Math.floor(Math.random() * this.variantBatches.length) : 0;
-    this.gaitPhase[i] = Math.random();
     this.id[i] = this.nextId++;
+    // 外觀款式由編號決定：多人模式每台裝置看到的同一隻殭屍長得一樣
+    this.variant[i] = this.variantBatches ? variantOf(this.id[i], this.variantBatches.length) : 0;
+    this.gaitPhase[i] = Math.random();
+    this.lastHitBy[i] = this.attacker;
     this.orbCooldown[i] = 0;
     this.slowT[i] = 0;
     this.slowMul[i] = 1;
@@ -385,10 +559,15 @@ export class EnemySystem {
     this.bTargetX[i] = this.bTargetX[l];
     this.bTargetZ[i] = this.bTargetZ[l];
     this.bFlightT[i] = this.bFlightT[l];
+    this.lastHitBy[i] = this.lastHitBy[l];
   }
 
   /** 讓殭屍變慢：mul = 速度倍率（0.6 = 慢 40%），持續 time 秒；同時有好幾種時取最慢、最久的 */
   applySlow(i: number, mul: number, time: number, source?: 'ice' | 'puddle'): void {
+    if (this.netSink) {
+      this.netSink.slow(this.id[i], mul, time, source === 'ice', source === 'puddle');
+      return;
+    }
     if (this.slowT[i] <= 0 || mul < this.slowMul[i]) this.slowMul[i] = mul;
     if (time > this.slowT[i]) this.slowT[i] = time;
     if (source === 'ice' && time > this.chillT[i]) this.chillT[i] = time;
@@ -401,6 +580,10 @@ export class EnemySystem {
 
   /** 麻痺定身（導電奶海覺醒用；頭目級時間減半避免被無限控死） */
   applyStun(i: number, time: number): void {
+    if (this.netSink) {
+      this.netSink.stun(this.id[i], time);
+      return;
+    }
     const t = this.kind[i] === BEHEMOTH ? time * 0.45 : this.kind[i] === TANK ? time * 0.7 : time;
     if (t > this.stunT[i]) this.stunT[i] = t;
   }
@@ -408,6 +591,13 @@ export class EnemySystem {
   /** 受擊：扣血、閃白、擊退，並立刻進入追擊 */
   hit(i: number, damage: number, dirX: number, dirZ: number, knockback: number = CONFIG.enemy.knockback): void {
     const e = CONFIG.enemy;
+    if (this.netSink) {
+      // 隊友端：本地只閃白，扣血與擊退交給房主
+      this.flash[i] = e.flashTime;
+      this.netSink.hit(this.id[i], damage, dirX, dirZ, knockback);
+      return;
+    }
+    this.lastHitBy[i] = this.attacker;
     this.hp[i] -= damage;
     this.flash[i] = e.flashTime;
     const kb = knockback * e.kinds[this.kind[i]].knockbackMul;
@@ -420,8 +610,10 @@ export class EnemySystem {
    * 一個邏輯步：狀態切換 → 想走的速度 → 分離力 → 套用位移 → 推開奶蛙 / 接觸傷害。
    * hash 必須是這一步開頭用目前位置建好的。
    */
-  update(dt: number, p: Player, hash: SpatialHash, chunks?: ChunkManager, flow?: FlowField): void {
+  update(dt: number, players: readonly Player[], hash: SpatialHash, chunks?: ChunkManager, flow?: FlowField): void {
     const fdir = this.flowDir;
+    // 沒有能追的玩家時（全員倒地／選卡中）拿第一個當參考點，但不會發現、也不會追到
+    const fallback = players[0];
     const e = CONFIG.enemy;
     const n = this.count;
     const detect2 = e.detectRadius * e.detectRadius;
@@ -436,9 +628,24 @@ export class EnemySystem {
 
     // ── 1. 狀態、想走的速度、分離力（全部用移動前的位置算） ──
     for (let i = 0; i < n; i++) {
+      // 追最近、可以追的玩家
+      let p = fallback;
+      let d2 = Infinity;
+      for (let k = 0; k < players.length; k++) {
+        const c = players[k];
+        if (!c.targetable) continue;
+        const cx = c.x - this.x[i];
+        const cz = c.z - this.z[i];
+        const cd = cx * cx + cz * cz;
+        if (cd < d2) {
+          d2 = cd;
+          p = c;
+        }
+      }
+      const noTarget = d2 === Infinity;
       const dx = p.x - this.x[i];
       const dz = p.z - this.z[i];
-      const d2 = dx * dx + dz * dz;
+      if (noTarget) d2 = dx * dx + dz * dz + 1e9;
 
       if (this.state[i] === WANDER) {
         if (d2 < detect2) this.becomeChase(i);
@@ -466,7 +673,11 @@ export class EnemySystem {
         speed = 0;
         this.stunT[i] = Math.max(0, this.stunT[i] - dt);
       }
-      if (this.state[i] === CHASE) {
+      if (this.state[i] === CHASE && noTarget) {
+        // 沒有人可以追：原地徘徊
+        this.vx[i] = 0;
+        this.vz[i] = 0;
+      } else if (this.state[i] === CHASE) {
         if (this.kind[i] === BEHEMOTH) {
           const bh = CONFIG.behemoth;
           const bs = this.bState[i];
@@ -526,7 +737,7 @@ export class EnemySystem {
               const back = d < bh.retreatDist ? speed * bh.retreatSpeedMul : 0;
               this.vx[i] = (-dx / d) * back;
               this.vz[i] = (-dz / d) * back;
-            } else if (flow && flow.sample(this.x[i], this.z[i], fdir)) {
+            } else if (flow && flow.sample(this.x[i], this.z[i], fdir, p.x, p.z)) {
               this.vx[i] = fdir.x * speed;
               this.vz[i] = fdir.z * speed;
             } else {
@@ -534,7 +745,7 @@ export class EnemySystem {
               this.vz[i] = (dz / d) * speed;
             }
           }
-        } else if (flow && flow.sample(this.x[i], this.z[i], fdir)) {
+        } else if (flow && flow.sample(this.x[i], this.z[i], fdir, p.x, p.z)) {
           // 中間有建築：沿流場繞路（沒擋住時 sample 回傳 false，照舊直線追）
           this.vx[i] = fdir.x * speed;
           this.vz[i] = fdir.z * speed;
@@ -622,12 +833,11 @@ export class EnemySystem {
     }
 
     // 被同伴叫去追的（只在這一步新進入追擊的殭屍附近找）
-    this.processAlerts(hash, p);
+    this.processAlerts(hash, players);
 
-    // ── 2. 套用位移、推開奶蛙、接觸傷害 ──
-    const ct = this.contact;
-    this.rammed = 0;
-    this.thornsTriggered = 0;
+    // ── 2. 套用位移、推開玩家、接觸傷害 ──
+    for (let k = 0; k < players.length; k++) players[k].rammed = players[k].thornsTriggered = 0;
+    const attacker0 = this.attacker;
     for (let i = 0; i < n; i++) {
       this.px[i] = this.x[i];
       this.pz[i] = this.z[i];
@@ -642,37 +852,54 @@ export class EnemySystem {
       const pr = this.rad[i] + CONFIG.player.radius;
       const pr2 = pr * pr;
       const hit2 = (pr + 0.05) * (pr + 0.05);
-      const ox = this.x[i] - p.x;
-      const oz = this.z[i] - p.z;
-      const od2 = ox * ox + oz * oz;
-      if (od2 < hit2) {
+      // 離這隻最近的玩家（給巨石巨屍面向用）
+      let faceP: Player | null = null;
+      let faceD2 = Infinity;
+      for (let k = 0; k < players.length; k++) {
+        const p = players[k];
+        if (p.downed) continue; // 倒地的人不會被咬，殭屍也直接走過去
+        const ox = this.x[i] - p.x;
+        const oz = this.z[i] - p.z;
+        const od2 = ox * ox + oz * oz;
+        if (od2 < faceD2) {
+          faceD2 = od2;
+          faceP = p;
+        }
+        if (od2 >= hit2) continue;
         // 衝撞：奔跑中撞到 → 撞飛＋受傷，這一下不會被咬；帶刺奶皮：碰到就彈開＋受傷
+        const ct = p.contact;
         let rammed = false;
         if (this.touchCd[i] <= 0 && (ct.ram > 0 || ct.thorns > 0)) {
           const od = Math.sqrt(od2) || 1;
+          this.attacker = p.teamIndex;
           if (ct.ram > 0 && p.running) {
             this.hit(i, ct.ram, ox / od, oz / od, ct.ramKb);
             this.touchCd[i] = ct.ramCd;
             if (ct.resetOrbOnRam) this.orbCooldown[i] = 0;
-            this.rammed++;
+            p.rammed++;
             rammed = true;
           } else if (ct.thorns > 0) {
             this.hit(i, ct.thorns * ct.thornsMul, ox / od, oz / od, ct.thornsKb);
             this.touchCd[i] = ct.thornsCd;
-            this.thornsTriggered++;
+            p.thornsTriggered++;
           }
+          this.attacker = attacker0;
         }
         if (!rammed) p.takeDamage(e.contactDamage * e.kinds[this.kind[i]].damageMul * this.difficulty.damageMul);
+        const ox2 = this.x[i] - p.x;
+        const oz2 = this.z[i] - p.z;
+        const od2b = ox2 * ox2 + oz2 * oz2;
+        if (od2b < pr2 && od2b > 1e-6) {
+          // 玩家不會被推動；殭屍貼著玩家外圈
+          const od = Math.sqrt(od2b);
+          this.x[i] = p.x + (ox2 / od) * pr;
+          this.z[i] = p.z + (oz2 / od) * pr;
+        }
       }
-      const ox2 = this.x[i] - p.x;
-      const oz2 = this.z[i] - p.z;
+      const fp = faceP ?? fallback;
+      const ox2 = this.x[i] - fp.x;
+      const oz2 = this.z[i] - fp.z;
       const od2b = ox2 * ox2 + oz2 * oz2;
-      if (od2b < pr2 && od2b > 1e-6) {
-        // 奶蛙不會被推動；殭屍貼著奶蛙外圈
-        const od = Math.sqrt(od2b);
-        this.x[i] = p.x + (ox2 / od) * pr;
-        this.z[i] = p.z + (oz2 / od) * pr;
-      }
 
       const sp2 = this.vx[i] * this.vx[i] + this.vz[i] * this.vz[i];
       if (this.kind[i] === BEHEMOTH && this.bState[i] !== BH_CHASE) {
@@ -697,7 +924,7 @@ export class EnemySystem {
     this.alertQueue.push(i);
   }
 
-  private processAlerts(hash: SpatialHash, p: Player): void {
+  private processAlerts(hash: SpatialHash, players: readonly Player[]): void {
     const ar = CONFIG.enemy.alertRadius;
     const ar2 = ar * ar;
     const kinds = CONFIG.enemy.kinds;
@@ -714,9 +941,23 @@ export class EnemySystem {
         if (dx * dx + dz * dz > ar2) continue;
         this.state[j] = CHASE;
         this.loseTimer[j] = 0;
-        // 本步已經算好閒晃速度了，改成朝奶蛙追
-        const px = p.x - this.x[j];
-        const pz = p.z - this.z[j];
+        // 本步已經算好閒晃速度了，改成朝最近的玩家追
+        let px = 0;
+        let pz = 0;
+        let best = Infinity;
+        for (let q2 = 0; q2 < players.length; q2++) {
+          const c = players[q2];
+          if (!c.targetable) continue;
+          const ax = c.x - this.x[j];
+          const az = c.z - this.z[j];
+          const ad = ax * ax + az * az;
+          if (ad < best) {
+            best = ad;
+            px = ax;
+            pz = az;
+          }
+        }
+        if (best === Infinity) continue;
         const pd = Math.hypot(px, pz) || 1;
         const speed = CONFIG.enemy.speed * kinds[this.kind[j]].speedMul;
         this.vx[j] = (px / pd) * speed;

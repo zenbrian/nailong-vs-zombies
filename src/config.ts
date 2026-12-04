@@ -605,7 +605,7 @@ export const CONFIG = {
     templateCount: 20, // 場景模板數
     loadRadius: 1, // 1 = 玩家周圍 3×3
     unloadRadius: 2, // 相距超過 2 格才回收（緩衝，防止邊界抖動）
-    poolSize: 25, // (2*unloadRadius+1)^2：同時存在的區塊上限
+    poolSize: 100, // 同時存在的區塊上限：單人 (2*unloadRadius+1)^2 = 25；多人 4 人分散時最多 4×25
   },
 
   // 路邊廢棄車輛（一般小型車 5 色、貨車 3 色；模型由 tools/build-vehicles.mjs、貼圖由 tools/pack-vehicle-textures.mjs 產生）
@@ -701,5 +701,46 @@ export const CONFIG = {
       minInterval: 1.4, // 屍群包圍時最短間隔（秒）
       maxInterval: 3.6, // 只有幾隻時最長間隔（秒）
     },
+  },
+
+  // 多人模式（同 Wi-Fi，最多 4 人，見 docs/PLAN-multiplayer.md）
+  multiplayer: {
+    maxPlayers: 4,
+    // 玩家顏色（同房間不能重複）：紅、橙、黃、綠、藍、靛、紫
+    colors: [
+      { id: 'red', name: '紅', hex: '#ff4d4d' },
+      { id: 'orange', name: '橙', hex: '#ff9a3c' },
+      { id: 'yellow', name: '黃', hex: '#ffe14d' },
+      { id: 'green', name: '綠', hex: '#4fd66a' },
+      { id: 'blue', name: '藍', hex: '#3d8bff' },
+      { id: 'indigo', name: '靛', hex: '#5b4bff' },
+      { id: 'purple', name: '紫', hex: '#b45cff' },
+    ],
+    nameMaxLen: 8,
+    // 難度隨人數提升（索引 = 人數 - 1）
+    scaling: {
+      chunkMax: [1, 1.3, 1.6, 1.9],
+      wave: [1, 1.6, 2.2, 2.8],
+      hpMul: [1, 1.2, 1.4, 1.6],
+      behemothHp: [1, 1.6, 2.2, 2.8],
+    },
+    // 倒地與救起
+    revive: {
+      crawlSpeedMul: 0.25, // 倒地爬行速度倍率
+      radius: 1.6, // 隊友待在這個距離內就開始救
+      times: [3, 5, 7, 9], // 第 1、2、3、4 次起倒地的救人秒數
+      decayPerSec: 0.5, // 離開範圍時進度每秒退回多少（0~1）
+      twoRescuerMul: 1.6, // 兩人以上一起救的速度倍率
+      hpRatio: 0.4, // 救起後回復最大血量的比例
+      invulnTime: 2, // 救起後無敵秒數
+    },
+    levelUpTimeLimit: 7, // 多人選卡限時（秒），超過自動隨機選
+    tether: { warnDist: 40, maxDist: 55 }, // 離隊伍中心多遠開始提示／走不出去
+    snapshotHz: 20, // 房主廣播狀態的頻率
+    inputHz: 30, // 隊友回報自己狀態的頻率
+    interestRadius: 48, // 只送玩家周圍這個距離內的殭屍
+    reconnectGrace: 30, // 斷線幾秒內回來保留位置
+    connectTimeout: 8, // 直連幾秒沒成功就顯示換 Wi-Fi 提示
+    stunUrls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'],
   },
 } as const;
