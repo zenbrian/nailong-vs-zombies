@@ -338,13 +338,15 @@ export class ChunkManager {
     return this.worldSeed;
   }
 
-  reset(): void {
+  /** seed：多人模式由房主決定，大家用同一張地圖；不給就隨機 */
+  reset(seed?: number): void {
     for (const c of this.active.values()) this.pool.push(c);
     this.active.clear();
     this.solidsCache.clear();
-    this.worldSeed = randomWorldSeed();
+    this.worldSeed = seed ?? randomWorldSeed();
     this.playerCx = Number.NaN;
     this.playerCz = Number.NaN;
+    this.multiKey = '';
     for (const variants of this.floorBatches) {
       for (const m of variants) m.count = 0;
     }
@@ -361,8 +363,61 @@ export class ChunkManager {
     if (this.vehicleShadowBatch) this.vehicleShadowBatch.count = 0;
   }
 
+  private multiKey = '';
+
+  /**
+   * 多人模式：xs/zs 是所有玩家的位置，第 0 個是自己（只有自己周圍才畫建築與廢車）。
+   * 離所有玩家都超過 unloadRadius 的區塊才回收；每個玩家周圍都載入 loadRadius。
+   */
+  updateMulti(xs: readonly number[], zs: readonly number[]): void {
+    if (xs.length <= 1) {
+      this.update(xs[0], zs[0]);
+      return;
+    }
+    const size = CONFIG.world.chunkSize;
+    const cxs: number[] = [];
+    const czs: number[] = [];
+    for (let i = 0; i < xs.length; i++) {
+      cxs.push(Math.floor(xs[i] / size + 0.5));
+      czs.push(Math.floor(zs[i] / size + 0.5));
+    }
+    const k = cxs.join(',') + '|' + czs.join(',');
+    if (k === this.multiKey) return;
+    this.multiKey = k;
+    this.playerCx = cxs[0];
+    this.playerCz = czs[0];
+
+    let changed = false;
+    const ur = CONFIG.world.unloadRadius;
+    for (const [ck, c] of this.active) {
+      let keep = false;
+      for (let i = 0; i < cxs.length && !keep; i++) {
+        if (Math.abs(c.cx - cxs[i]) <= ur && Math.abs(c.cz - czs[i]) <= ur) keep = true;
+      }
+      if (!keep) {
+        this.active.delete(ck);
+        this.pool.push(c);
+        changed = true;
+      }
+    }
+    const lr = CONFIG.world.loadRadius;
+    for (let i = 0; i < cxs.length; i++) {
+      for (let ring = 0; ring <= lr; ring++) {
+        for (let dz = -ring; dz <= ring; dz++) {
+          for (let dx = -ring; dx <= ring; dx++) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
+            if (this.active.size >= CONFIG.world.poolSize) break;
+            if (this.activate(cxs[i] + dx, czs[i] + dz)) changed = true;
+          }
+        }
+      }
+    }
+    if (changed) this.rebuildInstances();
+  }
+
   /** 每幀呼叫；只有跨區塊時才真正載入 / 回收並重建一次實例緩衝 */
   update(px: number, pz: number): void {
+    this.multiKey = '';
     const size = CONFIG.world.chunkSize;
     const cx = Math.floor(px / size + 0.5);
     const cz = Math.floor(pz / size + 0.5);

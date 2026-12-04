@@ -17,6 +17,8 @@ export interface PlayerModel {
   bones: Map<string, THREE.Bone>;
   /** 切換未解鎖角色用的黑色剪影模式（隱藏貼圖與細節、僅留剪影與微亮輪廓） */
   setSilhouette(on: boolean): void;
+  /** 多人模式的玩家顏色描邊；null = 原本的深色描邊 */
+  setOutlineColor(hex: number | null): void;
 }
 
 /**
@@ -104,9 +106,14 @@ export async function loadPlayerModel(
     if (missing.length) console.warn(`角色模型 (${modelUrl}) 缺少骨頭，對應部位不會動：`, missing.join(', '));
   }
 
+  let teamOutline: number | null = null;
   const setSilhouette = (on: boolean): void => {
     mesh.material = on ? silhouetteMat : toonMat;
-    outlineMat.color.setHex(on ? 0x7b54ba : CONFIG.pickup.outlineColor);
+    outlineMat.color.setHex(on ? 0x7b54ba : (teamOutline ?? CONFIG.pickup.outlineColor));
+  };
+  const setOutlineColor = (hex: number | null): void => {
+    teamOutline = hex;
+    outlineMat.color.setHex(hex ?? CONFIG.pickup.outlineColor);
   };
 
   // 縮放到遊戲尺寸，腳底對齊 y=0
@@ -114,7 +121,39 @@ export async function loadPlayerModel(
   scene.position.y = -bb.min.y;
   root.add(scene);
   root.scale.setScalar(scale);
-  return { root, bones, setSilhouette };
+  return { root, bones, setSilhouette, setOutlineColor };
+}
+
+/** 描邊材質（只畫背面的那一份）：複製後要自己接回 shader 修改，three 的 clone 不會帶 */
+function isOutlineMat(m: THREE.Material): m is THREE.MeshBasicMaterial {
+  return m instanceof THREE.MeshBasicMaterial && m.side === THREE.BackSide;
+}
+
+/**
+ * 複製一份角色模型給隊友（同一個角色可以好幾個人選）：骨架、描邊材質都是自己的，
+ * 才能各自做動作、各自換描邊顏色。本體貼圖材質共用。
+ */
+export function clonePlayerModel(src: PlayerModel): PlayerModel {
+  const root = cloneSkinned(src.root) as THREE.Group;
+  const bones = new Map<string, THREE.Bone>();
+  let outlineMat: THREE.MeshBasicMaterial | null = null;
+  root.traverse((o) => {
+    if ((o as THREE.Bone).isBone) bones.set(o.name, o as THREE.Bone);
+    const mesh = o as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh) return;
+    const m = mesh.material as THREE.Material;
+    if (isOutlineMat(m)) {
+      const mat = m.clone();
+      mat.onBeforeCompile = m.onBeforeCompile;
+      mat.customProgramCacheKey = m.customProgramCacheKey;
+      mesh.material = mat;
+      outlineMat = mat;
+    }
+  });
+  const setOutlineColor = (hex: number | null): void => {
+    (outlineMat as THREE.MeshBasicMaterial | null)?.color.setHex(hex ?? CONFIG.pickup.outlineColor);
+  };
+  return { root, bones, setSilhouette: () => {}, setOutlineColor };
 }
 
 /**
@@ -153,5 +192,5 @@ vec3 pinkHue(vec3 c) {
     mat.customProgramCacheKey = () => 'pink-naiwa';
     mesh.material = mat;
   });
-  return { root, bones, setSilhouette: () => {} };
+  return { root, bones, setSilhouette: () => {}, setOutlineColor: () => {} };
 }

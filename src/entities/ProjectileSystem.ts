@@ -90,6 +90,11 @@ export class ProjectileSystem {
     this.curRepeatMul = repeatMul;
   }
 
+  /**
+   * 多人模式：自己（owner 0／1）射出的子彈也通知網路層，讓隊友畫面上看得到（隊友那邊用 owner 2，只有外觀、不判定）。
+   */
+  netOut: ((x: number, z: number, vx: number, vz: number, life: number, owner: number) => void) | null = null;
+
   spawn(
     x: number,
     z: number,
@@ -118,6 +123,7 @@ export class ProjectileSystem {
     this.volley[i] = this.volleySeq;
     this.volleyFree[i] = this.curFree;
     this.repeatMul[i] = this.curRepeatMul;
+    if (owner < 2 && this.netOut) this.netOut(x, z, this.vx[i], this.vz[i], life, owner);
   }
 
   update(dt: number): void {
@@ -167,8 +173,8 @@ export class ProjectileSystem {
       const supercharged = oc > 0 && this.hits[i] >= (oc === 2 ? 1 : 2);
       const sw = supercharged ? w * 1.32 : w;
       const sh = supercharged ? h * 1.28 : h;
-      const g = supercharged ? 0.96 : this.tintG * (this.owner[i] ? BUDDY_TINT_G : 1);
-      const b = supercharged ? (oc === 2 ? 0.92 : 0.62) : this.tintB * (this.owner[i] ? BUDDY_TINT_B : 1);
+      const g = supercharged ? 0.96 : this.tintG * (this.owner[i] === 1 ? BUDDY_TINT_G : 1);
+      const b = supercharged ? (oc === 2 ? 0.92 : 0.62) : this.tintB * (this.owner[i] === 1 ? BUDDY_TINT_B : 1);
       // 曳光彈：沿速度方向轉、拉出光尾
       this.sprites.set(i, rx, this.y, rz, sw, sh, 0, SPRITE.TRACER, true, this.vx[i], 0, this.vz[i], 1, g, b, 1);
     }
