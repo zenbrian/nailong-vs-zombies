@@ -9,7 +9,7 @@ export class DebugPanel {
   private stepMsAcc = 0;
 
   constructor(root: HTMLElement) {
-    this.enabled = new URLSearchParams(location.search).has('debug');
+    this.enabled = __ENABLE_DEBUG__ && new URLSearchParams(location.search).has('debug');
     if (!this.enabled) return;
     this.el = document.createElement('pre');
     this.el.id = 'debug';

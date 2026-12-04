@@ -39,7 +39,7 @@ async function boot(): Promise<void> {
   );
   loading.remove();
   game.start();
-  if (import.meta.env.DEV) {
+  if (__ENABLE_DEBUG__ && import.meta.env.DEV) {
     (window as unknown as { game: Game }).game = game;
   }
 }

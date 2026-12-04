@@ -99,7 +99,8 @@ export class ChunkManager {
     vehicles: VehicleModelSet | null = null,
     buildings: BuildingModelSet | null = null,
   ) {
-    this.debugVisual = debugVisual;
+    const useDebugVisual = __ENABLE_DEBUG__ && debugVisual;
+    this.debugVisual = useDebugVisual;
     this.vehicles = vehicles;
     this.buildings = buildings;
     this.buildingTints = CONFIG.buildings.bgTintPalette.map((hex) => new THREE.Color(hex));
@@ -113,7 +114,9 @@ export class ChunkManager {
 
     const texLoader = new THREE.TextureLoader();
     for (const tpl of ROAD_TEMPLATES) {
-      this.debugFloorMaterials.push(new THREE.MeshLambertMaterial({ map: makeTemplateTexture(tpl, floorAniso) }));
+      if (__ENABLE_DEBUG__) {
+        this.debugFloorMaterials.push(new THREE.MeshLambertMaterial({ map: makeTemplateTexture(tpl, floorAniso) }));
+      }
       const mats: THREE.MeshLambertMaterial[] = [];
       for (const url of tpl.floorTextureUrls) {
         const map = texLoader.load(import.meta.env.BASE_URL + url);
@@ -157,7 +160,7 @@ export class ChunkManager {
     for (let i = 0; i < ROAD_TEMPLATES.length; i++) {
       const variants: THREE.InstancedMesh[] = [];
       for (let v = 0; v < this.texturedFloorMaterials[i].length; v++) {
-        const mat = debugVisual ? this.debugFloorMaterials[i] : this.texturedFloorMaterials[i][v];
+        const mat = useDebugVisual ? this.debugFloorMaterials[i] : this.texturedFloorMaterials[i][v];
         const m = new THREE.InstancedMesh(floorGeo, mat, maxChunks);
         m.count = 0;
         m.frustumCulled = false;
@@ -167,30 +170,30 @@ export class ChunkManager {
       this.floorBatches.push(variants);
     }
 
-    const boxMats = debugVisual ? this.debugMats : this.normalMats;
+    const boxMats = useDebugVisual ? this.debugMats : this.normalMats;
     this.roadBatch = new THREE.InstancedMesh(unitBoxGeo, boxMats.road, maxChunks * 6);
     this.roadBatch.count = 0;
     this.roadBatch.frustumCulled = false;
     this.roadBatch.renderOrder = 1;
-    this.roadBatch.visible = debugVisual;
+    this.roadBatch.visible = useDebugVisual;
     scene.add(this.roadBatch);
 
     this.obstacleBatch = new THREE.InstancedMesh(unitBoxGeo, boxMats.obstacle, maxChunks * 4);
     this.obstacleBatch.count = 0;
     this.obstacleBatch.frustumCulled = false;
     this.obstacleBatch.renderOrder = 2;
-    this.obstacleBatch.visible = debugVisual || vehicles === null;
+    this.obstacleBatch.visible = useDebugVisual || vehicles === null;
     scene.add(this.obstacleBatch);
 
     this.buildingBatch = new THREE.InstancedMesh(unitBoxGeo, boxMats.building, maxChunks * 10);
     this.buildingBatch.count = 0;
     this.buildingBatch.frustumCulled = false;
     this.buildingBatch.renderOrder = 3;
-    this.buildingBatch.visible = debugVisual || buildings === null;
+    this.buildingBatch.visible = useDebugVisual || buildings === null;
     scene.add(this.buildingBatch);
 
     if (buildings) {
-      const showBldgs = !debugVisual;
+      const showBldgs = !useDebugVisual;
       const byKind = {} as Record<BuildingKind, THREE.InstancedMesh>;
       for (const kind of BUILDING_KINDS) {
         const asset = buildings[kind];
@@ -209,7 +212,7 @@ export class ChunkManager {
 
     if (vehicles) {
       const maxVehicles = maxChunks * 4;
-      const showVehicles = !debugVisual;
+      const showVehicles = !useDebugVisual;
       const shadowGeo = new THREE.PlaneGeometry(1, 1);
       shadowGeo.rotateX(-Math.PI / 2);
       const shadowBatch = new THREE.InstancedMesh(shadowGeo, vehicles.shadowMaterial, maxVehicles);
@@ -265,6 +268,7 @@ export class ChunkManager {
 
   /** 即時切換「正常貼圖模式 ↔ ?debug 半透明編號灰模」 */
   setDebugVisual(on: boolean): void {
+    if (!__ENABLE_DEBUG__) return;
     if (this.debugVisual === on) return;
     this.debugVisual = on;
     const boxMats = on ? this.debugMats : this.normalMats;
@@ -292,6 +296,7 @@ export class ChunkManager {
 
   /** ?debug 拉遠鏡頭（Z 鍵）時改為繪製全部 5×5 緩衝區塊；正常遊玩只畫 3×3 範圍內省 ~60% 頂點 */
   setRenderAllChunks(on: boolean): void {
+    if (!__ENABLE_DEBUG__) return;
     if (this.renderAllChunks === on) return;
     this.renderAllChunks = on;
     if (this.active.size > 0) this.rebuildInstances();

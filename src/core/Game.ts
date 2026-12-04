@@ -134,7 +134,7 @@ export class Game {
   private readonly touchLayer: HTMLElement;
   private readonly hud: Hud;
   private readonly titleScreen: TitleScreen;
-  private readonly debug: DebugPanel;
+  private readonly debug: DebugPanel | null;
   private readonly pauseOverlay: HTMLElement;
   private readonly gameOverOverlay: HTMLElement;
   private readonly levelUpModal: LevelUpModal;
@@ -181,7 +181,7 @@ export class Game {
       this.charModels.set('naiwa', buddyBaseModel);
     }
 
-    const isDebug = new URLSearchParams(location.search).has('debug');
+    const isDebug = __ENABLE_DEBUG__ && new URLSearchParams(location.search).has('debug');
     this.rig = new CameraRig(window.innerWidth / window.innerHeight);
     this.chunks = new ChunkManager(this.scene, isDebug, vehicleModels, buildingModels);
     this.player = new Player(this.scene, playerModel, initChar);
@@ -280,8 +280,8 @@ export class Game {
     };
     this.levelUpModal = new LevelUpModal(root);
     this.levelUpModal.onHover = () => this.audio.cardHover();
-    this.debug = new DebugPanel(root);
-    if (this.debug.enabled) this.setupDebug();
+    this.debug = __ENABLE_DEBUG__ ? new DebugPanel(root) : null;
+    if (__ENABLE_DEBUG__ && this.debug?.enabled) this.setupDebug();
 
     this.pauseOverlay = this.createOverlay(
       'pause-overlay',
@@ -404,7 +404,7 @@ export class Game {
     if (this.bloodCounterCd > 0) this.bloodCounterCd = Math.max(0, this.bloodCounterCd - dt);
 
     const wasExhausted = p.exhausted;
-    p.godMode = this.debugInvincible;
+    p.godMode = __ENABLE_DEBUG__ ? this.debugInvincible : false;
     p.update(dt, this.intent, this.chunks);
     if (!wasExhausted && p.exhausted) this.audio.exhausted();
     // 區塊載入屬於遊戲邏輯（會觸發刷怪），放在邏輯步裡，不依賴畫面是否有在畫
@@ -630,7 +630,7 @@ export class Game {
     if (p.hp <= 0) this.gameOver();
     else if (this.progression.pending > 0) this.openLevelUp();
 
-    if (this.debug.enabled) this.debug.addStepTime(performance.now() - t0);
+    if (__ENABLE_DEBUG__ && this.debug?.enabled) this.debug.addStepTime(performance.now() - t0);
   };
 
   /** 子彈打到建築／障礙就消失，並在牆面上冒火花（不會穿牆打到後面的殭屍） */
@@ -1185,7 +1185,7 @@ export class Game {
     this.rig.update(p.viewX, p.viewZ, p.moveX, p.moveZ, p.running, frameDt);
     this.moveStick.setVisual(p.running, p.exhausted);
     this.aimStick.setFiring(this.firingNow && playing);
-    if (this.debugRing) this.debugRing.position.set(p.viewX, 0.04, p.viewZ);
+    if (__ENABLE_DEBUG__ && this.debugRing) this.debugRing.position.set(p.viewX, 0.04, p.viewZ);
 
     this.renderer.render(this.scene, this.rig.camera);
 
@@ -1210,29 +1210,32 @@ export class Game {
       }
     }
     this.hud.updateBossBars(this.bossBarBuf, bossBarN);
-    this.debug.update(frameDt, this.renderer, () => {
-      const c = this.chunks;
-      const en = this.enemies;
-      const s = this.spawner.stats;
-      const fx = this.progression.specials;
-      return (
-        `state ${this.state}  pos ${p.x.toFixed(1)}, ${p.z.toFixed(1)}  hp ${p.hp.toFixed(0)}\n` +
-        `move ${p.running ? 'RUN' : p.moving ? 'walk' : 'idle'}${p.exhausted ? ' (exhausted)' : ''}  energy ${p.energy.toFixed(1)}\n` +
-        `zombies ${en.count}/${en.max}  wander ${en.countByState(WANDER)}  chase ${en.countByState(CHASE)}\n` +
-        `spawn chunk ${s.chunkSpawned} wave ${s.waveSpawned}  next wave ${this.spawner.secondsToWave.toFixed(0)}s\n` +
-        `culled ${s.culled}  despawned ${s.despawned}  full-skip ${s.skippedFull}\n` +
-        `bullets ${this.projectiles.count}  xp ${this.progression.xp.toFixed(1)}/${this.progression.xpToNext()} (×${p.stats.xpMul.toFixed(2)})\n` +
-        `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}  candy ${this.pickups.countOf(CANDY)}  (run ${this.candies})\n` +
-        `chunkMax ${this.diff.chunkMax.toFixed(1)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}  runner ${Math.round(this.diff.runner * 100)}%  tanks ${Math.floor(this.diff.tanks)}  behemoth ${en.countByKind(BEHEMOTH)}\n` +
-        `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  seed ${c.seed.toString(16).padStart(8, '0')}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
-        `gold ${fx.ownedGold.join(',') || '-'}  adrenaline ${fx.timers.adrenaline.toFixed(1)}s  berserk ${fx.timers.berserk.toFixed(1)}s  shot ${this.milkShot.stats.damage.toFixed(1)}dmg / ${this.milkShot.stats.interval.toFixed(3)}s${fx.force ? `  next: ${fx.force}` : ''}\n` +
-        `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [M] map ${c.isDebugVisual ? 'GREYBOX' : 'textured'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [H] +behemoth  [L] level up  [P] pickups  [G]/[R] next gold/red`
-      );
-    });
+    if (__ENABLE_DEBUG__ && this.debug) {
+      this.debug.update(frameDt, this.renderer, () => {
+        const c = this.chunks;
+        const en = this.enemies;
+        const s = this.spawner.stats;
+        const fx = this.progression.specials;
+        return (
+          `state ${this.state}  pos ${p.x.toFixed(1)}, ${p.z.toFixed(1)}  hp ${p.hp.toFixed(0)}\n` +
+          `move ${p.running ? 'RUN' : p.moving ? 'walk' : 'idle'}${p.exhausted ? ' (exhausted)' : ''}  energy ${p.energy.toFixed(1)}\n` +
+          `zombies ${en.count}/${en.max}  wander ${en.countByState(WANDER)}  chase ${en.countByState(CHASE)}\n` +
+          `spawn chunk ${s.chunkSpawned} wave ${s.waveSpawned}  next wave ${this.spawner.secondsToWave.toFixed(0)}s\n` +
+          `culled ${s.culled}  despawned ${s.despawned}  full-skip ${s.skippedFull}\n` +
+          `bullets ${this.projectiles.count}  xp ${this.progression.xp.toFixed(1)}/${this.progression.xpToNext()} (×${p.stats.xpMul.toFixed(2)})\n` +
+          `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}  candy ${this.pickups.countOf(CANDY)}  (run ${this.candies})\n` +
+          `chunkMax ${this.diff.chunkMax.toFixed(1)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}  runner ${Math.round(this.diff.runner * 100)}%  tanks ${Math.floor(this.diff.tanks)}  behemoth ${en.countByKind(BEHEMOTH)}\n` +
+          `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  seed ${c.seed.toString(16).padStart(8, '0')}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
+          `gold ${fx.ownedGold.join(',') || '-'}  adrenaline ${fx.timers.adrenaline.toFixed(1)}s  berserk ${fx.timers.berserk.toFixed(1)}s  shot ${this.milkShot.stats.damage.toFixed(1)}dmg / ${this.milkShot.stats.interval.toFixed(3)}s${fx.force ? `  next: ${fx.force}` : ''}\n` +
+          `[Z] zoom ${this.debugZoom ? 'ON' : 'off'}  [M] map ${c.isDebugVisual ? 'GREYBOX' : 'textured'}  [I] invincible ${this.debugInvincible ? 'ON' : 'off'}  [K] +50 zombies  [H] +behemoth  [L] level up  [P] pickups  [G]/[R] next gold/red`
+        );
+      });
+    }
   };
 
   // ── 除錯工具（?debug） ──
   private setupDebug(): void {
+    if (!__ENABLE_DEBUG__) return;
     this.debugInvincible = true; // 除錯模式預設不扣血
     // 發現範圍：圈內的殭屍會開始追
     const R = CONFIG.enemy.detectRadius;
@@ -1315,6 +1318,7 @@ export class Game {
 
   /** 除錯用：在玩家前方約 11m 空地生出一隻巨石巨屍 */
   debugSpawnBehemoth(): void {
+    if (!__ENABLE_DEBUG__) return;
     const p = this.player;
     const rad = CONFIG.enemy.radius * CONFIG.enemy.kinds[BEHEMOTH].scale + 0.3;
     for (let k = 0; k < 16; k++) {
@@ -1330,6 +1334,7 @@ export class Game {
 
   /** 壓力測試：在奶蛙周圍一圈生出 n 隻追擊中的殭屍 */
   debugSpawnRing(n: number): void {
+    if (!__ENABLE_DEBUG__) return;
     const p = this.player;
     for (let k = 0; k < n; k++) {
       const a = (k / n) * Math.PI * 2 + Math.random() * 0.1;
@@ -1348,6 +1353,7 @@ export class Game {
   }
 
   private setDebugZoom(on: boolean): void {
+    if (!__ENABLE_DEBUG__) return;
     this.debugZoom = on;
     this.rig.setZoom(on ? 4 : 1);
     this.chunks.setRenderAllChunks(on);
