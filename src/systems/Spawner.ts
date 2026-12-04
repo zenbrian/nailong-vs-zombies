@@ -63,12 +63,6 @@ export class Spawner {
     for (const k of Object.keys(this.stats) as (keyof typeof this.stats)[]) this.stats[k] = 0;
   }
 
-  /** 下一波即將來襲的屍潮是否會帶巨石巨屍（供 3 秒前警告文字切換） */
-  nextWaveHasBehemoth(time: number): boolean {
-    const arriveAt = time + Math.max(0, this.waveTimer);
-    return this.behemothQuotaAt(arriveAt) > 0 && this.enemies.countByKind(BEHEMOTH) < Math.min(CONFIG.behemoth.maxAlive, CONFIG.behemoth.hardMax);
-  }
-
   private behemothQuotaAt(timeSec: number): number {
     const bh = CONFIG.behemoth;
     // 保留 0.5 秒寬容度，確保 2:00（120s）第 2 波準時登場

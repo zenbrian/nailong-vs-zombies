@@ -1065,10 +1065,7 @@ export class Game {
 
     this.hud.update(p, this.time, this.kills, this.candies, this.progression.level, this.progression.xpFrac);
     this.hud.updateSpecials(this.progression.specials);
-    this.hud.setWaveWarning(
-      this.state === 'playing' && this.spawner.waveIncoming,
-      this.spawner.nextWaveHasBehemoth(this.time),
-    );
+    this.hud.setWaveWarning(this.state === 'playing' && this.spawner.waveIncoming);
     // 投影視野內巨石巨屍的頭頂精簡像素血條
     let bossBarN = 0;
     if (this.state === 'playing' || this.state === 'paused' || this.state === 'levelup') {

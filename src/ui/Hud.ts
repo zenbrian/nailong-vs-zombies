@@ -50,9 +50,7 @@ export class Hud {
   }
 
   private readonly waveEl: HTMLElement;
-  private readonly waveTextEl: HTMLElement;
   private waveShown = false;
-  private waveBoss = false;
   private readonly bossLayer: HTMLElement;
   private readonly bossBars: { el: HTMLElement; fill: HTMLElement }[] = [];
   private readonly hurtEl: HTMLElement;
@@ -75,16 +73,11 @@ export class Hud {
     el.classList.add('active');
   }
 
-  /** 屍潮警告：畫面邊緣紅光閃爍 + 中上方文字（2:00 起帶巨石巨屍時切換為頭目警示） */
-  setWaveWarning(on: boolean, behemoth = false): void {
+  /** 屍潮警告：畫面邊緣紅光閃爍 + 中上方文字（帶巨石巨屍的波次也統一顯示「屍潮來襲」） */
+  setWaveWarning(on: boolean): void {
     if (on !== this.waveShown) {
       this.waveShown = on;
       this.waveEl.classList.toggle('visible', on);
-    }
-    if (on && behemoth !== this.waveBoss) {
-      this.waveBoss = behemoth;
-      this.waveEl.classList.toggle('boss', behemoth);
-      this.waveTextEl.textContent = behemoth ? '!! 巨石巨屍來襲 !!' : '!! 屍潮來襲 !!';
     }
   }
 
@@ -233,7 +226,6 @@ export class Hud {
     this.hurtEl = root.querySelector<HTMLElement>('#hurt-flash')!;
     this.lowHpEl = root.querySelector<HTMLElement>('#lowhp-vignette')!;
     this.waveEl = root.querySelector<HTMLElement>('#wave-warning')!;
-    this.waveTextEl = root.querySelector<HTMLElement>('#wave-warning .wave-text')!;
     this.bossLayer = root.querySelector<HTMLElement>('#boss-hp-layer')!;
     for (let i = 0; i < CONFIG.behemoth.hardMax; i++) {
       const el = document.createElement('div');
