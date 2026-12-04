@@ -45,6 +45,10 @@ export class TitleScreen {
   private readonly rosterEl: HTMLElement;
   private readonly bgmBtn: HTMLButtonElement;
   private readonly sfxBtn: HTMLButtonElement;
+  private readonly unlockFlashEl: HTMLElement;
+  private readonly unlockBannerEl: HTMLElement;
+  private unlockBannerTimer = 0;
+  private justUnlockedId: string | null = null;
 
   private save: SaveSnapshot;
   private previewId: string;
@@ -52,7 +56,7 @@ export class TitleScreen {
   private visible = false;
 
   onStart: ((char: CharacterDef, diff: DifficultyId) => void) | null = null;
-  onSelectCharacter: ((char: CharacterDef) => void) | null = null;
+  onSelectCharacter: ((char: CharacterDef, unlocked: boolean) => void) | null = null;
   onSelectDifficulty: ((diff: DifficultyId) => void) | null = null;
   onUnlockCharacter: ((char: CharacterDef) => SaveSnapshot | null) | null = null;
   onToggleBgm: (() => void) | null = null;
@@ -99,6 +103,8 @@ export class TitleScreen {
       <div class="ts-bottom">
         <div class="ts-roster"></div>
       </div>
+      <div class="ts-unlock-flash"></div>
+      <div class="ts-unlock-banner"></div>
     `;
     root.appendChild(this.el);
 
@@ -112,6 +118,8 @@ export class TitleScreen {
     this.rosterEl = this.el.querySelector('.ts-roster')!;
     this.bgmBtn = this.el.querySelector('.ts-bgm')!;
     this.sfxBtn = this.el.querySelector('.ts-sfx')!;
+    this.unlockFlashEl = this.el.querySelector('.ts-unlock-flash')!;
+    this.unlockBannerEl = this.el.querySelector('.ts-unlock-banner')!;
 
     this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.bgmBtn.addEventListener('click', () => this.onToggleBgm?.());
@@ -138,9 +146,10 @@ export class TitleScreen {
       if (!id || id === this.previewId) return;
       this.previewId = id;
       const ch = getCharacter(id);
-      if (!ch.comingSoon && this.save.unlockedChars.includes(ch.id)) {
-        this.save = { ...this.save, selectedCharId: ch.id };
-        this.onSelectCharacter?.(ch);
+      if (!ch.comingSoon) {
+        const unlocked = this.save.unlockedChars.includes(ch.id);
+        if (unlocked) this.save = { ...this.save, selectedCharId: ch.id };
+        this.onSelectCharacter?.(ch, unlocked);
       }
       this.render();
     });
@@ -171,6 +180,8 @@ export class TitleScreen {
 
   hide(): void {
     this.visible = false;
+    window.clearTimeout(this.unlockBannerTimer);
+    this.unlockBannerEl.classList.remove('visible');
     this.el.classList.remove('visible');
   }
 
@@ -195,9 +206,38 @@ export class TitleScreen {
     if (updated) {
       this.save = updated;
       this.previewId = ch.id;
-      this.onSelectCharacter?.(ch);
+      this.justUnlockedId = ch.id;
+      this.onSelectCharacter?.(ch, true);
       this.render();
+      this.playUnlockUiFx(ch);
+      this.justUnlockedId = null;
     }
+  }
+
+  /** 角色解鎖瞬間的 UI 演出：柔光閃耀＋右側角色卡翻開彈跳＋上方霓虹慶祝橫幅 */
+  private playUnlockUiFx(ch: CharacterDef): void {
+    this.unlockFlashEl.style.setProperty('--unlock-accent', ch.accent);
+    this.unlockFlashEl.classList.remove('active');
+    void this.unlockFlashEl.offsetWidth;
+    this.unlockFlashEl.classList.add('active');
+
+    this.cardEl.style.setProperty('--unlock-accent', ch.accent);
+    this.cardEl.classList.remove('just-unlocked');
+    void this.cardEl.offsetWidth;
+    this.cardEl.classList.add('just-unlocked');
+
+    window.clearTimeout(this.unlockBannerTimer);
+    this.unlockBannerEl.style.setProperty('--unlock-accent', ch.accent);
+    this.unlockBannerEl.innerHTML =
+      `<div class="tub-kicker">★ CHARACTER UNLOCKED ★</div>` +
+      `<div class="tub-name">${ch.name}</div>` +
+      `<div class="tub-sub">${ch.tag} · ${ch.weaponLabel}</div>`;
+    this.unlockBannerEl.classList.remove('visible');
+    void this.unlockBannerEl.offsetWidth;
+    this.unlockBannerEl.classList.add('visible');
+    this.unlockBannerTimer = window.setTimeout(() => {
+      this.unlockBannerEl.classList.remove('visible');
+    }, 2600);
   }
 
   private render(): void {
@@ -227,20 +267,27 @@ export class TitleScreen {
     const ch = getCharacter(this.previewId);
     const unlocked = !ch.comingSoon && this.save.unlockedChars.includes(ch.id);
 
-    if (ch.comingSoon) {
+    if (ch.comingSoon || !unlocked) {
       this.cardEl.innerHTML = `
         <div class="ts-ch-head">
           <span class="ts-ch-name muted">???</span>
-          <span class="ts-ch-tag soon">敬請期待</span>
+          <span class="ts-ch-tag soon">${ch.comingSoon ? '敬請期待' : '未解鎖'}</span>
         </div>
         <div class="ts-soon-body">
           ${ICON_LOCK}
-          <p>${ch.desc}</p>
+          <p>${ch.comingSoon ? ch.desc : '收集奶糖解鎖神秘角色'}</p>
         </div>
       `;
-      this.actionBtn.disabled = true;
-      this.actionBtn.className = 'ts-action px-btn disabled';
-      this.actionBtn.innerHTML = `${ICON_LOCK}<span>敬請期待</span>`;
+      if (ch.comingSoon) {
+        this.actionBtn.disabled = true;
+        this.actionBtn.className = 'ts-action px-btn disabled';
+        this.actionBtn.innerHTML = `${ICON_LOCK}<span>敬請期待</span>`;
+      } else {
+        const canBuy = this.save.candyBank >= ch.unlockCost;
+        this.actionBtn.disabled = !canBuy;
+        this.actionBtn.className = `ts-action px-btn unlock${canBuy ? '' : ' disabled'}`;
+        this.actionBtn.innerHTML = `${ICON_CANDY}<span>${ch.unlockCost} 解鎖</span>`;
+      }
     } else {
       this.cardEl.innerHTML = `
         <div class="ts-ch-head">
@@ -254,16 +301,9 @@ export class TitleScreen {
         <div class="ts-weapon">武器：<b>${ch.weaponLabel}</b></div>
         <div class="ts-desc">${ch.desc}</div>
       `;
-      if (unlocked) {
-        this.actionBtn.disabled = false;
-        this.actionBtn.className = 'ts-action px-btn';
-        this.actionBtn.textContent = '▶ 開始遊戲';
-      } else {
-        const canBuy = this.save.candyBank >= ch.unlockCost;
-        this.actionBtn.disabled = !canBuy;
-        this.actionBtn.className = `ts-action px-btn unlock${canBuy ? '' : ' disabled'}`;
-        this.actionBtn.innerHTML = `${ICON_CANDY}<span>${ch.unlockCost} 解鎖</span>`;
-      }
+      this.actionBtn.disabled = false;
+      this.actionBtn.className = 'ts-action px-btn';
+      this.actionBtn.textContent = '▶ 開始遊戲';
     }
 
     this.rosterEl.innerHTML = CHARACTERS.map((c) => {
@@ -273,6 +313,7 @@ export class TitleScreen {
         'ts-slot',
         'px-box',
         isSelected ? 'selected' : '',
+        c.id === this.justUnlockedId ? 'just-unlocked' : '',
         c.comingSoon ? 'soon' : isUnlocked ? 'unlocked' : 'locked',
       ]
         .filter(Boolean)
@@ -280,8 +321,10 @@ export class TitleScreen {
       if (c.comingSoon) {
         return `<button type="button" class="${cls}" data-id="${c.id}">${ICON_LOCK}<span>敬請期待</span></button>`;
       }
+      const label = isUnlocked ? c.name : '???';
       const badge = isUnlocked ? '<em class="ready">READY</em>' : `<em class="cost">${c.unlockCost}🍬</em>`;
-      return `<button type="button" class="${cls}" data-id="${c.id}" style="--ch-accent:${c.accent}"><b>${c.name}</b>${badge}</button>`;
+      const accent = isUnlocked ? c.accent : '#8b74b8';
+      return `<button type="button" class="${cls}" data-id="${c.id}" style="--ch-accent:${accent}"><b>${label}</b>${badge}</button>`;
     }).join('');
   }
 }

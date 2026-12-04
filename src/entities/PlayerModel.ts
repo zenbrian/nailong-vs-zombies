@@ -15,6 +15,8 @@ export const REQUIRED_BONES = [
 export interface PlayerModel {
   root: THREE.Group;
   bones: Map<string, THREE.Bone>;
+  /** 切換未解鎖角色用的黑色剪影模式（隱藏貼圖與細節、僅留剪影與微亮輪廓） */
+  setSilhouette(on: boolean): void;
 }
 
 /**
@@ -56,12 +58,14 @@ export async function loadPlayerModel(
 
   // 卡通材質（若模型附帶法線貼圖也保留，讓西格瑪奶蛙等高細節肌肉與下巴輪廓在卡通光影下依然立體）
   const oldMat = mesh.material as THREE.MeshStandardMaterial;
-  mesh.material = new THREE.MeshToonMaterial({
+  const toonMat = new THREE.MeshToonMaterial({
     map: oldMat.map,
     normalMap: oldMat.normalMap,
     normalScale: oldMat.normalMap ? new THREE.Vector2(0.6, 0.6) : undefined,
     gradientMap: toonGradient(),
   });
+  const silhouetteMat = new THREE.MeshBasicMaterial({ color: 0x07030e });
+  mesh.material = toonMat;
   oldMat.dispose();
   mesh.frustumCulled = false; // 動作時外框會變，避免邊緣被誤剔除
 
@@ -100,12 +104,17 @@ export async function loadPlayerModel(
     if (missing.length) console.warn(`角色模型 (${modelUrl}) 缺少骨頭，對應部位不會動：`, missing.join(', '));
   }
 
+  const setSilhouette = (on: boolean): void => {
+    mesh.material = on ? silhouetteMat : toonMat;
+    outlineMat.color.setHex(on ? 0x7b54ba : CONFIG.pickup.outlineColor);
+  };
+
   // 縮放到遊戲尺寸，腳底對齊 y=0
   const root = new THREE.Group();
   scene.position.y = -bb.min.y;
   root.add(scene);
   root.scale.setScalar(scale);
-  return { root, bones };
+  return { root, bones, setSilhouette };
 }
 
 /**
@@ -144,5 +153,5 @@ vec3 pinkHue(vec3 c) {
     mat.customProgramCacheKey = () => 'pink-naiwa';
     mesh.material = mat;
   });
-  return { root, bones };
+  return { root, bones, setSilhouette: () => {} };
 }

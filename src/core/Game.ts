@@ -260,14 +260,21 @@ export class Game {
     };
     this.titleScreen.onToggleSfx = this.hud.onToggleSfx;
     this.titleScreen.onToggleBgm = this.hud.onToggleBgm;
-    this.titleScreen.onSelectCharacter = (ch) => void this.applyCharacter(ch);
+    this.titleScreen.onSelectCharacter = (ch, unlocked) => void this.applyCharacter(ch, unlocked);
     this.titleScreen.onSelectDifficulty = (diff) => {
       this.difficultyId = diff;
       saveSelectedDifficulty(diff);
     };
     this.titleScreen.onUnlockCharacter = (ch) => {
       const updated = unlockCharacterWithCandy(ch.id, ch.unlockCost);
-      if (updated) this.audio.cardPick('gold');
+      if (updated) {
+        const accentHex = Number.parseInt(ch.accent.replace('#', ''), 16) || 0xffd23f;
+        this.audio.cardPick('gold');
+        this.audio.shockwave();
+        this.rig.addTrauma(0.32);
+        this.player.playUnlockPop();
+        this.particles.characterUnlock(this.player.x, this.player.z, accentHex);
+      }
       return updated;
     };
     this.titleScreen.onStart = (ch, diff) => this.startRun(ch, diff);
@@ -962,10 +969,11 @@ export class Game {
     this.gameOverOverlay.classList.add('visible');
   }
 
-  /** 切換主畫面預覽的角色並動態載入快取模型 */
-  private async applyCharacter(ch: CharacterDef): Promise<void> {
+  /** 切換主畫面預覽的角色並動態載入快取模型（未解鎖時顯示黑色剪影且不覆寫存檔） */
+  private async applyCharacter(ch: CharacterDef, unlocked = true): Promise<void> {
     this.player.character = ch;
-    saveSelectedCharacter(ch.id);
+    this.player.setSilhouette(!unlocked);
+    if (unlocked) saveSelectedCharacter(ch.id);
     if (!ch.modelUrl) return;
     let model = this.charModels.get(ch.id);
     if (model === undefined) {
@@ -974,6 +982,7 @@ export class Game {
     }
     if (this.player.character.id === ch.id) {
       this.player.setModel(model);
+      this.player.setSilhouette(!unlocked);
       if (this.state === 'menu') this.player.setShowcasePose();
     }
   }
@@ -985,6 +994,8 @@ export class Game {
       this.player.character = ch;
       saveSelectedCharacter(ch.id);
     }
+    this.player.setSilhouette(false);
+    this.player.clearUnlockPop();
     if (diff) {
       this.difficultyId = diff;
       saveSelectedDifficulty(diff);
@@ -1181,7 +1192,7 @@ export class Game {
       this.lowHpBeatStep = 0;
     }
     this.hud.setAdrenaline(adrenaline && this.state === 'playing', p.running);
-    this.particles.update(dt);
+    this.particles.update(playing || inMenu ? frameDt : 0);
     this.rig.update(p.viewX, p.viewZ, p.moveX, p.moveZ, p.running, frameDt);
     this.moveStick.setVisual(p.running, p.exhausted);
     this.aimStick.setFiring(this.firingNow && playing);
