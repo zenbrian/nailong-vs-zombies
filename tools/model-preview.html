@@ -23,9 +23,11 @@
       import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
       import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
       import { CONFIG } from '/src/config.ts';
+      import { toonGradient } from '/src/world/toon.ts';
 
       const params = new URLSearchParams(location.search);
       const file = params.get('file') || '/3d_models/naiwa.glb';
+      const useToon = params.get('toon') === '1';
 
       const renderer = new THREE.WebGLRenderer({ antialias: true });
       renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -54,6 +56,15 @@
         if (o.isMesh) {
           if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
           tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+          if (useToon && o.material) {
+            const oldMat = o.material;
+            o.material = new THREE.MeshToonMaterial({
+              map: oldMat.map,
+              normalMap: oldMat.normalMap,
+              normalScale: oldMat.normalMap ? new THREE.Vector2(0.6, 0.6) : undefined,
+              gradientMap: toonGradient(),
+            });
+          }
         }
       });
       const box = new THREE.Box3().setFromObject(root);
