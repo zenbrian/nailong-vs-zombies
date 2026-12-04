@@ -53,10 +53,14 @@ mp-worker/
 - Route：`playnaiwa.com/mp/*`
 - Worker：`naiwa-mp`
 
-### 費用
+### 費用與省額度設計
 
-- Worker 跟 Durable Object 都在**免費方案**的額度內（免費方案只能用 SQLite 版 Durable Object，設定裡已經是）。
+- Worker 跟 Durable Object 都在**免費方案**的額度內（免費方案只能用 SQLite 版 Durable Object，設定裡已經是），完全不用綁卡。
 - 超過每日免費額度只會暫時開不了房，不會產生帳單。
+- 省額度設計：
+  - 房間存在 SQLite 並對 `(grp, hidden, started)` 建複合索引，列房間只掃描同一 Wi-Fi 的未開局房間，不掃描全球所有房間。
+  - 房主連線保活用純文字 `ping`／`pong` 交由 Cloudflare `setWebSocketAutoResponse` 在邊緣回覆（不喚醒 DO、不寫資料庫）；房間欄位真的有變才寫入 SQLite。
+  - 瀏覽房間列表在背景分頁自動暫停、閒置 1 分鐘降頻至 10 秒、5 分鐘後暫停（互動或切回分頁自動恢復）。
 - 每條連線有簡單的頻率限制（10 秒最多 200 則訊息、每則最多 16 KB）。
 
 ## 連不上的時候

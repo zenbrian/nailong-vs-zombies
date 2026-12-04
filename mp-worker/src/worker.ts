@@ -8,16 +8,21 @@
 import { Hub, groupOf, type ConnInfo, type HubEnv, type StoredRoom } from './hub';
 
 // ── 最小限度的 Workers 型別（不另外裝 @cloudflare/workers-types） ──
+interface SqlStorageCursor<T> {
+  toArray(): T[];
+}
+interface SqlStorage {
+  exec<T = Record<string, unknown>>(query: string, ...bindings: unknown[]): SqlStorageCursor<T>;
+}
 interface DurableObjectStorage {
-  get<T>(key: string): Promise<T | undefined>;
-  put<T>(key: string, value: T): Promise<void>;
-  delete(key: string): Promise<boolean>;
-  list<T>(opts: { prefix: string }): Promise<Map<string, T>>;
+  sql: SqlStorage;
 }
 interface DurableObjectState {
   storage: DurableObjectStorage;
+  blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
   acceptWebSocket(ws: WebSocket, tags?: string[]): void;
   getWebSockets(tag?: string): WebSocket[];
+  setWebSocketAutoResponse(pair: WebSocketRequestResponsePair): void;
 }
 interface DurableObjectId {
   readonly __id: unique symbol;
@@ -33,10 +38,54 @@ interface CfWebSocket extends WebSocket {
   serializeAttachment(v: unknown): void;
   deserializeAttachment(): unknown;
 }
+interface WebSocketRequestResponsePair {
+  readonly request: string;
+  readonly response: string;
+}
+declare const WebSocketRequestResponsePair: {
+  new (request: string, response: string): WebSocketRequestResponsePair;
+};
 declare const WebSocketPair: { new (): { 0: WebSocket; 1: WebSocket } };
 
 interface Env {
   HUB: DurableObjectNamespace;
+}
+
+interface RoomRow {
+  code: string;
+  name: string;
+  diff: string;
+  count: number;
+  max: number;
+  started: number;
+  host: string;
+  grp: string;
+  hidden: number;
+  members: string;
+  ts: number;
+}
+
+function rowToRoom(r: RoomRow): StoredRoom {
+  let members: string[] = [];
+  try {
+    const parsed = JSON.parse(r.members) as unknown;
+    if (Array.isArray(parsed)) members = parsed.filter((x): x is string => typeof x === 'string');
+  } catch {
+    // ignore malformed
+  }
+  return {
+    code: r.code,
+    name: r.name,
+    diff: r.diff,
+    count: r.count,
+    max: r.max,
+    started: r.started !== 0,
+    host: r.host,
+    group: r.grp,
+    hidden: r.hidden !== 0,
+    members,
+    ts: r.ts,
+  };
 }
 
 export default {
@@ -56,14 +105,68 @@ export class HubObject {
   private readonly hub: Hub;
 
   constructor(private readonly state: DurableObjectState) {
-    const st = state.storage;
+    const sql = state.storage.sql;
+    // ping/pong 由邊緣自動回覆，不喚醒 Durable Object、不耗時、不寫資料庫
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    void state.blockConcurrencyWhile(async () => {
+      sql.exec(
+        `CREATE TABLE IF NOT EXISTS rooms (
+          code TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          diff TEXT NOT NULL,
+          count INTEGER NOT NULL,
+          max INTEGER NOT NULL,
+          started INTEGER NOT NULL,
+          host TEXT NOT NULL,
+          grp TEXT NOT NULL,
+          hidden INTEGER NOT NULL,
+          members TEXT NOT NULL,
+          ts INTEGER NOT NULL
+        )`,
+      );
+      sql.exec('CREATE INDEX IF NOT EXISTS idx_rooms_open ON rooms (grp, hidden, started)');
+    });
+
     const env: HubEnv = {
-      getRoom: (code) => st.get<StoredRoom>('room:' + code),
-      putRoom: (room) => st.put('room:' + room.code, room),
-      deleteRoom: async (code) => {
-        await st.delete('room:' + code);
+      getRoom: async (code) => {
+        const rows = sql
+          .exec<RoomRow>(
+            'SELECT code, name, diff, count, max, started, host, grp, hidden, members, ts FROM rooms WHERE code = ?',
+            code,
+          )
+          .toArray();
+        return rows.length > 0 ? rowToRoom(rows[0]) : undefined;
       },
-      listRooms: async () => [...(await st.list<StoredRoom>({ prefix: 'room:' })).values()],
+      putRoom: async (room) => {
+        sql.exec(
+          `INSERT OR REPLACE INTO rooms
+            (code, name, diff, count, max, started, host, grp, hidden, members, ts)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          room.code,
+          room.name,
+          room.diff,
+          room.count,
+          room.max,
+          room.started ? 1 : 0,
+          room.host,
+          room.group,
+          room.hidden ? 1 : 0,
+          JSON.stringify(room.members),
+          room.ts,
+        );
+      },
+      deleteRoom: async (code) => {
+        sql.exec('DELETE FROM rooms WHERE code = ?', code);
+      },
+      listOpenRooms: async (group) =>
+        sql
+          .exec<RoomRow>(
+            'SELECT code, name, diff, count, max, started, host, grp, hidden, members, ts FROM rooms WHERE grp = ? AND hidden = 0 AND started = 0',
+            group,
+          )
+          .toArray()
+          .map(rowToRoom),
+      isConnected: (id) => this.state.getWebSockets(id).length > 0,
       send: (id, msg) => {
         for (const ws of this.state.getWebSockets(id)) {
           try {
@@ -94,6 +197,10 @@ export class HubObject {
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (typeof message !== 'string') return;
+    if (message === 'ping') {
+      ws.send('pong');
+      return;
+    }
     const conn = (ws as CfWebSocket).deserializeAttachment() as ConnInfo;
     await this.hub.onMessage(conn, message);
     (ws as CfWebSocket).serializeAttachment(conn);

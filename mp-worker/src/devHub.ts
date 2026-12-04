@@ -17,7 +17,11 @@ export function attachDevHub(server: HttpServer): void {
     deleteRoom: async (code) => {
       rooms.delete(code);
     },
-    listRooms: async () => [...rooms.values()],
+    listOpenRooms: async (group) => [...rooms.values()].filter((r) => r.group === group && !r.hidden && !r.started),
+    isConnected: (id) => {
+      const ws = sockets.get(id);
+      return ws !== undefined && ws.readyState === ws.OPEN;
+    },
     send: (id, msg) => {
       const ws = sockets.get(id);
       if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
@@ -38,6 +42,10 @@ export function attachDevHub(server: HttpServer): void {
       let chain = Promise.resolve();
       ws.on('message', (data) => {
         const text = data.toString();
+        if (text === 'ping') {
+          if (ws.readyState === ws.OPEN) ws.send('pong');
+          return;
+        }
         chain = chain.then(() => hub.onMessage(conn, text)).catch(() => {});
       });
       ws.on('close', () => {

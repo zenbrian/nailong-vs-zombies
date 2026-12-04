@@ -9,7 +9,7 @@
  * 訊息都是 JSON：
  *   → { t: 'list' }                                   ← { t: 'rooms', rooms: RoomInfo[] }
  *   → { t: 'host', name, diff, hidden }               ← { t: 'hosted', code, id }
- *   → { t: 'update', name?, diff?, count?, started?, hidden? }（房主心跳，也會更新房間資訊）
+ *   → { t: 'update', name?, diff?, count?, started?, hidden? }（房間資訊有變才更新；保活改走純文字 ping/pong）
  *   → { t: 'join', code }                             ← { t: 'joined', code, id, host } 或 { t: 'error', code: 'no-room' | 'full' | 'started' }
  *   → { t: 'signal', to, data }                       → 對方收到 { t: 'signal', from, data }
  *   ← { t: 'peer-join', id } / { t: 'peer-leave', id }（給房主）
@@ -47,12 +47,15 @@ export interface ConnInfo {
   windowCount?: number;
 }
 
-/** 執行環境要提供的功能（Durable Object 用 storage＋getWebSockets；開發伺服器用 Map） */
+/** 執行環境要提供的功能（Durable Object 用 SQLite＋getWebSockets；開發伺服器用 Map） */
 export interface HubEnv {
   getRoom(code: string): Promise<StoredRoom | undefined>;
   putRoom(room: StoredRoom): Promise<void>;
   deleteRoom(code: string): Promise<void>;
-  listRooms(): Promise<StoredRoom[]>;
+  /** 只查同一分組、未隱藏、未開局的房間（DO 端走 SQLite 索引，避免掃描全球所有房間） */
+  listOpenRooms(group: string): Promise<StoredRoom[]>;
+  /** 該連線目前是否仍在線上（用來辨識異常斷線殘留的房間，不必靠定時寫 DB 保活） */
+  isConnected(connId: string): boolean;
   send(connId: string, msg: unknown): void;
   /** 連線狀態有變時存起來（Durable Object 休眠後才找得回來） */
   saveConn(conn: ConnInfo): void;
@@ -60,7 +63,7 @@ export interface HubEnv {
 }
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 去掉 I、O、0、1
-const ROOM_TTL_MS = 60_000;
+const ROOM_MAX_AGE_MS = 12 * 3600_000; // 安全上限：超過 12 小時的異常殘留房間視為失效
 const MAX_PLAYERS = 4;
 const RATE_WINDOW_MS = 10_000;
 const RATE_MAX = 200;
@@ -113,9 +116,15 @@ export class Hub {
     }
     switch (msg.t) {
       case 'list': {
-        const rooms = (await this.env.listRooms())
-          .filter((r) => r.group === conn.group && !r.hidden && !r.started && now - r.ts < ROOM_TTL_MS)
-          .map(info);
+        const candidates = await this.env.listOpenRooms(conn.group);
+        const rooms: RoomInfo[] = [];
+        for (const r of candidates) {
+          if (!this.env.isConnected(r.host) || now - r.ts > ROOM_MAX_AGE_MS) {
+            await this.env.deleteRoom(r.code);
+            continue;
+          }
+          if (!r.hidden && !r.started) rooms.push(info(r));
+        }
         this.env.send(conn.id, { t: 'rooms', rooms });
         break;
       }
@@ -147,19 +156,48 @@ export class Hub {
         if (!conn.room || !conn.host) return;
         const room = await this.env.getRoom(conn.room);
         if (!room || room.host !== conn.id) return;
-        if (typeof msg.name === 'string') room.name = cleanName(msg.name);
-        if (typeof msg.diff === 'string') room.diff = msg.diff.slice(0, 12);
-        if (typeof msg.count === 'number') room.count = Math.max(1, Math.min(MAX_PLAYERS, Math.floor(msg.count)));
-        if (typeof msg.started === 'boolean') room.started = msg.started;
-        if (typeof msg.hidden === 'boolean') room.hidden = msg.hidden;
-        room.ts = now;
-        await this.env.putRoom(room);
+        let changed = false;
+        if (typeof msg.name === 'string') {
+          const next = cleanName(msg.name);
+          if (next !== room.name) {
+            room.name = next;
+            changed = true;
+          }
+        }
+        if (typeof msg.diff === 'string') {
+          const next = msg.diff.slice(0, 12);
+          if (next !== room.diff) {
+            room.diff = next;
+            changed = true;
+          }
+        }
+        if (typeof msg.count === 'number') {
+          const next = Math.max(1, Math.min(MAX_PLAYERS, Math.floor(msg.count)));
+          if (next !== room.count) {
+            room.count = next;
+            changed = true;
+          }
+        }
+        if (typeof msg.started === 'boolean' && msg.started !== room.started) {
+          room.started = msg.started;
+          changed = true;
+        }
+        if (typeof msg.hidden === 'boolean' && msg.hidden !== room.hidden) {
+          room.hidden = msg.hidden;
+          changed = true;
+        }
+        // 欄位沒變動就不寫入資料庫，省下 SQLite Rows Written 額度
+        if (changed) {
+          room.ts = now;
+          await this.env.putRoom(room);
+        }
         break;
       }
       case 'join': {
         const code = typeof msg.code === 'string' ? msg.code.toUpperCase().trim() : '';
         const room = await this.env.getRoom(code);
-        if (!room || now - room.ts > ROOM_TTL_MS) {
+        if (!room || !this.env.isConnected(room.host) || now - room.ts > ROOM_MAX_AGE_MS) {
+          if (room) await this.env.deleteRoom(room.code);
           this.env.send(conn.id, { t: 'error', code: 'no-room' });
           return;
         }

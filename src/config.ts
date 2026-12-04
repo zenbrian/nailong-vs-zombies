@@ -741,6 +741,6 @@ export const CONFIG = {
     interestRadius: 48, // 只送玩家周圍這個距離內的殭屍
     reconnectGrace: 30, // 斷線幾秒內回來保留位置
     connectTimeout: 8, // 直連幾秒沒成功就顯示換 Wi-Fi 提示
-    stunUrls: ['stun:stun.cloudflare.com:3478'],
+    stunUrls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'],
   },
 } as const;

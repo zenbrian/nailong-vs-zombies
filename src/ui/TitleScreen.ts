@@ -99,7 +99,10 @@ export class TitleScreen {
           <div class="ts-card px-box"></div>
           <div class="ts-diff px-box" role="radiogroup" aria-label="難度選擇"></div>
           <button type="button" class="ts-action px-btn">▶ 開始遊戲</button>
-          <button type="button" class="ts-mp px-btn secondary">👥 多人遊戲</button>
+          <button type="button" class="ts-mp px-btn secondary">
+            <span class="ts-mp-beta">⚠ BETA</span>
+            <span>👥 多人遊戲</span>
+          </button>
         </div>
       </div>
 

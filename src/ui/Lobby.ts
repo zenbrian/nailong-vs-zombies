@@ -2,6 +2,7 @@ import { CONFIG } from '../config';
 import { CHARACTERS, getCharacter, type CharacterDef } from '../systems/Characters';
 import { DIFFICULTY_IDS, getDifficultyMode, isDifficultyId, type DifficultyId } from '../systems/Difficulty';
 import type { SaveSnapshot } from '../systems/SaveData';
+import { ICON_LOCK } from './pixelIcons';
 import {
   Session,
   cleanPlayerName,
@@ -35,6 +36,7 @@ export class Lobby {
   private browseSig: Signaling | null = null;
   private rooms: RoomInfo[] = [];
   private listTimer = 0;
+  private browseCleanup: (() => void) | null = null;
   private message = '';
   private busyText = '';
   private name = loadMpName();
@@ -113,8 +115,25 @@ export class Lobby {
     this.stopBrowse();
     this.browseSig = new Signaling();
     const sig = this.browseSig;
+    let browseSince = performance.now();
+    let inFlight = false;
+
+    const schedule = (): void => {
+      window.clearTimeout(this.listTimer);
+      this.listTimer = 0;
+      if (this.browseSig !== sig || this.view !== 'browse' || document.hidden) return;
+      const elapsed = performance.now() - browseSince;
+      // 前 1 分鐘每 3 秒更新，1~5 分鐘降為 10 秒，超過 5 分鐘暫停輪詢（切回分頁或互動時恢復）
+      if (elapsed >= 300_000) return;
+      const delay = elapsed < 60_000 ? 3000 : 10_000;
+      this.listTimer = window.setTimeout(refresh, delay);
+    };
+
     const refresh = (): void => {
-      if (this.browseSig !== sig || this.view !== 'browse') return;
+      window.clearTimeout(this.listTimer);
+      this.listTimer = 0;
+      if (inFlight || this.browseSig !== sig || this.view !== 'browse' || document.hidden) return;
+      inFlight = true;
       Session.listRooms(sig)
         .then((rooms) => {
           if (this.browseSig !== sig) return;
@@ -132,14 +151,46 @@ export class Lobby {
           if (this.browseSig !== sig) return;
           this.message = '連不上多人伺服器，請確認網路後再試';
           if (this.view === 'browse') this.render();
+        })
+        .finally(() => {
+          inFlight = false;
+          schedule();
         });
     };
+
+    const onVisibility = (): void => {
+      if (this.browseSig !== sig || this.view !== 'browse') return;
+      if (document.hidden) {
+        window.clearTimeout(this.listTimer);
+        this.listTimer = 0;
+      } else {
+        browseSince = performance.now();
+        refresh();
+      }
+    };
+    const onInteract = (): void => {
+      if (this.browseSig !== sig || this.view !== 'browse' || document.hidden) return;
+      const paused = this.listTimer === 0 && !inFlight;
+      browseSince = performance.now();
+      if (paused) refresh();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onInteract);
+    this.el.addEventListener('pointerdown', onInteract);
+    this.browseCleanup = () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onInteract);
+      this.el.removeEventListener('pointerdown', onInteract);
+    };
+
     refresh();
-    this.listTimer = window.setInterval(refresh, 3000);
   }
 
   private stopBrowse(): void {
-    window.clearInterval(this.listTimer);
+    window.clearTimeout(this.listTimer);
+    this.listTimer = 0;
+    this.browseCleanup?.();
+    this.browseCleanup = null;
     this.browseSig?.close();
     this.browseSig = null;
   }
@@ -187,9 +238,8 @@ export class Lobby {
         this.session?.setMine({ color: id });
         return;
       }
-      case 'char-prev':
-      case 'char-next':
-        this.cycleChar(act === 'char-next' ? 1 : -1);
+      case 'char':
+        this.pickChar(t.dataset.id!);
         return;
       case 'ready': {
         const me = this.me();
@@ -234,15 +284,10 @@ export class Lobby {
     this.render();
   }
 
-  private unlockedChars(): CharacterDef[] {
-    return CHARACTERS.filter((c) => !c.comingSoon && this.save.unlockedChars.includes(c.id));
-  }
-
-  private cycleChar(dir: number): void {
-    const list = this.unlockedChars();
-    if (list.length === 0) return;
-    const i = Math.max(0, list.findIndex((c) => c.id === this.charId));
-    const ch = list[(i + dir + list.length) % list.length];
+  /** 左下角角色列點選：只能選已解鎖的（解鎖要回主畫面用奶糖買） */
+  private pickChar(id: string): void {
+    const ch = getCharacter(id);
+    if (ch.comingSoon || !this.save.unlockedChars.includes(ch.id) || ch.id === this.charId) return;
     this.charId = ch.id;
     this.session?.setMine({ char: ch.id });
     this.onCharacter?.(ch);
@@ -348,16 +393,49 @@ export class Lobby {
     else if (this.view === 'browse') body = this.renderBrowse();
     else if (this.view === 'room') body = this.renderRoom();
     else body = `<div class="mp-busy px-box"><div class="blink-slow">${esc(this.busyText)}</div></div>`;
-    this.el.innerHTML = `<div class="mp-panel">${body}${msg}</div>`;
+    const roster = this.view === 'room' || this.view === 'browse' ? this.renderRoster() : '';
+    this.el.innerHTML = `<div class="mp-panel">${body}${msg}</div>${roster}`;
     if (this.view === 'name') {
       const input = this.el.querySelector<HTMLInputElement>('.mp-name-input');
       input?.focus();
     }
   }
 
+  /** 跟主畫面一樣的左下角角色列（未解鎖的不能選） */
+  private renderRoster(): string {
+    const slots = CHARACTERS.map((c) => {
+      const isSelected = c.id === this.charId;
+      const isUnlocked = !c.comingSoon && this.save.unlockedChars.includes(c.id);
+      const cls = ['ts-slot', 'px-box', isSelected ? 'selected' : '', c.comingSoon ? 'soon' : isUnlocked ? 'unlocked' : 'locked']
+        .filter(Boolean)
+        .join(' ');
+      if (c.comingSoon) {
+        return `<button type="button" class="${cls}" disabled>${ICON_LOCK}<span>敬請期待</span></button>`;
+      }
+      const label = isUnlocked ? c.name : '???';
+      const badge = isUnlocked ? '<em class="ready">READY</em>' : `<em class="cost">${c.unlockCost}🍬</em>`;
+      const accent = isUnlocked ? c.accent : '#8b74b8';
+      return (
+        `<button type="button" class="${cls}" data-act="char" data-id="${c.id}" style="--ch-accent:${accent}"` +
+        `${isUnlocked ? '' : ' disabled title="回主畫面用奶糖解鎖"'}><b>${esc(label)}</b>${badge}</button>`
+      );
+    }).join('');
+    return `<div class="mp-roster ts-roster">${slots}</div>`;
+  }
+
+  private renderBetaBanner(): string {
+    return (
+      `<div class="mp-beta-warn" role="note">` +
+      `<div class="mp-beta-title">⚠ BETA 測試版警告 ⚠</div>` +
+      `<div class="mp-beta-desc">多人模式仍在測試中，可能發生斷線、不同步或部分網路連不上的情況</div>` +
+      `</div>`
+    );
+  }
+
   private renderName(): string {
     return (
       `<div class="mp-head"><div class="px-title">多人遊戲</div></div>` +
+      this.renderBetaBanner() +
       `<div class="mp-box px-box">` +
       `<label class="mp-label">你的名字（${CONFIG.multiplayer.nameMaxLen} 個字以內，隊友看得到）</label>` +
       `<input class="mp-name-input" maxlength="${CONFIG.multiplayer.nameMaxLen * 2}" value="${esc(this.name)}" placeholder="輸入名字" autocomplete="off" />` +
@@ -392,13 +470,14 @@ export class Lobby {
     return (
       `<div class="mp-head"><div class="px-title">多人遊戲</div>` +
       `<button type="button" class="mp-name-chip px-box" data-act="edit-name" title="改名字">👤 ${esc(this.name)} ✎</button></div>` +
+      this.renderBetaBanner() +
       `<div class="mp-sub">同一個 Wi-Fi 的房間會自動出現（最多 4 人合作）</div>` +
       `<div class="mp-list">${list}</div>` +
       `<div class="mp-row mp-join-row">` +
       `<input class="mp-code-input" maxlength="4" placeholder="房號" autocomplete="off" />` +
       `<button type="button" class="px-btn secondary" data-act="join-code">用房號加入</button>` +
       `</div>` +
-      `<div class="mp-row">` +
+      `<div class="mp-row mp-actions">` +
       `<button type="button" class="px-btn secondary" data-act="back">返回</button>` +
       `<button type="button" class="px-btn" data-act="create">＋ 建立房間</button>` +
       `</div>`
@@ -435,10 +514,9 @@ export class Lobby {
       .map(
         (c) =>
           `<button type="button" class="mp-color${me?.color === c.id ? ' active' : ''}" data-act="color" data-color="${c.id}" ` +
-          `style="--pc:${c.hex}" title="${c.name}"${taken.has(c.id) ? ' disabled' : ''}>${c.name}</button>`,
+          `style="--pc:${c.hex}" title="${c.name}" aria-label="${c.name}"${taken.has(c.id) ? ' disabled' : ''}></button>`,
       )
       .join('');
-    const ch = getCharacter(this.charId);
     const diffBtns = DIFFICULTY_IDS.map((id) => {
       const m = getDifficultyMode(id);
       return `<button type="button" class="mp-diff${lobby.diff === id ? ' active' : ''}" data-act="diff" data-diff="${id}" style="--dc:${m.color}"${isHost ? '' : ' disabled'}>${m.label}</button>`;
@@ -463,15 +541,11 @@ export class Lobby {
       `<div class="mp-slots">${slots.join('')}</div>` +
       `<div class="mp-side px-box">` +
       `<div class="mp-label">顏色</div><div class="mp-palette">${palette}</div>` +
-      `<div class="mp-label">角色</div>` +
-      `<div class="mp-char"><button type="button" class="mp-arrow" data-act="char-prev">◀</button>` +
-      `<span style="color:${ch.accent}">${esc(ch.name)}</span>` +
-      `<button type="button" class="mp-arrow" data-act="char-next">▶</button></div>` +
       `<div class="mp-label">難度${isHost ? '' : '（房主決定）'}</div><div class="mp-diffs">${diffBtns}</div>` +
       hostCtl +
       `</div></div>` +
       `<div class="mp-hint">${hint}</div>` +
-      `<div class="mp-row">` +
+      `<div class="mp-row mp-actions">` +
       `<button type="button" class="px-btn secondary" data-act="leave">${isHost ? '解散房間' : '離開房間'}</button>` +
       action +
       `</div>`

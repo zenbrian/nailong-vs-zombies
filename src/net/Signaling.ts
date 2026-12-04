@@ -78,7 +78,7 @@ export class Signaling {
         }
       };
       ws.onmessage = (ev) => {
-        if (typeof ev.data !== 'string') return;
+        if (typeof ev.data !== 'string' || ev.data === 'pong') return;
         try {
           this.onMessage?.(JSON.parse(ev.data) as HubMessage);
         } catch {
@@ -91,6 +91,11 @@ export class Signaling {
 
   send(msg: Record<string, unknown>): void {
     if (this.connected) this.ws!.send(JSON.stringify(msg));
+  }
+
+  /** 純文字 ping：Cloudflare 邊緣自動回 pong，不喚醒 Durable Object、不耗額度 */
+  ping(): void {
+    if (this.connected) this.ws!.send('ping');
   }
 
   close(): void {

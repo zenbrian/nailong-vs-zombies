@@ -92,6 +92,10 @@ function randomToken(): string {
   return Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 }
 
+/** 房主跟傳話站斷線時的重連上限 */
+const HUB_MAX_RETRIES = 12;
+const HUB_RETRY_MAX_MS = 60_000;
+
 export class Session {
   readonly signaling = new Signaling();
   role: SessionRole = 'host';
@@ -105,6 +109,9 @@ export class Session {
   private readonly token = randomToken();
   private closed = false;
   private rejoining = false;
+  /** 房主跟傳話站斷線後的重連次數（指數退避用；連上就歸零） */
+  private hubRetries = 0;
+  private hubRetryTimer = 0;
 
   /** 大廳有變（誰加入、改顏色、按準備…） */
   onLobby: ((lobby: LobbyState) => void) | null = null;
@@ -164,7 +171,8 @@ export class Session {
     s.mySlot = 0;
     await s.signaling.connect();
     await s.hubHost();
-    s.heartbeat = window.setInterval(() => s.pushRoomInfo(), 20_000);
+    // 只送純文字 ping 保活（邊緣自動回 pong，不寫資料庫）；房間欄位有變才由 pushRoomInfo() 送 update
+    s.heartbeat = window.setInterval(() => s.signaling.ping(), 25_000);
     return s;
   }
 
@@ -278,21 +286,27 @@ export class Session {
   }
 
   private handleHubDisconnect(): void {
-    if (this.closed) return;
-    if (this.role === 'host') {
-      // 跟傳話站斷了：重新連上並重開房間（房號會換），已經連上的隊友不受影響
-      window.setTimeout(() => {
-        if (this.closed) return;
-        this.signaling
-          .connect()
-          .then(() => this.hubHost())
-          .then(() => {
-            this.pushRoomInfo();
-            this.broadcastLobby();
-          })
-          .catch(() => this.handleHubDisconnect());
-      }, 2000);
-    }
+    if (this.closed || this.role !== 'host' || this.hubRetryTimer) return;
+    // 跟傳話站斷了：重新連上並重開房間（房號會換），已經連上的隊友不受影響。
+    // 指數退避 2、4、8…最多 60 秒，最多試 HUB_MAX_RETRIES 次（約 10 分鐘），
+    // 避免伺服器額度用完時每 2 秒打一次、或額度重置瞬間所有房主同時湧入。
+    if (this.hubRetries >= HUB_MAX_RETRIES) return; // 放棄：直連的隊友照常玩，只是新的人看不到這間房
+    const base = Math.min(HUB_RETRY_MAX_MS, 2000 * 2 ** this.hubRetries);
+    const delay = base * (0.75 + Math.random() * 0.5); // 加一點亂數，錯開大家重連的時間
+    this.hubRetries++;
+    this.hubRetryTimer = window.setTimeout(() => {
+      this.hubRetryTimer = 0;
+      if (this.closed) return;
+      this.signaling
+        .connect()
+        .then(() => this.hubHost())
+        .then(() => {
+          this.hubRetries = 0;
+          this.pushRoomInfo();
+          this.broadcastLobby();
+        })
+        .catch(() => this.handleHubDisconnect());
+    }, delay);
   }
 
   // ── 房主端 ──
@@ -612,6 +626,8 @@ export class Session {
 
   private cleanup(): void {
     window.clearInterval(this.heartbeat);
+    window.clearTimeout(this.hubRetryTimer);
+    this.hubRetryTimer = 0;
     for (const t of this.graceTimers.values()) window.clearTimeout(t);
     this.graceTimers.clear();
     // 等一下再關，讓最後的訊息送得出去

@@ -1951,9 +1951,90 @@ body::after {
 
 /* 主畫面「多人遊戲」按鈕 */
 .ts-mp {
+  position: relative;
   width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   font-size: 14px;
   padding: 11px 16px;
+  overflow: visible;
+}
+.ts-mp-beta {
+  position: absolute;
+  top: -13px;
+  right: -8px;
+  z-index: 2;
+  padding: 3px 9px;
+  font-family: var(--font-num), var(--font-text);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  line-height: 1.2;
+  color: #140b24;
+  background: repeating-linear-gradient(
+    -45deg,
+    #ffe14d 0 8px,
+    #ffb800 8px 16px
+  );
+  border: 2px solid var(--px-ink);
+  box-shadow:
+    0 0 0 2px #ff3b4f,
+    3px 3px 0 0 var(--px-ink),
+    0 0 12px rgba(255, 200, 40, 0.75);
+  transform: rotate(6deg);
+  pointer-events: none;
+  white-space: nowrap;
+  animation: mp-beta-pulse 1.2s steps(2) infinite;
+}
+@keyframes mp-beta-pulse {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.18);
+  }
+}
+
+/* 多人大廳入口大大的 BETA 警告橫幅 */
+.mp-beta-warn {
+  position: relative;
+  padding: 10px 14px;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 208, 40, 0.16) 0 10px,
+      rgba(20, 11, 36, 0.75) 10px 20px
+    ),
+    rgba(24, 14, 38, 0.92);
+  border: 3px solid #ffd83b;
+  box-shadow:
+    inset 0 0 0 2px var(--px-ink),
+    0 0 0 3px var(--px-ink),
+    0 0 16px rgba(255, 196, 40, 0.35);
+  text-align: center;
+}
+.mp-beta-title {
+  font-family: var(--font-num), var(--font-text);
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  color: #ffe14d;
+  text-shadow:
+    2px 0 0 var(--px-ink),
+    -2px 0 0 var(--px-ink),
+    0 2px 0 var(--px-ink),
+    0 -2px 0 var(--px-ink),
+    0 0 10px rgba(255, 90, 40, 0.85);
+}
+.mp-beta-desc {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #fff0c2;
+  text-shadow: 1px 1px 0 var(--px-ink);
+  line-height: 1.45;
 }
 
 /* 大廳 */
@@ -1971,13 +2052,38 @@ body::after {
   display: flex;
 }
 .mp-panel {
-  width: min(560px, 62vw);
+  width: min(560px, 54vw);
   max-height: 100%;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
   color: var(--px-white);
+  /* 整頁關掉了觸控捲動（遊戲要用），大廳要能用手指上下捲 */
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+/* 左下角角色列（跟主畫面同一個位置與樣式） */
+.mp-roster {
+  position: absolute;
+  left: calc(var(--safe-l) + 18px);
+  bottom: calc(var(--safe-b) + 14px);
+  touch-action: manipulation;
+}
+.mp-roster .ts-slot:disabled {
+  cursor: not-allowed;
+}
+.mp-roster .ts-slot.locked {
+  opacity: 0.7;
+}
+/* 最下面那排按鈕（準備／開始／離開）永遠看得到 */
+.mp-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: auto;
+  padding: 8px 6px;
+  background: linear-gradient(to bottom, rgba(10, 5, 18, 0), rgba(10, 5, 18, 0.92) 35%);
 }
 .mp-head {
   display: flex;
@@ -2190,17 +2296,17 @@ body::after {
 }
 .mp-palette {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 4px;
 }
 .mp-color {
-  width: 34px;
-  height: 34px;
-  font-family: var(--font-text);
-  font-size: 12px;
-  color: var(--px-ink);
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 30px;
+  aspect-ratio: 1;
+  padding: 0;
   background: var(--pc);
-  border: 3px solid var(--px-ink);
+  border: 2px solid var(--px-ink);
   cursor: pointer;
 }
 .mp-color.active {
@@ -2209,21 +2315,6 @@ body::after {
 .mp-color:disabled {
   opacity: 0.25;
   cursor: not-allowed;
-}
-.mp-char {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 15px;
-}
-.mp-arrow {
-  font-family: var(--font-text);
-  color: var(--px-white);
-  background: #3d3354;
-  border: none;
-  padding: 6px 10px;
-  cursor: pointer;
 }
 .mp-diffs {
   display: flex;
@@ -2524,14 +2615,76 @@ body::after {
 
 @media (max-height: 480px) {
   .mp-panel {
-    width: min(560px, 70vw);
-    gap: 8px;
+    width: min(600px, 54vw);
+    gap: 6px;
+  }
+  .mp-roster {
+    gap: 6px;
+  }
+  .mp-roster .ts-slot {
+    min-width: 0;
+    width: 9.5vw;
+    padding: 5px 4px;
+  }
+  .mp-roster .ts-slot b {
+    font-size: 11px;
+  }
+  .mp-head .px-title {
+    font-size: 16px;
+  }
+  .ts-mp-beta {
+    top: -11px;
+    right: -6px;
+    font-size: 10px;
+    padding: 2px 7px;
+  }
+  .mp-beta-warn {
+    padding: 6px 10px;
+  }
+  .mp-beta-title {
+    font-size: 14px;
+  }
+  .mp-beta-desc {
+    font-size: 10px;
+  }
+  .mp-sub,
+  .mp-hint {
+    font-size: 11px;
   }
   .mp-list {
     max-height: 30vh;
   }
+  .mp-room-grid {
+    gap: 8px;
+  }
+  .mp-slots {
+    gap: 4px;
+  }
   .mp-slot {
-    padding: 6px 8px;
-    min-height: 34px;
+    padding: 4px 8px;
+    min-height: 30px;
+    font-size: 12px;
+  }
+  .mp-side {
+    gap: 4px;
+    padding: 8px;
+  }
+  .mp-label {
+    font-size: 11px;
+  }
+  .mp-color {
+    max-width: 24px;
+  }
+  .mp-diff {
+    font-size: 11px;
+    padding: 4px 2px;
+  }
+  .mp-panel .px-btn {
+    font-size: 12px;
+    padding: 9px 14px;
+  }
+  .mp-box {
+    padding: 10px;
+    gap: 8px;
   }
 }
