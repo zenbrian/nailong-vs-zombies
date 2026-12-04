@@ -398,15 +398,15 @@ export class StarBuddy {
     // ── 連打：目標在拳頭碰得到的地方才打 ──
     if (ti < 0 || d > en.rad[ti] + c.reach) return res;
     const g = playerGun.stats;
-    // 攻速跟著奶蛙的射速倍率（連發、狙擊、狂暴），但不會快過下限
-    this.punchInterval = Math.max(c.minPunchInterval, c.punchInterval * (g.interval / CONFIG.milkShot.interval));
+    // 自己的基礎攻速，跟著奶蛙的升級倍率（連發、狙擊、狂暴）變快，但不會快過下限；跟角色武器種類無關
+    this.punchInterval = Math.max(c.minPunchInterval, c.punchInterval / g.rateGrowth);
     if (this.cooldown > 0) return res;
     this.cooldown = Math.max(0, this.cooldown) + this.punchInterval;
     this.rushTimer = Math.max(0.2, this.punchInterval * 2);
     this.comboTimer = 0.5;
     this.combo++;
     const finisher = this.combo % c.finisherEvery === 0;
-    const damage = g.damage * c.damageMul * (finisher ? c.finisherMul : 1);
+    const damage = c.damage * g.dmgGrowth * (finisher ? c.finisherMul : 1);
     const kb = finisher ? c.finisherKnockback : c.knockback;
     const fx = Math.sin(this.yaw);
     const fz = Math.cos(this.yaw);

@@ -189,12 +189,12 @@ export class DogBuddy {
     if (ti < 0 || this.biteCooldown > 0) return 0;
     if (d > en.rad[ti] + c.reach) return 0;
     const g = playerGun.stats;
-    // 攻速跟著奶蛙的射速倍率（連發、狙擊、狂暴），但不會快過下限
-    this.biteCooldown = Math.max(c.minInterval, c.interval * (g.interval / CONFIG.milkShot.interval));
+    // 自己的基礎攻速，跟著奶蛙的升級倍率（連發、狙擊、狂暴）變快，但不會快過下限；跟角色武器種類無關
+    this.biteCooldown = Math.max(c.minInterval, c.interval / g.rateGrowth);
     this.lunge = 1;
     const fx = Math.sin(this.yaw);
     const fz = Math.cos(this.yaw);
-    en.hit(ti, g.damage * c.damageMul, d > 0.01 ? dx / d : fx, d > 0.01 ? dz / d : fz, c.knockback);
+    en.hit(ti, c.damage * g.dmgGrowth, d > 0.01 ? dx / d : fx, d > 0.01 ? dz / d : fz, c.knockback);
     particles.hit(this.x + fx * 0.6, 0.45, this.z + fz * 0.6, fx, fz);
     return 1;
   }

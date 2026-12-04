@@ -21,6 +21,8 @@ export class MilkShot {
     spreadRad: CONFIG.projectile.spreadRad as number, // 多發時每顆之間的基準夾角
     randomSpread: 0, // 單發隨機散布（衝鋒槍微抖、霰彈微隨機）
     knockbackMul: 1, // 命中擊退倍率（霰彈槍特別沉重）
+    dmgGrowth: 1, // 升級後傷害是角色武器原本的幾倍（奶泡增量、狙擊、狂暴）；夥伴用
+    rateGrowth: 1, // 升級後攻速是角色武器原本的幾倍（連發、狙擊、狂暴）；夥伴用
   };
 
   reset(): void {
