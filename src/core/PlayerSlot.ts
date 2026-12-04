@@ -4,7 +4,6 @@ import { clonePinkPlayerModel, type PlayerModel } from '../entities/PlayerModel'
 import { Buddy } from '../entities/Buddy';
 import { DogBuddy } from '../entities/DogBuddy';
 import { StarBuddy } from '../entities/StarBuddy';
-import type { EnemySystem } from '../entities/EnemySystem';
 import { MilkShot } from '../weapons/MilkShot';
 import { FanWave } from '../weapons/FanWave';
 import { OrbitShield } from '../weapons/OrbitShield';
@@ -51,7 +50,6 @@ export class PlayerSlot {
     model: PlayerModel | null,
     character: CharacterDef,
     buddyBaseModel: PlayerModel | null,
-    contact: EnemySystem['contact'],
   ) {
     this.player = new Player(scene, model, character);
     // 粉色夥伴永遠用奶蛙的持槍骨架，確保操控奶蛋時夥伴仍可正常開槍
@@ -72,7 +70,7 @@ export class PlayerSlot {
       chain: this.chain,
       puddle: this.puddle,
       mods: this.mods,
-      contact,
+      contact: this.player.contact,
     };
   }
 

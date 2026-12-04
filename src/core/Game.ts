@@ -7,12 +7,20 @@ import { ProjectileSystem } from '../entities/ProjectileSystem';
 import { BEHEMOTH, BH_WINDUP, CHASE, EnemySystem, RUNNER, TANK, WANDER } from '../entities/EnemySystem';
 import { BoulderHazardSystem } from '../entities/BoulderHazardSystem';
 import { CANDY, ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
-import { loadPlayerModel, type PlayerModel } from '../entities/PlayerModel';
+import { clonePlayerModel, loadPlayerModel, type PlayerModel } from '../entities/PlayerModel';
+import { Player } from '../entities/Player';
 import type { ZombieModelSet } from '../entities/ZombieModels';
 import type { Choice } from '../systems/Progression';
 import { recomputeStats } from '../systems/Abilities';
 import { getCharacter, type CharacterDef } from '../systems/Characters';
-import { loadSave, recordRunResult, saveSelectedCharacter, saveSelectedDifficulty, unlockCharacterWithCandy } from '../systems/SaveData';
+import {
+  loadSave,
+  recordMultiplayerCandies,
+  recordRunResult,
+  saveSelectedCharacter,
+  saveSelectedDifficulty,
+  unlockCharacterWithCandy,
+} from '../systems/SaveData';
 import { GOLD_SPECIALS } from '../systems/Specials';
 import { LevelUpModal } from '../ui/LevelUpModal';
 import { TitleScreen } from '../ui/TitleScreen';
@@ -31,8 +39,52 @@ import { Mouse } from '../input/Mouse';
 import { createIntent } from '../input/MoveIntent';
 import { Hud } from '../ui/Hud';
 import { DebugPanel } from '../ui/DebugPanel';
+import { Lobby } from '../ui/Lobby';
+import { TeamIndicators, type TeamMember } from '../ui/TeamIndicators';
+import { colorHex, type LobbyState, type Session } from '../net/Session';
+import {
+  PF_AIMING,
+  PF_CHOOSING,
+  PF_DOWNED,
+  PF_MOVING,
+  PF_OFFLINE,
+  PF_RUNNING,
+  SnapshotData,
+  SnapshotWriter,
+  createClientState,
+  createPlayerState,
+  decodeClientState,
+  encodeClientState,
+  type ClientState,
+} from '../net/Protocol';
 
 export type GameState = 'menu' | 'playing' | 'paused' | 'levelup' | 'gameover';
+
+/** 多人模式：隊友在這台裝置上的替身 */
+interface RemoteMate {
+  slot: number;
+  name: string;
+  /** #rrggbb */
+  color: string;
+  player: Player;
+  online: boolean;
+  level: number;
+  kills: number;
+  hpFrac: number;
+  /** 剛救起來的保護時間（忽略還寫著倒地的舊狀態） */
+  reviveGuard: number;
+}
+
+/** 多人結算表的一列 */
+interface MpResultRow {
+  slot: number;
+  name: string;
+  color: string;
+  kills: number;
+  level: number;
+  downs: number;
+  revives: number;
+}
 
 /** 狂暴時的槍口火光顏色 */
 const BERSERK_MUZZLE = 0xff6a5a;
@@ -121,6 +173,39 @@ export class Game {
 
   private readonly loop: Loop;
 
+  // ── 多人模式 ──
+  /** sp = 單人；host = 房主（殭屍、刷怪、補給都在這台算）；client = 隊友（跟著房主的快照） */
+  private mode: 'sp' | 'host' | 'client' = 'sp';
+  private session: Session | null = null;
+  private readonly lobby: Lobby;
+  private readonly team: TeamIndicators;
+  private mySlot = 0;
+  /** 所有玩家（自己在第 0 個，後面是隊友的替身）；殭屍、刷怪、補給都看這個 */
+  private players: Player[] = [];
+  private readonly remotes = new Map<number, RemoteMate>();
+  private members: TeamMember[] = [];
+  private readonly mpStats = new Map<number, { kills: number; downs: number; revives: number; level: number; candies: number }>();
+  private snapTimer = 0;
+  private stateTimer = 0;
+  private contactTimer = 0;
+  private lastContactJson = '';
+  private snapSeq = 0;
+  private lastSnapSeq = -1;
+  private hasSnap = false;
+  private readonly snapWriter = new SnapshotWriter();
+  private readonly snapData = new SnapshotData();
+  private readonly clientState = createClientState();
+  private readonly netPS = createPlayerState();
+  private outHits: number[] = [];
+  private outSlows: number[] = [];
+  private outStuns: number[] = [];
+  private readonly outShots: number[] = [];
+  private outShotTimer = 0;
+  private killBatch: number[] = [];
+  private readonly inbox: Array<{ slot: number; msg: Record<string, unknown> }> = [];
+  private hostPaused = false;
+  private lvTimer = 0;
+
   constructor(
     private readonly root: HTMLElement,
     playerModel: PlayerModel | null = null,
@@ -161,18 +246,25 @@ export class Game {
     this.particles = new ParticleSystem(this.scene);
     this.projectiles = new ProjectileSystem(this.scene);
     this.enemies = new EnemySystem(this.scene, zombieModels);
-    this.local = new PlayerSlot(this.scene, playerModel, initChar, buddyBaseModel, this.enemies.contact);
+    this.local = new PlayerSlot(this.scene, playerModel, initChar, buddyBaseModel);
     this.slots.push(this.local);
+    this.players = [this.local.player];
     this.boulders = new BoulderHazardSystem(this.scene);
+    // 巨石巨屍拋石：房主那邊發生時也轉給隊友（每台各自算自己有沒有被砸到）
     this.enemies.onBehemothWindup = (id, x, z, tx, tz, wt, ft) => {
       this.boulders.startWindup(id, x, z, tx, tz, wt, ft);
       this.audio.behemothRoar();
+      if (this.mode === 'host') this.session?.send({ t: 'bh', e: 'w', a: [id, x, z, tx, tz, wt, ft] });
     };
     this.enemies.onBehemothRelease = (id, sx, sy, sz, tx, tz, ft) => {
       this.boulders.releaseThrow(id, sx, sy, sz, tx, tz, ft);
       this.audio.boulderThrow();
+      if (this.mode === 'host') this.session?.send({ t: 'bh', e: 'r', a: [id, sx, sy, sz, tx, tz, ft] });
     };
-    this.enemies.onBehemothCancel = (id) => this.boulders.cancelWindup(id);
+    this.enemies.onBehemothCancel = (id) => {
+      this.boulders.cancelWindup(id);
+      if (this.mode === 'host') this.session?.send({ t: 'bh', e: 'c', a: [id] });
+    };
     this.pickups = new PickupSystem(this.scene, this.chunks); // 要在第一次 chunks.update 之前建立
     this.hash = new SpatialHash(this.enemies.max);
     // Spawner 要在第一次 chunks.update 之前建立，才收得到開局周圍區塊的事件
@@ -232,7 +324,18 @@ export class Game {
       return updated;
     };
     this.titleScreen.onStart = (ch, diff) => this.startRun(ch, diff);
+    this.titleScreen.onMultiplayer = () => this.openLobby();
     this.titleScreen.show(save);
+    this.lobby = new Lobby(root, save);
+    this.lobby.onBack = () => this.titleScreen.show(loadSave());
+    this.lobby.onCharacter = (ch) => void this.applyCharacter(ch, true);
+    this.lobby.onClick = () => this.audio.cardHover();
+    this.lobby.onGameStart = (s, seed, lobby) => this.startMp(s, seed, lobby);
+    this.team = new TeamIndicators(root);
+    // 自己射出的子彈也讓隊友看到（只有外觀）
+    this.projectiles.netOut = (x, z, vx, vz, life) => {
+      if (this.mode !== 'sp') this.outShots.push(x, z, vx, vz, life);
+    };
     // 受傷特效：鏡頭震動（傷害越大晃越大，連續挨打會疊加）＋畫面四周暗紅一閃＋受傷音效
     this.local.player.onHurt = (amount) => {
       this.rig.addTrauma((CONFIG.camera.hurtTrauma * amount) / 10);
@@ -258,9 +361,11 @@ export class Game {
       const el = e.target as HTMLElement;
       if (el.closest('.go-restart')) this.restart();
       else if (el.closest('.go-menu')) this.returnToMenu();
+      else if (el.closest('.go-room')) this.hostBackToRoom();
+      else if (el.closest('.go-leave')) this.leaveMp();
     });
     window.addEventListener('keydown', (e) => {
-      if (this.state === 'gameover' && (e.code === 'Enter' || e.code === 'Space')) this.restart();
+      if (this.state === 'gameover' && this.mode === 'sp' && (e.code === 'Enter' || e.code === 'Space')) this.restart();
     });
     this.createOverlay(
       'rotate-overlay',
@@ -290,7 +395,9 @@ export class Game {
   }
 
   pause(): void {
-    if (this.state !== 'playing') return;
+    // 多人：隊友不能暫停（房主那邊照常進行）；房主暫停 = 大家一起停
+    if (this.state !== 'playing' || this.mode === 'client') return;
+    if (this.mode === 'host') this.session?.send({ t: 'pause', on: true });
     this.state = 'paused';
     this.releaseInputs();
     this.audio.setBgmDuck(true);
@@ -300,6 +407,7 @@ export class Game {
 
   resume(): void {
     if (this.state !== 'paused') return;
+    if (this.mode === 'host') this.session?.send({ t: 'pause', on: false });
     this.state = 'playing';
     this.audio.setBgmDuck(false);
     this.audio.pause(false);
@@ -310,14 +418,126 @@ export class Game {
   private step = (dt: number): void => {
     if (this.state !== 'playing' || this.portraitMq.matches) return;
     const t0 = performance.now();
+    if (this.mode === 'client') {
+      this.stepClient(dt);
+      if (this.debug.enabled) this.debug.addStepTime(performance.now() - t0);
+      return;
+    }
     const p = this.local.player;
     const en = this.enemies;
+    const mp = this.mode === 'host';
+    if (mp) this.hostReceive(dt);
     difficultyAt(this.time, this.diff, this.difficultyId);
+    if (mp) this.applyTeamScaling();
 
     // 1. 用目前位置建空間雜湊（本步的瞄準、殭屍互推、子彈判定都用它）
     this.hash.build(en.x, en.z, en.count);
 
     // 2. 輸入與瞄準：手機 = 左搖桿移動 + 右搖桿瞄準射擊；電腦 = 鍵盤移動 + 滑鼠左鍵射擊
+    this.readInput();
+
+    // 3. 紅卡倒數、連動效果、移動
+    const lastStandMul = this.updateLocalBuffs(dt);
+    const wasExhausted = p.exhausted;
+    p.godMode = this.debugInvincible;
+    p.update(dt, this.intent, this.chunks);
+    if (!wasExhausted && p.exhausted) this.audio.exhausted();
+    if (mp) this.applyTether();
+    // 區塊載入屬於遊戲邏輯（會觸發刷怪），放在邏輯步裡，不依賴畫面是否有在畫
+    if (mp) this.updateChunksMulti();
+    else this.chunks.update(p.x, p.z);
+    const useFlow = CONFIG.enemy.flowField.enabled;
+    if (useFlow) {
+      if (mp) this.flow.updateMulti(dt, this.flowTargets(), this.chunks);
+      else this.flow.update(dt, p.x, p.z, this.chunks);
+    }
+    en.attacker = this.mySlot;
+    en.update(dt, this.players, this.hash, this.chunks, useFlow ? this.flow : undefined);
+    en.attacker = this.mySlot;
+    this.boulders.update(dt, p, this.particles, {
+      onImpact: () => {
+        this.rig.addTrauma(CONFIG.behemoth.impactTrauma);
+        this.audio.boulderImpact();
+      },
+    });
+    this.localContactFx(lastStandMul);
+    if (!p.downed) this.stepLocalWeapons(dt);
+
+    // 4. 刷怪（新殭屍不在本步的雜湊裡，下一步才參與判定）
+    this.spawner.update(dt, this.time, this.players, this.diff);
+    if (this.spawner.waveIncoming && !this.prevWaveIncoming) {
+      this.audio.waveWarning();
+      if (mp) this.session?.send({ t: 'wave', e: 'warn' });
+    }
+    this.prevWaveIncoming = this.spawner.waveIncoming;
+    if (this.spawner.wavesSpawned > this.prevWavesSpawned) {
+      this.prevWavesSpawned = this.spawner.wavesSpawned;
+      this.onWaveSpawned(this.spawner.lastWaveHadBehemoth);
+      if (mp) this.session?.send({ t: 'wave', e: 'spawn', bh: this.spawner.lastWaveHadBehemoth });
+    }
+    this.updateBgmIntensity(dt, this.spawner.waveIncoming);
+
+    // 5. 子彈與扇形光波：移動 → 判定 → 發射新的
+    this.stepShooting(dt, lastStandMul);
+
+    // 殭屍低吼：趁空間雜湊編號還穩定時抽一隻附近的殭屍發聲（全域單聲道排程，不吃效能）
+    this.updateZombieVoices(dt);
+
+    // 6. 死亡與清除（統一在這裡刪除，前面的編號才穩定）
+    const fx = this.local.progression.specials;
+    const ls = fx.has('lifesteal') ? CONFIG.specialUpgrades.lifesteal : null;
+    let stolen = 0;
+    for (let i = en.count - 1; i >= 0; i--) {
+      if (en.hp[i] <= 0) {
+        const kind = en.kind[i];
+        const isTank = kind === TANK;
+        const isBehemoth = kind === BEHEMOTH;
+        const isHeavy = isTank || isBehemoth;
+        // 擊殺與經驗算給最後打中的人（單人模式永遠是自己）
+        const by = en.lastHitBy[i];
+        let killerHpFrac = p.hp / p.maxHp;
+        if (by === this.mySlot) {
+          this.local.kills++;
+          // 金卡「吸血」：回復最大血量的一定比例（坦克／巨石巨屍比較多）
+          if (ls) stolen += isBehemoth ? ls.behemothHealPct : isTank ? ls.tankHealPct : ls.healPct;
+          // 殺死直接拿經驗（巨石巨屍給 25 XP；「大胃王」有加成）
+          this.local.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[kind].xp * p.stats.xpMul);
+        } else {
+          const r = this.remotes.get(by);
+          if (r) killerHpFrac = r.hpFrac;
+        }
+        if (mp) this.killBatch.push(Math.round(en.x[i] * 10) / 10, Math.round(en.z[i] * 10) / 10, kind, by);
+        this.particles.death(en.x[i], en.z[i]);
+        if (isBehemoth) {
+          this.particles.boulderSmash(en.x[i], en.z[i], 1.5);
+          this.pickups.spawnCandies(CONFIG.behemoth.candyDrops, en.x[i], en.z[i], 0.9);
+          this.pickups.spawn(killerHpFrac < 0.7 ? HEAL : ENERGY, en.x[i], en.z[i]);
+        } else {
+          this.pickups.onKill(en.x[i], en.z[i], isTank);
+        }
+        this.audio.zombieDeath(isHeavy);
+        en.remove(i);
+      }
+    }
+    this.applyLifesteal(stolen);
+    this.spawner.despawnFar(this.players);
+
+    // 7. 補給品（隨機生成 + 拾取）
+    this.pickups.update(dt, this.time, this.players, this.onPickup);
+
+    this.time += dt;
+    if (mp) {
+      this.stepLocalMp(dt);
+      this.hostPostStep(dt);
+    } else if (p.hp <= 0) this.gameOver();
+    else if (this.local.progression.pending > 0) this.openLevelUp();
+
+    if (this.debug.enabled) this.debug.addStepTime(performance.now() - t0);
+  };
+
+  /** 讀輸入：結果寫在 inFiring／inAimX／inAimZ，並設定玩家瞄準 */
+  private readInput(): void {
+    const p = this.local.player;
     if (!this.moveStick.read(this.intent)) this.keyboard.read(this.intent);
     let firing = false;
     let aimX = 0;
@@ -336,53 +556,60 @@ export class Game {
         aimZ = dz / len;
       }
     }
+    // 多人：選卡中站著不動、不能開火；倒地只能爬、不能開火
+    if (p.choosing) {
+      this.intent.active = false;
+      this.intent.x = this.intent.z = 0;
+      this.intent.run = false;
+      firing = false;
+    }
+    if (p.downed) firing = false;
     p.setAim(firing, aimX, aimZ);
     this.firingNow = firing;
+    this.inFiring = firing;
+    this.inAimX = aimX;
+    this.inAimZ = aimZ;
+  }
+  private inFiring = false;
+  private inAimX = 0;
+  private inAimZ = 0;
 
-    // 3. 紅卡倒數（只在遊戲進行中扣時間）；有效果結束就重算數值
+  /** 紅卡倒數（只在遊戲進行中扣時間）、連動對碰撞的影響；回傳背水一戰倍率 */
+  private updateLocalBuffs(dt: number): number {
+    const p = this.local.player;
     const fx = this.local.progression.specials;
     if (fx.update(dt)) {
       recomputeStats(this.local.progression.levels, this.local.statTargets, fx);
       this.applySpecialVisuals();
       this.audio.buffExpire();
     }
-
-    // 移動
     const syn = this.local.progression.synergies;
     const lastStandMul = this.local.lastStandMul;
     // 【血怒反甲】反彈傷害同步吃背水一戰增傷；【極速電鋸】覺醒時衝撞重置電漿球冷卻；【過載穿透】曳光變色
-    en.contact.thornsMul = syn.bloodThorns > 0 ? lastStandMul : 1;
-    en.contact.resetOrbOnRam = syn.turboSaw === 2;
+    p.contact.thornsMul = syn.bloodThorns > 0 ? lastStandMul : 1;
+    p.contact.resetOrbOnRam = syn.turboSaw === 2;
     this.projectiles.overchargeTier = syn.overchargePierce;
     if (this.local.bloodCounterCd > 0) this.local.bloodCounterCd = Math.max(0, this.local.bloodCounterCd - dt);
+    return lastStandMul;
+  }
 
-    const wasExhausted = p.exhausted;
-    p.godMode = this.debugInvincible;
-    p.update(dt, this.intent, this.chunks);
-    if (!wasExhausted && p.exhausted) this.audio.exhausted();
-    // 區塊載入屬於遊戲邏輯（會觸發刷怪），放在邏輯步裡，不依賴畫面是否有在畫
-    this.chunks.update(p.x, p.z);
-    const useFlow = CONFIG.enemy.flowField.enabled;
-    if (useFlow) this.flow.update(dt, p.x, p.z, this.chunks);
-    en.update(dt, p, this.hash, this.chunks, useFlow ? this.flow : undefined);
-    this.boulders.update(dt, p, this.particles, {
-      onImpact: () => {
-        this.rig.addTrauma(CONFIG.behemoth.impactTrauma);
-        this.audio.boulderImpact();
-      },
-    });
-    if (en.rammed > 0) {
+  /** 自己衝撞／反甲觸發時的手感與【血怒反甲】反擊震盪 */
+  private localContactFx(lastStandMul: number): void {
+    const p = this.local.player;
+    const en = this.enemies;
+    const syn = this.local.progression.synergies;
+    if (p.rammed > 0) {
       // 衝撞：撞飛殭屍的手感（小震、音效、火花）
       this.rig.addTrauma(0.12);
       this.audio.ram();
       this.particles.hit(p.x + p.moveX * 0.5, 0.8, p.z + p.moveZ * 0.5, p.moveX, p.moveZ);
     }
     // 【血怒反甲】（帶刺奶皮 + 背水一戰）：反彈觸發血紅反擊震盪（覺醒額外回復 2% 最大血量）
-    if (en.thornsTriggered > 0 && syn.bloodThorns > 0 && this.local.bloodCounterCd <= 0) {
+    if (p.thornsTriggered > 0 && syn.bloodThorns > 0 && this.local.bloodCounterCd <= 0) {
       this.local.bloodCounterCd = 1.2;
       const tier = syn.bloodThorns;
       const waveR = tier === 2 ? 3.8 : 2.8;
-      const waveDmg = en.contact.thorns * lastStandMul * (tier === 2 ? 1.5 : 1.0);
+      const waveDmg = p.contact.thorns * lastStandMul * (tier === 2 ? 1.5 : 1.0);
       const hitN = this.hash.query(p.x, p.z, waveR + EnemySystem.maxRadius, this.queryBuf);
       for (let q = 0; q < hitN; q++) {
         const j = this.queryBuf[q];
@@ -402,6 +629,14 @@ export class Game {
         this.hud.lifestealFlash();
       }
     }
+  }
+
+  /** 自己的副武器與夥伴（電漿球、震波、連鎖閃電、奶漬、粉色夥伴、小狗、白金之蛙） */
+  private stepLocalWeapons(dt: number): void {
+    const p = this.local.player;
+    const en = this.enemies;
+    const fx = this.local.progression.specials;
+    const syn = this.local.progression.synergies;
     const baseShotDmg =
       CONFIG.milkShot.damage * p.character.multipliers.damage * (1 + 0.35 * this.local.progression.levels.dmg);
     if (this.local.orbit.update(dt, p, en, this.hash, syn.turboSaw)) this.audio.orbitHit();
@@ -446,28 +681,36 @@ export class Game {
       if (r.hits > 0) this.audio.hit(r.finisher);
       if (r.finisher) this.rig.addTrauma(CONFIG.specialUpgrades.star.punchFx.finisherTrauma);
     }
+  }
 
-    // 4. 刷怪（新殭屍不在本步的雜湊裡，下一步才參與判定）
-    this.spawner.update(dt, this.time, p, this.diff);
-    if (this.spawner.waveIncoming && !this.prevWaveIncoming) this.audio.waveWarning();
-    this.prevWaveIncoming = this.spawner.waveIncoming;
-    if (this.spawner.wavesSpawned > this.prevWavesSpawned) {
-      this.prevWavesSpawned = this.spawner.wavesSpawned;
-      this.waveRushTimer = 14;
-      this.audio.waveSpawn();
-      if (this.spawner.lastWaveHadBehemoth) this.audio.behemothRoar();
-    }
+  private onWaveSpawned(hadBehemoth: boolean): void {
+    this.waveRushTimer = 14;
+    this.audio.waveSpawn();
+    if (hadBehemoth) this.audio.behemothRoar();
+  }
+
+  /** 動態 BGM 張力：屍潮／狂暴／腎上腺素 = 2（全開），混戰或 1 分鐘後 = 1，開局 = 0 */
+  private updateBgmIntensity(dt: number, waveIncoming: boolean): void {
+    const fx = this.local.progression.specials;
     if (this.waveRushTimer > 0) this.waveRushTimer = Math.max(0, this.waveRushTimer - dt);
-    // 動態 BGM 張力：屍潮／狂暴／腎上腺素 = 2（全開），混戰或 1 分鐘後 = 1，開局 = 0
     const bgmIntensity: 0 | 1 | 2 =
-      this.spawner.waveIncoming || this.waveRushTimer > 0 || fx.has('berserk') || fx.has('adrenaline')
+      waveIncoming || this.waveRushTimer > 0 || fx.has('berserk') || fx.has('adrenaline')
         ? 2
-        : this.time >= 60 || en.count >= 24
+        : this.time >= 60 || this.enemies.count >= 24
           ? 1
           : 0;
     this.audio.setBgmIntensity(bgmIntensity);
+  }
 
-    // 5. 子彈與扇形光波：移動 → 判定 → 發射新的
+  /** 子彈與扇形光波：移動 → 判定 → 發射新的 */
+  private stepShooting(dt: number, lastStandMul: number): void {
+    const p = this.local.player;
+    const en = this.enemies;
+    const fx = this.local.progression.specials;
+    const syn = this.local.progression.synergies;
+    const firing = this.inFiring;
+    const aimX = this.inAimX;
+    const aimZ = this.inAimZ;
     this.projectiles.update(dt);
     this.resolveBulletWalls();
     this.resolveBulletHits();
@@ -507,6 +750,8 @@ export class Game {
           berserk: fx.has('berserk'),
           weapon: 'fanwave',
         });
+        // 隊友畫面上用一發曳光表示（光波本身不同步）
+        if (this.mode !== 'sp') this.outShots.push(p.x, p.z, aimX * 30, aimZ * 30, 0.35);
       }
     } else {
       let fromX = p.x;
@@ -536,55 +781,20 @@ export class Game {
         });
       }
     }
+  }
 
-    // 殭屍低吼：趁空間雜湊編號還穩定時抽一隻附近的殭屍發聲（全域單聲道排程，不吃效能）
-    this.updateZombieVoices(dt);
-
-    // 6. 死亡與清除（統一在這裡刪除，前面的編號才穩定）
-    const ls = fx.has('lifesteal') ? CONFIG.specialUpgrades.lifesteal : null;
-    let stolen = 0;
-    for (let i = en.count - 1; i >= 0; i--) {
-      if (en.hp[i] <= 0) {
-        this.local.kills++;
-        const isTank = en.kind[i] === TANK;
-        const isBehemoth = en.kind[i] === BEHEMOTH;
-        const isHeavy = isTank || isBehemoth;
-        // 金卡「吸血」：回復最大血量的一定比例（坦克／巨石巨屍比較多）
-        if (ls) stolen += isBehemoth ? ls.behemothHealPct : isTank ? ls.tankHealPct : ls.healPct;
-        // 殺死直接拿經驗（巨石巨屍給 25 XP；「大胃王」有加成）
-        this.local.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[en.kind[i]].xp * p.stats.xpMul);
-        this.particles.death(en.x[i], en.z[i]);
-        if (isBehemoth) {
-          this.particles.boulderSmash(en.x[i], en.z[i], 1.5);
-          this.pickups.spawnCandies(CONFIG.behemoth.candyDrops, en.x[i], en.z[i], 0.9);
-          this.pickups.spawn(p.hp / p.maxHp < 0.7 ? HEAL : ENERGY, en.x[i], en.z[i]);
-        } else {
-          this.pickups.onKill(en.x[i], en.z[i], isTank);
-        }
-        this.audio.zombieDeath(isHeavy);
-        en.remove(i);
-      }
-    }
-    // 每秒有回血上限（滿血時不扣額度）
+  /** 金卡「吸血」：每秒有回血上限（滿血時不扣額度） */
+  private applyLifesteal(stolen: number): void {
+    const p = this.local.player;
     if (stolen > 0 && p.hp > 0 && p.hp < p.maxHp) {
-      const got = fx.steal(stolen);
+      const got = this.local.progression.specials.steal(stolen);
       if (got > 0) {
         p.hp = Math.min(p.maxHp, p.hp + p.maxHp * got);
         this.hud.lifestealFlash();
         this.audio.lifesteal();
       }
     }
-    this.spawner.despawnFar(p);
-
-    // 7. 補給品（隨機生成 + 拾取）
-    this.pickups.update(dt, this.time, p, this.onPickup);
-
-    this.time += dt;
-    if (p.hp <= 0) this.gameOver();
-    else if (this.local.progression.pending > 0) this.openLevelUp();
-
-    if (this.debug.enabled) this.debug.addStepTime(performance.now() - t0);
-  };
+  }
 
   /** 子彈打到建築／障礙就消失，並在牆面上冒火花（不會穿牆打到後面的殭屍） */
   private resolveBulletWalls(): void {
@@ -609,7 +819,7 @@ export class Game {
       }
       const sp = Math.hypot(pr.vx[b], pr.vz[b]) || 1;
       this.particles.ricochet(ox, pr.y, oz, pr.vx[b] / sp, pr.vz[b] / sp);
-      this.audio.ricochet();
+      if (pr.owner[b] !== 2) this.audio.ricochet();
       pr.remove(b);
     }
   }
@@ -638,6 +848,13 @@ export class Game {
         const hitR = en.rad[i] + pRad;
         if (dx * dx + dz * dz > hitR * hitR) continue;
         const sp = Math.hypot(pr.vx[b], pr.vz[b]) || 1;
+        if (pr.owner[b] === 2) {
+          // 隊友的子彈：只有外觀（傷害由開槍的人那邊算）
+          this.particles.hit(bx, pr.y, bz, pr.vx[b] / sp, pr.vz[b] / sp);
+          pr.remove(b);
+          b--;
+          break;
+        }
         let dmg = pr.damage[b] * (pr.owner[b] === 0 ? lastStandMul : 1);
         // 【過載穿透】（散射 + 貫穿）：每多穿透 1 隻傷害疊加提升
         if (syn.overchargePierce > 0 && pr.hits[b] > 0) {
@@ -781,8 +998,19 @@ export class Game {
     this.hud.floatText(String(Math.round(dmg)), 'crit', this.screenPt.x, this.screenPt.y);
   }
 
+  /** 補給被誰撿到：自己就直接加；隊友（房主端才會發生）就通知他 */
+  private onPickup = (t: PickupType, _x: number, _z: number, who: Player): boolean => {
+    if (who === this.local.player) return this.collectPickup(t);
+    const r = [...this.remotes.values()].find((m) => m.player === who);
+    if (!r || !r.online) return false;
+    this.session?.send({ t: 'pick', k: t }, r.slot);
+    if (t === HEAL) who.hp = Math.min(who.maxHp, who.hp + CONFIG.pickup.healAmount);
+    if (t === ENERGY) who.energy = Math.min(who.maxEnergy, who.energy + CONFIG.pickup.energyAmount);
+    return true;
+  };
+
   /** 撿到補給：補血 / 補能量，並在奶蛙頭上飄出數字 */
-  private onPickup = (t: PickupType): boolean => {
+  private collectPickup(t: PickupType): boolean {
     const p = this.local.player;
     const c = CONFIG.pickup;
     if (t === CANDY) {
@@ -813,7 +1041,7 @@ export class Game {
       this.screenPt.y,
     );
     return true;
-  };
+  }
 
   private releaseInputs(): void {
     this.moveStick.release();
@@ -866,13 +1094,21 @@ export class Game {
     } else {
       this.audio.cardPick(c.kind === 'heal' ? 'heal' : 'normal');
     }
-    if (this.local.progression.pending > 0) {
+    if (this.local.progression.pending > 0 && this.mode === 'sp') {
       this.openLevelUp(); // 連續升級：依序再選
+    } else if (this.local.progression.pending > 0 && !this.local.player.downed) {
+      this.openLevelUpMp();
     } else {
       this.levelUpModal.hide();
-      this.audio.setBgmDuck(false);
-      this.state = 'playing';
+      if (this.mode === 'sp') {
+        this.audio.setBgmDuck(false);
+        this.state = 'playing';
+      } else {
+        this.local.player.choosing = false;
+      }
     }
+    // 隊友：升級後馬上把新的碰撞數值（反甲、衝撞）送給房主
+    if (this.mode === 'client') this.contactTimer = 0;
   };
 
   private gameOver(): void {
@@ -959,7 +1195,7 @@ export class Game {
   }
 
   /** 從結算畫面回到主畫面：顯示最新永久奶糖存款與最佳紀錄，切回 3D 特寫舞台 */
-  returnToMenu(): void {
+  returnToMenu(showTitle = true): void {
     this.releaseInputs();
     this.audio.stopBgm(0.3);
     this.levelUpModal.hide();
@@ -987,7 +1223,7 @@ export class Game {
     this.pickups.reset();
     this.spawner.reset();
     this.rig.snapMenu(0, 0);
-    this.titleScreen.show(loadSave());
+    if (showTitle) this.titleScreen.show(loadSave());
     this.state = 'menu';
   }
 
@@ -1001,7 +1237,7 @@ export class Game {
     this.state = 'playing';
   }
 
-  private resetRunState(freshMap: boolean): void {
+  private resetRunState(freshMap: boolean, seed?: number): void {
     this.time = 0;
     this.prevWaveIncoming = false;
     this.prevWavesSpawned = 0;
@@ -1027,7 +1263,7 @@ export class Game {
     this.applySpecialVisuals();
     this.spawner.reset();
     if (freshMap) {
-      this.chunks.reset();
+      this.chunks.reset(seed);
       this.chunks.update(this.local.player.x, this.local.player.z); // 重新載入開局區塊 → 觸發開局刷怪
     } else {
       // 主畫面直接開打：沿用眼前已經看過的路口 seed，僅重新觸發開局周圍刷怪與補給
@@ -1046,6 +1282,894 @@ export class Game {
     this.audio.restart();
   }
 
+  // ══════════════════════ 多人模式 ══════════════════════
+
+  /** 主畫面按「多人遊戲」 */
+  private openLobby(): void {
+    this.audio.unlock();
+    this.titleScreen.hide();
+    this.lobby.open(loadSave());
+  }
+
+  /** 房主按下開始：大家用同一個地圖種子開局 */
+  private startMp(session: Session, seed: number, lobby: LobbyState): void {
+    this.session = session;
+    this.mode = session.role;
+    this.mySlot = session.mySlot;
+    this.hostPaused = false;
+    this.inbox.length = 0;
+    this.killBatch.length = 0;
+    this.outHits.length = this.outSlows.length = this.outStuns.length = this.outShots.length = 0;
+    this.lastSnapSeq = -1;
+    this.hasSnap = false;
+    this.snapTimer = this.stateTimer = this.contactTimer = 0;
+    this.lastContactJson = '';
+    this.mpStats.clear();
+    this.wireSession(session);
+
+    // 自己
+    const me = lobby.players.find((q) => q.slot === this.mySlot);
+    const myChar = getCharacter(me?.char ?? this.local.player.character.id);
+    this.difficultyId = lobby.diff;
+    this.local.player.character = myChar;
+    void this.applyCharacter(myChar, true);
+    this.local.player.setSilhouette(false);
+    this.local.player.clearUnlockPop();
+
+    // 隊友端：殭屍與補給都由房主生
+    const client = this.mode === 'client';
+    this.spawner.enabled = !client;
+    this.pickups.enabled = !client;
+    this.enemies.netSink = client
+      ? {
+          hit: (id, dmg, dx, dz, kb) => this.outHits.push(id, Math.round(dmg * 100) / 100, Math.round(dx * 100) / 100, Math.round(dz * 100) / 100, Math.round(kb * 100) / 100),
+          slow: (id, mul, time, ice, puddle) => this.outSlows.push(id, Math.round(mul * 100) / 100, Math.round(time * 100) / 100, ice ? 1 : puddle ? 2 : 0),
+          stun: (id, time) => this.outStuns.push(id, Math.round(time * 100) / 100),
+        }
+      : null;
+
+    // 隊友的替身
+    this.clearRemotes();
+    for (const lp of lobby.players) {
+      this.mpStats.set(lp.slot, { kills: 0, downs: 0, revives: 0, level: 1, candies: 0 });
+      if (lp.slot === this.mySlot) continue;
+      this.addRemote(lp.slot, lp.name, lp.color, lp.char);
+    }
+    this.local.player.setTeamColor(Number.parseInt(colorHex(me?.color ?? 'red').slice(1), 16));
+    this.rebuildPlayers();
+
+    // 開局
+    this.titleScreen.hide();
+    this.hud.setVisible(true);
+    this.touchLayer.style.pointerEvents = '';
+    if (!this.touchHintShown) {
+      this.touchHintShown = true;
+      this.setupTouchHint(this.touchLayer);
+    }
+    this.resetRunState(true, seed);
+    this.local.player.teamIndex = this.mySlot;
+    this.placeAtSpawn(this.local.player, this.mySlot);
+    for (const r of this.remotes.values()) this.placeAtSpawn(r.player, r.slot);
+    this.rig.setMenuMode(false);
+    this.rig.snap(this.local.player.x, this.local.player.z);
+    this.updateChunksMulti();
+    this.rebuildMembers(lobby);
+    this.team.setVisible(true);
+    this.team.setHostPaused(false);
+    this.audio.unlock();
+    this.state = 'playing';
+  }
+
+  /** 開局時大家站成一小圈 */
+  private placeAtSpawn(pl: Player, slot: number): void {
+    const a = (slot / CONFIG.multiplayer.maxPlayers) * Math.PI * 2 + Math.PI / 4;
+    pl.teleport(Math.sin(a) * 1.8, Math.cos(a) * 1.8);
+  }
+
+  private addRemote(slot: number, name: string, color: string, charId: string): void {
+    const ch = getCharacter(charId);
+    const pl = new Player(this.scene, null, ch);
+    pl.remote = true;
+    pl.teamIndex = slot;
+    pl.reset();
+    pl.setTeamColor(Number.parseInt(colorHex(color).slice(1), 16));
+    const r: RemoteMate = { slot, name, color: colorHex(color), player: pl, online: true, level: 1, kills: 0, hpFrac: 1, reviveGuard: 0 };
+    this.remotes.set(slot, r);
+    void this.loadModelFor(ch).then((model) => {
+      if (model && this.remotes.get(slot) === r) {
+        pl.setModel(clonePlayerModel(model));
+        pl.setTeamColor(Number.parseInt(r.color.slice(1), 16));
+      }
+    });
+  }
+
+  private async loadModelFor(ch: CharacterDef): Promise<PlayerModel | null> {
+    if (!ch.modelUrl) return null;
+    let model = this.charModels.get(ch.id);
+    if (model === undefined) {
+      model = await loadPlayerModel(ch.modelUrl, ch.modelHeight, ch.outlineDepthPush);
+      this.charModels.set(ch.id, model);
+    }
+    return model;
+  }
+
+  private clearRemotes(): void {
+    for (const r of this.remotes.values()) this.scene.remove(r.player.root);
+    this.remotes.clear();
+  }
+
+  private rebuildPlayers(): void {
+    this.players = [this.local.player, ...[...this.remotes.values()].map((r) => r.player)];
+  }
+
+  private rebuildMembers(lobby: LobbyState): void {
+    const R = CONFIG.multiplayer.revive;
+    this.members = lobby.players
+      .filter((lp) => lp.slot === this.mySlot || this.remotes.has(lp.slot))
+      .map((lp) => {
+        const local = lp.slot === this.mySlot;
+        const pl = local ? this.local.player : this.remotes.get(lp.slot)!.player;
+        return {
+          slot: lp.slot,
+          name: lp.name,
+          color: colorHex(lp.color),
+          player: pl,
+          local,
+          online: true,
+          level: 1,
+          hpFrac: 1,
+          reviveTime: R.times[0],
+        };
+      });
+    this.team.setTeam(this.members);
+  }
+
+  private wireSession(s: Session): void {
+    s.onGameJson = (slot, msg) => {
+      // 暫停、結算、回房間要馬上處理（暫停時邏輯步不會跑）
+      if (msg.t === 'pause') {
+        this.hostPaused = msg.on === true;
+        this.team.setHostPaused(this.hostPaused);
+        return;
+      }
+      if (msg.t === 'over') {
+        this.showMpGameOver(msg.stats as MpResultRow[], Number(msg.time) || this.time);
+        return;
+      }
+      if (msg.t === 'room') {
+        this.endMpRun();
+        this.lobby.showRoom(s);
+        return;
+      }
+      this.inbox.push({ slot, msg });
+    };
+    s.onGameBinary = (slot, buf) => {
+      if (this.mode === 'host') {
+        const r = this.remotes.get(slot);
+        if (r && decodeClientState(buf, this.clientState)) this.applyClientState(r, this.clientState);
+      } else if (this.snapData.read(buf)) {
+        if (this.snapData.seq > this.lastSnapSeq) {
+          this.lastSnapSeq = this.snapData.seq;
+          this.hasSnap = true;
+          this.applySnapshot();
+        }
+      }
+    };
+    s.onPlayerStatus = (slot, online) => {
+      const r = this.remotes.get(slot);
+      if (!r) return;
+      r.online = online;
+      // 斷線的人：殭屍不追、不受傷，原地等重連
+      r.player.choosing = !online;
+      const m = this.members.find((q) => q.slot === slot);
+      if (m) m.online = online;
+    };
+    s.onPlayerGone = (slot) => {
+      const r = this.remotes.get(slot);
+      if (!r) return;
+      this.scene.remove(r.player.root);
+      this.remotes.delete(slot);
+      this.rebuildPlayers();
+      this.rebuildMembers(s.lobby);
+    };
+    s.onReconnecting = (on) => this.team.setHostPaused(on, on ? '跟房主的連線中斷，重新連線中…' : undefined);
+    this.lobby.closedWhileHidden = (reason) => {
+      if (this.session !== s) return;
+      this.session = null;
+      this.endMpRun();
+      this.lobby.showRoom(null, reason);
+    };
+  }
+
+  /** 房主：收到隊友的狀態 */
+  private applyClientState(r: RemoteMate, cs: ClientState): void {
+    const pl = r.player;
+    pl.setNetState(
+      cs.x,
+      cs.z,
+      cs.yaw,
+      cs.moveX,
+      cs.moveZ,
+      (cs.flags & PF_RUNNING) !== 0,
+      (cs.flags & PF_AIMING) !== 0,
+      cs.aimX,
+      cs.aimZ,
+    );
+    pl.maxHp = Math.max(1, cs.maxHp);
+    pl.hp = Math.max(0, cs.hp);
+    pl.energy = cs.energyFrac * pl.maxEnergy;
+    // 剛救起來的那一下，舊狀態可能還寫著倒地，先忽略
+    if (r.reviveGuard <= 0) pl.downed = (cs.flags & PF_DOWNED) !== 0;
+    if (r.online) pl.choosing = (cs.flags & PF_CHOOSING) !== 0;
+    if (cs.downCount > pl.downCount) {
+      const st = this.mpStats.get(r.slot);
+      if (st) st.downs += cs.downCount - pl.downCount;
+    }
+    pl.downCount = cs.downCount;
+    r.hpFrac = pl.hp / pl.maxHp;
+    r.level = cs.level;
+    r.kills = cs.kills;
+    const st = this.mpStats.get(r.slot);
+    if (st) {
+      st.level = cs.level;
+      st.kills = cs.kills;
+    }
+  }
+
+  /** 房主：處理隊友送來的事件（擊中、緩速、麻痺、碰撞數值、子彈外觀） */
+  private hostReceive(dt: number): void {
+    const en = this.enemies;
+    if (this.inbox.length > 0) {
+      const idIndex = this.idIndex;
+      idIndex.clear();
+      for (let i = 0; i < en.count; i++) idIndex.set(en.id[i], i);
+      for (const { slot, msg } of this.inbox) {
+        const r = this.remotes.get(slot);
+        if (!r) continue;
+        en.attacker = slot;
+        switch (msg.t) {
+          case 'hits': {
+            const h = msg.h as number[];
+            if (Array.isArray(h)) {
+              for (let k = 0; k + 4 < h.length; k += 5) {
+                const i = idIndex.get(h[k]);
+                if (i === undefined || en.hp[i] <= 0) continue;
+                const dmg = Math.min(5000, Math.max(0, Number(h[k + 1]) || 0));
+                en.hit(i, dmg, Number(h[k + 2]) || 0, Number(h[k + 3]) || 0, Math.min(5, Number(h[k + 4]) || 0));
+              }
+            }
+            const sl = msg.s as number[];
+            if (Array.isArray(sl)) {
+              for (let k = 0; k + 3 < sl.length; k += 4) {
+                const i = idIndex.get(sl[k]);
+                if (i === undefined) continue;
+                const src = sl[k + 3] === 1 ? 'ice' : sl[k + 3] === 2 ? 'puddle' : undefined;
+                en.applySlow(i, Math.max(0.05, Number(sl[k + 1]) || 1), Math.min(10, Number(sl[k + 2]) || 0), src);
+              }
+            }
+            const st = msg.st as number[];
+            if (Array.isArray(st)) {
+              for (let k = 0; k + 1 < st.length; k += 2) {
+                const i = idIndex.get(st[k]);
+                if (i !== undefined) en.applyStun(i, Math.min(5, Number(st[k + 1]) || 0));
+              }
+            }
+            break;
+          }
+          case 'contact': {
+            const c = msg.c as Record<string, unknown>;
+            if (c && typeof c === 'object') {
+              const pc = r.player.contact as Record<string, number | boolean>;
+              for (const k of Object.keys(pc)) {
+                const v = c[k];
+                if (typeof v === typeof pc[k]) pc[k] = v as number | boolean;
+              }
+            }
+            break;
+          }
+          case 'shots':
+            this.receiveShots(slot, msg.b);
+            // 轉給其他隊友
+            this.forwardShots(slot, msg.b);
+            break;
+        }
+      }
+      this.inbox.length = 0;
+      en.attacker = this.mySlot;
+    }
+    for (const r of this.remotes.values()) {
+      r.player.stepRemote(dt);
+      if (r.reviveGuard > 0) r.reviveGuard -= dt;
+    }
+  }
+  private readonly idIndex = new Map<number, number>();
+
+  /** 別人的子彈（只有外觀，不判定傷害） */
+  private receiveShots(slot: number, b: unknown): void {
+    if (!Array.isArray(b)) return;
+    const pr = this.projectiles;
+    const r = this.remotes.get(slot);
+    for (let k = 0; k + 4 < b.length; k += 5) {
+      const vx = Number(b[k + 2]) || 0;
+      const vz = Number(b[k + 3]) || 0;
+      const sp = Math.hypot(vx, vz);
+      if (sp < 0.01) continue;
+      pr.spawn(Number(b[k]) || 0, Number(b[k + 1]) || 0, vx / sp, vz / sp, sp, Math.min(3, Number(b[k + 4]) || 0.5), 0, 0, 2);
+    }
+    r?.player.onShot();
+  }
+
+  private forwardShots(from: number, b: unknown): void {
+    const s = this.session;
+    if (!s || this.mode !== 'host') return;
+    const msg = JSON.stringify({ t: 'shots', s: from, b });
+    for (const r of this.remotes.values()) if (r.slot !== from && r.online) s.sendFast(msg, r.slot);
+  }
+
+  /** 多人：難度隨人數提升（只有房主在算） */
+  private applyTeamScaling(): void {
+    let n = 1;
+    for (const r of this.remotes.values()) if (r.online) n++;
+    const sc = CONFIG.multiplayer.scaling;
+    const k = Math.max(0, Math.min(sc.wave.length - 1, n - 1));
+    this.diff.chunkMax *= sc.chunkMax[k];
+    this.diff.wave *= sc.wave[k];
+    this.diff.hpMul *= sc.hpMul[k];
+    this.spawner.behemothHpMul = sc.behemothHp[k];
+  }
+
+  /** 殭屍尋路目標：還站著的玩家（全倒時用全部） */
+  private flowTargets(): readonly Player[] {
+    const t = this.flowTargetBuf;
+    t.length = 0;
+    for (const q of this.players) if (q.targetable) t.push(q);
+    return t.length > 0 ? t : this.players;
+  }
+  private readonly flowTargetBuf: Player[] = [];
+
+  private updateChunksMulti(): void {
+    const xs = this.chunkXs;
+    const zs = this.chunkZs;
+    xs.length = zs.length = 0;
+    for (const q of this.players) {
+      xs.push(q.x);
+      zs.push(q.z);
+    }
+    this.chunks.updateMulti(xs, zs);
+  }
+  private readonly chunkXs: number[] = [];
+  private readonly chunkZs: number[] = [];
+
+  /** 不能離隊伍中心太遠（40 開始提示，55 走不出去） */
+  private applyTether(): void {
+    const p = this.local.player;
+    let n = 0;
+    let cx = 0;
+    let cz = 0;
+    for (const q of this.players) {
+      if (q !== p && q.remote && q.choosing && !this.isOnline(q)) continue;
+      cx += q.x;
+      cz += q.z;
+      n++;
+    }
+    if (n <= 1) {
+      this.team.setTetherWarn(false);
+      return;
+    }
+    cx /= n;
+    cz /= n;
+    const t = CONFIG.multiplayer.tether;
+    const dx = p.x - cx;
+    const dz = p.z - cz;
+    const d = Math.hypot(dx, dz);
+    if (d > t.maxDist) {
+      p.x = cx + (dx / d) * t.maxDist;
+      p.z = cz + (dz / d) * t.maxDist;
+    }
+    this.team.setTetherWarn(d > t.warnDist);
+  }
+
+  private isOnline(pl: Player): boolean {
+    if (!pl.remote) return true;
+    for (const r of this.remotes.values()) if (r.player === pl) return r.online;
+    return false;
+  }
+
+  /** 自己的多人邏輯（房主與隊友都會跑）：倒地、選卡倒數、送出子彈外觀 */
+  private stepLocalMp(dt: number): void {
+    const p = this.local.player;
+    if (p.hp <= 0 && !p.downed) this.goDown();
+    if (this.levelUpModal.isOpen && p.choosing) {
+      this.lvTimer -= dt;
+      this.levelUpModal.setCountdown(this.lvTimer);
+      if (this.lvTimer <= 0) this.levelUpModal.autoPick();
+    } else if (!p.downed && this.local.progression.pending > 0) {
+      this.openLevelUpMp();
+    }
+    // 子彈外觀每 50ms 送一次
+    this.outShotTimer -= dt;
+    if (this.outShotTimer <= 0 && this.outShots.length > 0) {
+      this.outShotTimer = 0.05;
+      const b = this.outShots.map((v) => Math.round(v * 100) / 100);
+      this.outShots.length = 0;
+      if (this.mode === 'host') this.forwardShots(this.mySlot, b);
+      else this.session?.sendFast(JSON.stringify({ t: 'shots', b }));
+    }
+  }
+
+  /** 自己倒地（多人模式不會直接結束，等隊友來救） */
+  private goDown(): void {
+    const p = this.local.player;
+    p.downed = true;
+    p.downCount++;
+    p.hp = 0;
+    p.reviveProgress = 0;
+    p.setAim(false, 0, 0);
+    this.rig.addTrauma(0.5);
+    this.hud.hurtFlash(1);
+    this.audio.exhausted();
+    const st = this.mpStats.get(this.mySlot);
+    if (st) st.downs++;
+  }
+
+  /** 自己被救起 */
+  private reviveLocal(): void {
+    const p = this.local.player;
+    if (!p.downed) return;
+    const R = CONFIG.multiplayer.revive;
+    p.downed = false;
+    p.hp = Math.max(1, p.maxHp * R.hpRatio);
+    p.invulnTimer = R.invulnTime;
+    p.reviveProgress = 0;
+    this.particles.sparkle(p.x, 1.0, p.z, 0x7dff9a);
+    this.audio.cardPick('heal');
+  }
+
+  private openLevelUpMp(): void {
+    const p = this.local.player;
+    const prog = this.local.progression;
+    const levelShown = prog.level - prog.pending + 1;
+    const choices = prog.rollChoices();
+    const special = choices.find((c) => c.kind === 'special');
+    p.choosing = true;
+    this.lvTimer = CONFIG.multiplayer.levelUpTimeLimit;
+    this.audio.levelUp(special && special.kind === 'special' ? special.def.tier : null);
+    this.levelUpModal.show(levelShown, prog.pending, choices, this.onPickAbility);
+    this.levelUpModal.setCountdown(this.lvTimer);
+  }
+
+  /** 房主每步最後：傷害、救人、擊殺廣播、結算判定、快照 */
+  private hostPostStep(dt: number): void {
+    const s = this.session;
+    if (!s) return;
+    for (const r of this.remotes.values()) {
+      if (r.player.netDamage > 0) {
+        s.send({ t: 'dmg', a: Math.round(r.player.netDamage * 100) / 100 }, r.slot);
+        r.player.netDamage = 0;
+      }
+    }
+    this.updateRevives(dt);
+    if (this.killBatch.length > 0) {
+      s.send({ t: 'kill', k: this.killBatch });
+      this.killBatch = [];
+    }
+    // 全員同時倒地才結束（斷線中的人不算）
+    let standing = 0;
+    let counted = 0;
+    for (const q of this.players) {
+      if (!this.isOnline(q)) continue;
+      counted++;
+      if (!q.downed) standing++;
+    }
+    const st = this.mpStats.get(this.mySlot);
+    if (st) {
+      st.kills = this.local.kills;
+      st.level = this.local.progression.level;
+    }
+    if (counted > 0 && standing === 0) {
+      this.hostGameOver();
+      return;
+    }
+    this.snapTimer -= dt;
+    if (this.snapTimer <= 0) {
+      this.snapTimer += 1 / CONFIG.multiplayer.snapshotHz;
+      if (this.snapTimer < 0) this.snapTimer = 0;
+      this.sendSnapshots();
+    }
+  }
+
+  private reviveTimeOf(pl: Player): number {
+    const t = CONFIG.multiplayer.revive.times;
+    return t[Math.max(0, Math.min(t.length - 1, pl.downCount - 1))];
+  }
+
+  private updateRevives(dt: number): void {
+    const R = CONFIG.multiplayer.revive;
+    const r2 = R.radius * R.radius;
+    for (const q of this.players) {
+      if (!q.downed || !this.isOnline(q)) continue;
+      let rescuers = 0;
+      for (const o of this.players) {
+        if (o === q || o.downed || !this.isOnline(o)) continue;
+        const dx = o.x - q.x;
+        const dz = o.z - q.z;
+        if (dx * dx + dz * dz <= r2) rescuers++;
+      }
+      if (rescuers > 0) {
+        q.reviveProgress += (dt / this.reviveTimeOf(q)) * (rescuers >= 2 ? R.twoRescuerMul : 1);
+      } else {
+        q.reviveProgress = Math.max(0, q.reviveProgress - R.decayPerSec * dt);
+      }
+      if (q.reviveProgress < 1) continue;
+      q.reviveProgress = 0;
+      // 救人次數算給旁邊的每個人
+      for (const o of this.players) {
+        if (o === q || o.downed) continue;
+        const dx = o.x - q.x;
+        const dz = o.z - q.z;
+        if (dx * dx + dz * dz > r2) continue;
+        const st = this.mpStats.get(o.teamIndex);
+        if (st) st.revives++;
+      }
+      if (q === this.local.player) {
+        this.reviveLocal();
+      } else {
+        const r = [...this.remotes.values()].find((m) => m.player === q);
+        if (r) {
+          q.downed = false;
+          q.invulnTimer = R.invulnTime;
+          r.reviveGuard = 0.8;
+          this.session?.send({ t: 'revived' }, r.slot);
+          this.particles.sparkle(q.x, 1.0, q.z, 0x7dff9a);
+        }
+      }
+    }
+  }
+
+  /** 房主：每位隊友一份快照（只放他周圍的殭屍與補給） */
+  private sendSnapshots(): void {
+    const s = this.session;
+    if (!s) return;
+    const w = this.snapWriter;
+    const en = this.enemies;
+    const pk = this.pickups;
+    const ir2 = CONFIG.multiplayer.interestRadius ** 2;
+    this.snapSeq++;
+    for (const r of this.remotes.values()) {
+      if (!r.online) continue;
+      const ox = r.player.x;
+      const oz = r.player.z;
+      w.begin(this.snapSeq, this.time, ox, oz, this.spawner.waveIncoming ? 1 : 0);
+      this.writePlayerState(w, this.mySlot, this.local.player, this.local.progression.level, this.local.kills, true);
+      for (const o of this.remotes.values()) {
+        this.writePlayerState(w, o.slot, o.player, o.level, o.kills, o.online);
+      }
+      for (let i = 0; i < pk.count; i++) {
+        const dx = pk.netX[i] - ox;
+        const dz = pk.netZ[i] - oz;
+        if (dx * dx + dz * dz <= ir2) w.pickup(pk.netType[i], pk.netX[i], pk.netZ[i]);
+      }
+      for (let i = 0; i < en.count; i++) {
+        if (en.hp[i] <= 0) continue;
+        const dx = en.x[i] - ox;
+        const dz = en.z[i] - oz;
+        if (dx * dx + dz * dz > ir2) continue;
+        w.enemy(en.id[i], en.x[i], en.z[i], en.yaw[i], en.kind[i], en.netFlags(i), en.hp[i] / Math.max(1, en.maxHp[i]), en.netAnim(i));
+      }
+      s.sendFast(w.finish(), r.slot);
+    }
+  }
+
+  private writePlayerState(w: SnapshotWriter, slot: number, pl: Player, level: number, kills: number, online: boolean): void {
+    const ps = this.netPS;
+    const aim = pl.aimState;
+    ps.slot = slot;
+    ps.x = pl.x;
+    ps.z = pl.z;
+    ps.yaw = pl.yaw;
+    ps.flags =
+      (pl.downed ? PF_DOWNED : 0) |
+      (pl.choosing && online ? PF_CHOOSING : 0) |
+      (pl.running ? PF_RUNNING : 0) |
+      (aim.aiming ? PF_AIMING : 0) |
+      (pl.moving ? PF_MOVING : 0) |
+      (online ? 0 : PF_OFFLINE);
+    ps.hpFrac = pl.maxHp > 0 ? pl.hp / pl.maxHp : 0;
+    ps.energyFrac = pl.maxEnergy > 0 ? pl.energy / pl.maxEnergy : 0;
+    ps.revive = pl.reviveProgress;
+    ps.downCount = pl.downCount;
+    ps.moveX = pl.moveX;
+    ps.moveZ = pl.moveZ;
+    ps.aimX = aim.x;
+    ps.aimZ = aim.z;
+    ps.level = level;
+    ps.kills = kills;
+    w.player(ps);
+  }
+
+  // ── 隊友端 ──
+
+  /** 隊友端：套用最新的快照（殭屍、補給、其他玩家、時間） */
+  private applySnapshot(): void {
+    const d = this.snapData;
+    this.enemies.applyNet(d.nEnemies, d.enemyId, d.enemyX, d.enemyZ, d.enemyYaw, d.enemyKind, d.enemyFlags, d.enemyHp, d.enemyAnim);
+    this.pickups.applyNet(d.nPickups, d.pickupType, d.pickupX, d.pickupZ);
+    this.time = d.time;
+    this.netWaveIncoming = (d.flags & 1) !== 0;
+    for (let k = 0; k < d.nPlayers; k++) {
+      const ps = d.players[k];
+      if (ps.slot === this.mySlot) {
+        this.local.player.reviveProgress = ps.revive;
+        continue;
+      }
+      const r = this.remotes.get(ps.slot);
+      if (!r) continue;
+      const pl = r.player;
+      pl.setNetState(ps.x, ps.z, ps.yaw, ps.moveX, ps.moveZ, (ps.flags & PF_RUNNING) !== 0, (ps.flags & PF_AIMING) !== 0, ps.aimX, ps.aimZ);
+      pl.downed = (ps.flags & PF_DOWNED) !== 0;
+      pl.choosing = (ps.flags & (PF_CHOOSING | PF_OFFLINE)) !== 0;
+      pl.reviveProgress = ps.revive;
+      pl.downCount = ps.downCount;
+      pl.hp = ps.hpFrac * pl.maxHp;
+      r.hpFrac = ps.hpFrac;
+      r.level = ps.level;
+      r.kills = ps.kills;
+      r.online = (ps.flags & PF_OFFLINE) === 0;
+      const m = this.members.find((q) => q.slot === ps.slot);
+      if (m) m.online = r.online;
+    }
+  }
+  private netWaveIncoming = false;
+
+  /** 隊友端的邏輯步：自己的移動與武器照常跑，殭屍跟著房主的快照 */
+  private stepClient(dt: number): void {
+    const p = this.local.player;
+    const en = this.enemies;
+    this.clientReceive();
+    if (this.hostPaused) return;
+    en.netTick(dt);
+    for (const r of this.remotes.values()) r.player.stepRemote(dt);
+    this.hash.build(en.x, en.z, en.count);
+    this.readInput();
+    const lastStandMul = this.updateLocalBuffs(dt);
+    const wasExhausted = p.exhausted;
+    p.godMode = this.debugInvincible;
+    p.update(dt, this.intent, this.chunks);
+    if (!wasExhausted && p.exhausted) this.audio.exhausted();
+    this.applyTether();
+    this.updateChunksMulti();
+    en.attacker = this.mySlot;
+    this.boulders.update(dt, p, this.particles, {
+      onImpact: () => {
+        this.rig.addTrauma(CONFIG.behemoth.impactTrauma);
+        this.audio.boulderImpact();
+      },
+    });
+    if (!p.downed) this.stepLocalWeapons(dt);
+    if (this.netWaveIncoming && !this.prevWaveIncoming) this.audio.waveWarning();
+    this.prevWaveIncoming = this.netWaveIncoming;
+    this.updateBgmIntensity(dt, this.netWaveIncoming);
+    this.stepShooting(dt, lastStandMul);
+    this.updateZombieVoices(dt);
+    if (!this.hasSnap) this.time += dt;
+    this.stepLocalMp(dt);
+    this.clientSend(dt);
+  }
+
+  private clientReceive(): void {
+    if (this.inbox.length === 0) return;
+    const p = this.local.player;
+    const fx = this.local.progression.specials;
+    const ls = fx.has('lifesteal') ? CONFIG.specialUpgrades.lifesteal : null;
+    let stolen = 0;
+    for (const { msg } of this.inbox) {
+      switch (msg.t) {
+        case 'dmg':
+          p.applyNetDamage(Math.min(500, Math.max(0, Number(msg.a) || 0)));
+          break;
+        case 'kill': {
+          const k = msg.k as number[];
+          if (!Array.isArray(k)) break;
+          for (let j = 0; j + 3 < k.length; j += 4) {
+            const x = Number(k[j]);
+            const z = Number(k[j + 1]);
+            const kind = Number(k[j + 2]) | 0;
+            const by = Number(k[j + 3]) | 0;
+            if (!CONFIG.enemy.kinds[kind]) continue;
+            const isTank = kind === TANK;
+            const isBehemoth = kind === BEHEMOTH;
+            if (by === this.mySlot) {
+              this.local.kills++;
+              if (ls) stolen += isBehemoth ? ls.behemothHealPct : isTank ? ls.tankHealPct : ls.healPct;
+              this.local.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[kind].xp * p.stats.xpMul);
+            }
+            this.particles.death(x, z);
+            if (isBehemoth) this.particles.boulderSmash(x, z, 1.5);
+            if (Math.abs(x - p.x) < 30 && Math.abs(z - p.z) < 30) this.audio.zombieDeath(isTank || isBehemoth);
+          }
+          break;
+        }
+        case 'pick': {
+          const t = Number(msg.k) as PickupType;
+          if (t === HEAL || t === ENERGY || t === CANDY) this.collectPickup(t);
+          break;
+        }
+        case 'bh': {
+          const a = msg.a as number[];
+          if (!Array.isArray(a)) break;
+          if (msg.e === 'w') {
+            this.boulders.startWindup(a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+            this.audio.behemothRoar();
+          } else if (msg.e === 'r') {
+            this.boulders.releaseThrow(a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+            this.audio.boulderThrow();
+          } else if (msg.e === 'c') {
+            this.boulders.cancelWindup(a[0]);
+          }
+          break;
+        }
+        case 'wave':
+          if (msg.e === 'spawn') this.onWaveSpawned(msg.bh === true);
+          break;
+        case 'revived':
+          this.reviveLocal();
+          break;
+        case 'shots':
+          this.receiveShots(Number(msg.s) | 0, msg.b);
+          break;
+      }
+    }
+    this.inbox.length = 0;
+    this.applyLifesteal(stolen);
+  }
+
+  private clientSend(dt: number): void {
+    const s = this.session;
+    if (!s) return;
+    const p = this.local.player;
+    if (this.outHits.length > 0 || this.outSlows.length > 0 || this.outStuns.length > 0) {
+      s.send({ t: 'hits', h: this.outHits, s: this.outSlows, st: this.outStuns });
+      this.outHits = [];
+      this.outSlows = [];
+      this.outStuns = [];
+    }
+    // 碰撞數值（反甲、衝撞）有變才送
+    this.contactTimer -= dt;
+    if (this.contactTimer <= 0) {
+      this.contactTimer = 0.5;
+      const json = JSON.stringify(p.contact);
+      if (json !== this.lastContactJson) {
+        this.lastContactJson = json;
+        s.send({ t: 'contact', c: p.contact });
+      }
+    }
+    this.stateTimer -= dt;
+    if (this.stateTimer > 0) return;
+    this.stateTimer += 1 / CONFIG.multiplayer.inputHz;
+    if (this.stateTimer < 0) this.stateTimer = 0;
+    const cs = this.clientState;
+    const aim = p.aimState;
+    cs.x = p.x;
+    cs.z = p.z;
+    cs.yaw = p.yaw;
+    cs.flags =
+      (p.downed ? PF_DOWNED : 0) |
+      (p.choosing ? PF_CHOOSING : 0) |
+      (p.running ? PF_RUNNING : 0) |
+      (aim.aiming ? PF_AIMING : 0) |
+      (p.moving ? PF_MOVING : 0);
+    cs.hp = p.hp;
+    cs.maxHp = p.maxHp;
+    cs.energyFrac = p.maxEnergy > 0 ? p.energy / p.maxEnergy : 0;
+    cs.downCount = p.downCount;
+    cs.moveX = p.moveX;
+    cs.moveZ = p.moveZ;
+    cs.aimX = aim.x;
+    cs.aimZ = aim.z;
+    cs.level = this.local.progression.level;
+    cs.kills = this.local.kills;
+    s.sendFast(encodeClientState(cs));
+  }
+
+  // ── 結算 ──
+
+  private hostGameOver(): void {
+    const s = this.session;
+    if (!s) return;
+    const rows: MpResultRow[] = s.lobby.players.map((lp) => {
+      const st = this.mpStats.get(lp.slot) ?? { kills: 0, downs: 0, revives: 0, level: 1, candies: 0 };
+      return { slot: lp.slot, name: lp.name, color: lp.color, kills: st.kills, level: st.level, downs: st.downs, revives: st.revives };
+    });
+    s.send({ t: 'over', stats: rows, time: this.time });
+    this.showMpGameOver(rows, this.time);
+  }
+
+  private showMpGameOver(rows: MpResultRow[], time: number): void {
+    if (this.state === 'gameover') return;
+    this.state = 'gameover';
+    this.releaseInputs();
+    this.levelUpModal.hide();
+    this.local.player.choosing = false;
+    this.hud.setWaveWarning(false);
+    this.hud.hideSynergyBanner();
+    this.team.setDowned(false, 0, 0, false);
+    this.audio.stopBgm(0.35);
+    this.audio.gameOver(false);
+    const res = recordMultiplayerCandies(this.local.candies, this.difficultyId);
+    const mode = getDifficultyMode(this.difficultyId);
+    const host = this.mode === 'host';
+    const safe = Array.isArray(rows) ? rows : [];
+    const esc = (v: unknown): string => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    const table = safe
+      .map(
+        (r) =>
+          `<tr class="${r.slot === this.mySlot ? 'me' : ''}" style="--pc:${colorHex(String(r.color))}">` +
+          `<td><span class="tm-dot"></span>${esc(r.name)}</td><td>${Number(r.level) | 0}</td><td>${Number(r.kills) | 0}</td>` +
+          `<td>${Number(r.revives) | 0}</td><td>${Number(r.downs) | 0}</td></tr>`,
+      )
+      .join('');
+    const candyDisplay =
+      res.candyMul > 1
+        ? `<b class="go-candy-formula">+${res.finalCandies}<small>${res.baseCandies}×${res.candyMul}</small></b>`
+        : `<b>+${res.finalCandies}</b>`;
+    this.gameOverOverlay.innerHTML =
+      `<div class="px-title big">GAME OVER</div>` +
+      `<div class="ov-sub">全員倒下了　<span class="go-diff" style="--diff-color:${mode.color}">${mode.label}</span>　存活 ${fmtTime(time)}</div>` +
+      `<table class="go-team px-box"><tr><th>玩家</th><th>等級</th><th>擊殺</th><th>救人</th><th>倒地</th></tr>${table}</table>` +
+      `<div class="go-candy">你的奶糖 ${candyDisplay}　存款 ${res.candyBank}</div>` +
+      `<div class="go-actions">` +
+      `<button type="button" class="go-leave px-btn secondary">離開房間</button>` +
+      (host
+        ? `<button type="button" class="go-room px-btn">▶ 回到房間</button>`
+        : `<div class="go-wait blink-slow">等房主回到房間…</div>`) +
+      `</div>`;
+    this.gameOverOverlay.classList.add('visible');
+  }
+
+  /** 結束這一場多人遊戲（回房間或離開前） */
+  private endMpRun(): void {
+    this.clearRemotes();
+    this.players = [this.local.player];
+    this.members = [];
+    this.team.setTeam([]);
+    this.team.setVisible(false);
+    this.team.setTetherWarn(false);
+    this.team.setDowned(false, 0, 0, false);
+    this.team.setHostPaused(false);
+    this.local.player.setTeamColor(null);
+    this.local.player.teamIndex = 0;
+    this.enemies.netSink = null;
+    this.enemies.attacker = 0;
+    this.spawner.enabled = true;
+    this.pickups.enabled = true;
+    this.spawner.behemothHpMul = 1;
+    this.mode = 'sp';
+    this.mySlot = 0;
+    this.hostPaused = false;
+    this.inbox.length = 0;
+    this.gameOverOverlay.classList.remove('visible');
+    this.levelUpModal.hide();
+    this.returnToMenu(false);
+  }
+
+  /** 結算畫面：離開房間 */
+  private leaveMp(): void {
+    const s = this.session;
+    this.session = null;
+    s?.leave();
+    this.endMpRun();
+    this.titleScreen.show(loadSave());
+  }
+
+  /** 房主在結算畫面按「回到房間」 */
+  private hostBackToRoom(): void {
+    const s = this.session;
+    if (!s || this.mode !== 'host') return;
+    s.backToRoom();
+    this.endMpRun();
+    this.lobby.showRoom(s);
+  }
+
   // ── 每幀渲染 ──
   private render = (alpha: number, frameDt: number): void => {
     const p = this.local.player;
@@ -1055,6 +2179,7 @@ export class Game {
     const dt = playing ? frameDt : 0;
 
     p.render(a, playing || inMenu ? frameDt : 0);
+    for (const r of this.remotes.values()) r.player.render(a, dt);
     this.local.buddy.render(a, dt);
     this.local.dog.render(a, dt);
     this.local.star.render(a, dt);
@@ -1120,7 +2245,10 @@ export class Game {
 
     this.hud.update(p, this.time, this.local.kills, this.local.candies, this.local.progression.level, this.local.progression.xpFrac);
     this.hud.updateSpecials(this.local.progression.specials);
-    this.hud.setWaveWarning(this.state === 'playing' && this.spawner.waveIncoming);
+    this.hud.setWaveWarning(
+      this.state === 'playing' && (this.mode === 'client' ? this.netWaveIncoming : this.spawner.waveIncoming),
+    );
+    if (this.mode !== 'sp') this.updateTeamUi();
     // 投影視野內巨石巨屍的頭頂精簡像素血條
     let bossBarN = 0;
     if (this.state === 'playing' || this.state === 'paused' || this.state === 'levelup') {
@@ -1159,6 +2287,27 @@ export class Game {
       );
     });
   };
+
+  /** 隊友名牌、箭頭、隊伍列表、自己倒地提示 */
+  private updateTeamUi(): void {
+    const p = this.local.player;
+    for (const m of this.members) {
+      if (m.local) {
+        m.hpFrac = p.maxHp > 0 ? p.hp / p.maxHp : 0;
+        m.level = this.local.progression.level;
+        continue;
+      }
+      const r = this.remotes.get(m.slot);
+      if (!r) continue;
+      m.hpFrac = r.hpFrac;
+      m.level = r.level;
+      m.online = r.online;
+    }
+    this.team.update(this.rig, this.members, p);
+    let anyoneStanding = false;
+    for (const q of this.players) if (q !== p && !q.downed && this.isOnline(q)) anyoneStanding = true;
+    this.team.setDowned(p.downed && this.state !== 'gameover', p.reviveProgress, this.reviveTimeOf(p), anyoneStanding);
+  }
 
   // ── 除錯工具（?debug） ──
   private setupDebug(): void {

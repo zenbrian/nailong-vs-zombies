@@ -32,7 +32,8 @@ export class FlowField {
   private oz = Number.NaN;
   private seed = -1;
   private timer = 0;
-  private targetCell = -1;
+  private targetKey = '';
+  private readonly targetCells: number[] = [];
   private ready = false;
 
   /** 除錯統計：上次重算花的時間（毫秒）與重算次數 */
@@ -50,11 +51,31 @@ export class FlowField {
     this.entNext = new Int32Array(total * 8 + 1);
   }
 
-  /** 每個邏輯步呼叫：必要時重新對齊格子、重畫障礙、重算距離 */
+  /** 單人：以一個點為目標 */
   update(dt: number, px: number, pz: number, chunks: ChunkManager): void {
+    this.single[0].x = px;
+    this.single[0].z = pz;
+    this.updateMulti(dt, this.single, chunks);
+  }
+  private readonly single = [{ x: 0, z: 0 }];
+
+  /**
+   * 每個邏輯步呼叫：必要時重新對齊格子、重畫障礙、重算距離。
+   * 多人模式有好幾個目標（每個能追的玩家），格子以他們的中心對齊，距離是「到最近那個玩家」的路徑長。
+   */
+  updateMulti(dt: number, targets: readonly { x: number; z: number }[], chunks: ChunkManager): void {
+    if (targets.length === 0) return;
     const f = CONFIG.enemy.flowField;
     const half = (this.n * this.cs) / 2;
     const snap = f.recenterSnap;
+    let px = 0;
+    let pz = 0;
+    for (const t of targets) {
+      px += t.x;
+      pz += t.z;
+    }
+    px /= targets.length;
+    pz /= targets.length;
     const ox = Math.floor(px / snap) * snap + snap / 2 - half;
     const oz = Math.floor(pz / snap) * snap + snap / 2 - half;
     let force = false;
@@ -67,12 +88,23 @@ export class FlowField {
     }
 
     this.timer -= dt;
-    const tc = this.cellIndex(px, pz);
-    if (tc < 0) return;
-    if (force || (tc !== this.targetCell && this.timer <= 0)) {
+    let key = '';
+    let any = false;
+    for (const t of targets) {
+      const tc = this.cellIndex(t.x, t.z);
+      key += tc + ',';
+      if (tc >= 0) any = true;
+    }
+    if (!any) return;
+    if (force || (key !== this.targetKey && this.timer <= 0)) {
       this.timer = f.interval;
-      this.targetCell = tc;
-      this.solve(tc);
+      this.targetKey = key;
+      this.targetCells.length = 0;
+      for (const t of targets) {
+        const tc = this.cellIndex(t.x, t.z);
+        if (tc >= 0) this.targetCells.push(tc);
+      }
+      this.solve(this.targetCells);
     }
   }
 
@@ -80,7 +112,7 @@ export class FlowField {
    * 查 (x, z) 該往哪走：寫入單位向量 out，回傳 true。
    * 回傳 false = 不在格子內或走不到，呼叫端改用直線追。
    */
-  sample(x: number, z: number, out: { x: number; z: number }): boolean {
+  sample(x: number, z: number, out: { x: number; z: number }, targetX?: number, targetZ?: number): boolean {
     if (!this.ready) return false;
     const n = this.n;
     const gx = Math.floor((x - this.ox) / this.cs);
@@ -93,7 +125,8 @@ export class FlowField {
 
     // 路徑距離跟直線差不多 → 中間沒有障礙，直接朝奶蛙走（避免格子造成的 45° 鋸齒）
     if (here < INF) {
-      const t = this.targetCell;
+      const tc = targetX !== undefined && targetZ !== undefined ? this.cellIndex(targetX, targetZ) : -1;
+      const t = tc >= 0 ? tc : (this.targetCells[0] ?? 0);
       const ax = Math.abs(gx - (t % n));
       const az = Math.abs(gz - ((t / n) | 0));
       const octile = ORTH * Math.max(ax, az) + (DIAG - ORTH) * Math.min(ax, az);
@@ -182,7 +215,7 @@ export class FlowField {
   }
 
   /** Dial 演算法（整數成本的 Dijkstra）：從奶蛙那格往外算到每格的路徑距離 */
-  private solve(target: number): void {
+  private solve(targets: readonly number[]): void {
     const t0 = performance.now();
     const n = this.n;
     const dist = this.dist;
@@ -200,8 +233,11 @@ export class FlowField {
       head[b] = ent++;
     };
 
-    dist[target] = 0;
-    push(target, 0);
+    for (const t of targets) {
+      if (dist[t] === 0) continue;
+      dist[t] = 0;
+      push(t, 0);
+    }
     let cur = 0;
     let empty = 0;
     while (empty < BUCKETS) {

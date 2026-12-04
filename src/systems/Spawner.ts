@@ -44,6 +44,9 @@ export class Spawner {
     despawned: 0,
   };
 
+  /** 多人模式的隊友端不刷怪（殭屍都是房主生的） */
+  enabled = true;
+
   constructor(
     private readonly chunks: ChunkManager,
     private readonly enemies: EnemySystem,
@@ -51,7 +54,9 @@ export class Spawner {
     /** 追擊尋路的流場；有給的話，刷怪會避開走不到奶蛙的死角 */
     private readonly flow?: FlowField,
   ) {
-    chunks.onChunkActivated((cx, cz) => this.pending.push(cx, cz));
+    chunks.onChunkActivated((cx, cz) => {
+      if (this.enabled) this.pending.push(cx, cz);
+    });
   }
 
   reset(): void {
@@ -71,23 +76,34 @@ export class Spawner {
     return Math.min(bh.maxPerWave, 1 + steps);
   }
 
-  update(dt: number, time: number, p: Player, diff: DifficultyParams): void {
+  /**
+   * ps：所有玩家（單人模式只有一個）。屍潮平均分給還站著的玩家，各自被圍一圈；
+   * 生成點、清除、回收都看「離最近的玩家」多遠。
+   */
+  update(dt: number, time: number, ps: readonly Player[], diff: DifficultyParams): void {
     // (C) 屍潮
     this.waveTimer -= dt;
     if (this.waveTimer <= 0) {
       this.waveTimer += CONFIG.spawner.waveInterval;
-      this.spawnWave(time, p, diff);
+      this.wavesSpawned++;
+      this.lastWaveHadBehemoth = false;
+      const standing = ps.filter((p) => !p.downed);
+      const targets = standing.length > 0 ? standing : ps;
+      const each = Math.round(diff.wave) / targets.length;
+      for (let k = 0; k < targets.length; k++) {
+        // 小數部分輪流分配，總數維持 diff.wave
+        const n = Math.floor(each * (k + 1)) - Math.floor(each * k);
+        this.spawnWave(targets[k], ps, n, diff);
+      }
+      this.spawnBehemoths(time, targets[Math.floor(Math.random() * targets.length)], ps, diff);
     }
     // (A) 區塊刷怪
-    this.processChunks(time, p, diff);
+    this.processChunks(time, ps, diff);
   }
 
-  private spawnWave(time: number, p: Player, diff: DifficultyParams): void {
+  private spawnWave(p: Player, ps: readonly Player[], n: number, diff: DifficultyParams): void {
     const s = CONFIG.spawner;
-    const n = Math.round(diff.wave);
     const offset = Math.random() * Math.PI * 2;
-    this.wavesSpawned++;
-    this.lastWaveHadBehemoth = false;
     const step = (Math.PI * 2) / Math.max(1, n);
     // 坦克平均分散在包圍圈上（例如 3 隻就每隔 1/3 圈一隻）
     const tanks = Math.min(n, Math.floor(diff.tanks));
@@ -117,7 +133,7 @@ export class Spawner {
         }
       }
       if (!ok) continue;
-      if (!this.makeRoom(p)) {
+      if (!this.makeRoom(ps)) {
         this.stats.skippedFull++;
         return;
       }
@@ -125,8 +141,12 @@ export class Spawner {
       this.stats.waveSpawned++;
       if (kind === TANK) this.stats.tanksSpawned++;
     }
+  }
 
-    // 2:00 起屍潮額外刷新巨石巨屍（遵守場上同時存活上限，確保玩家仍可閃避）
+  /** 2:00 起屍潮額外刷新巨石巨屍（遵守場上同時存活上限，確保玩家仍可閃避） */
+  private spawnBehemoths(time: number, p: Player, ps: readonly Player[], diff: DifficultyParams): void {
+    const s = CONFIG.spawner;
+    const offset = Math.random() * Math.PI * 2;
     const bh = CONFIG.behemoth;
     const quota = this.behemothQuotaAt(time);
     const room = Math.max(0, Math.min(bh.maxAlive, bh.hardMax) - this.enemies.countByKind(BEHEMOTH));
@@ -151,11 +171,11 @@ export class Spawner {
           }
         }
         if (!ok) continue;
-        if (!this.makeRoom(p)) {
+        if (!this.makeRoom(ps)) {
           this.stats.skippedFull++;
           break;
         }
-        this.enemies.spawn(bx, bz, CHASE, diff.hpMul, BEHEMOTH, true);
+        this.enemies.spawn(bx, bz, CHASE, diff.hpMul * this.behemothHpMul, BEHEMOTH, true);
         this.stats.waveSpawned++;
         this.stats.behemothsSpawned++;
         this.lastWaveHadBehemoth = true;
@@ -163,35 +183,60 @@ export class Spawner {
     }
   }
 
-  private processChunks(time: number, p: Player, diff: DifficultyParams): void {
+  private processChunks(time: number, ps: readonly Player[], diff: DifficultyParams): void {
     if (this.pending.length === 0) return;
-    const [pcx, pcz] = ChunkManager.chunkOf(p.x, p.z);
     const opening = time < 1;
     for (let k = 0; k < this.pending.length; k += 2) {
       const cx = this.pending[k];
       const cz = this.pending[k + 1];
-      if (cx === pcx && cz === pcz) continue; // 玩家所在的區塊不刷
-      this.spawnInChunk(cx, cz, time, p, diff, opening);
+      // 有玩家站在裡面的區塊不刷
+      let occupied = false;
+      for (const p of ps) {
+        const [pcx, pcz] = ChunkManager.chunkOf(p.x, p.z);
+        if (cx === pcx && cz === pcz) occupied = true;
+      }
+      if (occupied) continue;
+      this.spawnInChunk(cx, cz, time, ps, diff, opening);
     }
     this.pending.length = 0;
   }
 
-  /** 移除太遠的殭屍（相當於所在區塊已被回收）。不掉寶石、不算擊殺。 */
-  despawnFar(p: Player): void {
+  /** 巨石巨屍血量倍率（多人模式依人數提高，Game 設定） */
+  behemothHpMul = 1;
+
+  /** (x, z) 離最近的玩家的距離平方 */
+  private nearest2(x: number, z: number, ps: readonly Player[]): number {
+    let best = Infinity;
+    for (const p of ps) {
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const d = dx * dx + dz * dz;
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  /** 移除離所有玩家都太遠的殭屍（相當於所在區塊已被回收）。不掉寶石、不算擊殺。 */
+  despawnFar(ps: readonly Player[]): void {
     const e = this.enemies;
     const d2max = CONFIG.enemy.despawnDist ** 2;
     for (let i = e.count - 1; i >= 0; i--) {
       if (e.horde[i]) continue; // 屍潮殭屍追到死，不回收
-      const dx = e.x[i] - p.x;
-      const dz = e.z[i] - p.z;
-      if (dx * dx + dz * dz > d2max) {
+      if (this.nearest2(e.x[i], e.z[i], ps) > d2max) {
         e.remove(i);
         this.stats.despawned++;
       }
     }
   }
 
-  private spawnInChunk(cx: number, cz: number, time: number, p: Player, diff: DifficultyParams, opening: boolean): void {
+  private spawnInChunk(
+    cx: number,
+    cz: number,
+    time: number,
+    p: readonly Player[],
+    diff: DifficultyParams,
+    opening: boolean,
+  ): void {
     const s = CONFIG.spawner;
     const key = `${cx},${cz}`;
     const last = this.lastSpawnAt.get(key);
@@ -230,7 +275,7 @@ export class Spawner {
   }
 
   /** 滿額時清掉一隻：距離 > cullMinDist 且在畫面外，閒晃的優先、越遠越優先 */
-  private makeRoom(p: Player): boolean {
+  private makeRoom(ps: readonly Player[]): boolean {
     const e = this.enemies;
     if (e.count < e.max) return true;
     const min2 = CONFIG.enemy.cullMinDist ** 2;
@@ -239,9 +284,7 @@ export class Spawner {
     let bestScore = -1;
     for (let i = 0; i < e.count; i++) {
       if (e.horde[i]) continue; // 屍潮殭屍追到死，不清除
-      const dx = e.x[i] - p.x;
-      const dz = e.z[i] - p.z;
-      const d2 = dx * dx + dz * dz;
+      const d2 = this.nearest2(e.x[i], e.z[i], ps);
       if (d2 <= min2) continue;
       // 閒晃的殭屍分數加一大截，確保優先被清
       const score = d2 + (e.state[i] === CHASE ? 0 : 1e6);
@@ -256,7 +299,7 @@ export class Spawner {
     return true;
   }
 
-  private randomPointInChunk(cx: number, cz: number, p: Player): boolean {
+  private randomPointInChunk(cx: number, cz: number, p: readonly Player[]): boolean {
     const size = CONFIG.world.chunkSize;
     for (let t = 0; t < CONFIG.spawner.pointRetries; t++) {
       const x = (cx + Math.random() - 0.5) * size;
@@ -270,7 +313,7 @@ export class Spawner {
     return false;
   }
 
-  private pointNear(x: number, z: number, p: Player): boolean {
+  private pointNear(x: number, z: number, p: readonly Player[]): boolean {
     const r = CONFIG.spawner.groupRadius;
     for (let t = 0; t < CONFIG.spawner.pointRetries; t++) {
       const a = Math.random() * Math.PI * 2;
@@ -286,12 +329,10 @@ export class Spawner {
     return false;
   }
 
-  private valid(x: number, z: number, p: Player): boolean {
+  private valid(x: number, z: number, ps: readonly Player[]): boolean {
     const s = CONFIG.spawner;
-    const dx = x - p.x;
-    const dz = z - p.z;
     // 只看距離、不看鏡頭：minPlayerDist 已大於正常鏡頭看得到的最遠處，除錯縮放也不影響刷怪
-    if (dx * dx + dz * dz < s.minPlayerDist ** 2) return false;
+    if (this.nearest2(x, z, ps) < s.minPlayerDist ** 2) return false;
     if (this.chunks.isBlocked(x, z, CONFIG.enemy.radius + 0.2)) return false;
     // 被建築完全圍住、走不到奶蛙的死角不刷（流場還沒算好或超出範圍時不擋）
     return !this.flow || this.flow.isReachable(x, z);
