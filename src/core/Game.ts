@@ -1429,6 +1429,9 @@ export class Game {
     this.projectiles.overchargeTier = 0;
     this.applySpecialVisuals();
     this.spawner.reset();
+    // 單人 Boss 模式：屍潮固定排在每個 Boss 週期中段，跟 Boss 錯開
+    // （Boss 戰時兩個時鐘都停，所以一直對得上：75 秒屍潮 → 150 秒廣播 → 210 秒 Boss）
+    if (this.mode === 'sp' && CONFIG.boss.enabled) this.spawner.setWaveSchedule(CONFIG.boss.waveAt, CONFIG.boss.interval);
     if (freshMap) {
       this.chunks.reset(seed);
       this.chunks.update(this.local.player.x, this.local.player.z); // 重新載入開局區塊 → 觸發開局刷怪

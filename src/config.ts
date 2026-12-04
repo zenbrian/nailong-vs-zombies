@@ -536,6 +536,7 @@ export const CONFIG = {
     enrageSpeedMul: 1.3,
     enrageDamageMul: 1.2,
     stunMul: 0.2, // 定身時間倍率（避免被控到死）
+    waveAt: 75, // 每個 Boss 週期第幾秒來屍潮（之後每 interval 秒一波，離 Boss 登場 135 秒、離廣播 75 秒）
     // Boss 戰期間完全不刷殭屍（屍潮、地圖刷怪都停；見 Spawner.spawnPaused）
     // 獎勵
     rewardCandies: 5, // 每打倒一隻掉幾顆奶糖

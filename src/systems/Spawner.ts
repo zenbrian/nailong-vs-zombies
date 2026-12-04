@@ -34,6 +34,14 @@ export class Spawner {
   private activeWave: ActiveWave | null = null;
   /** Boss 戰期間暫停所有刷怪：屍潮計時、正在湧出的那一波、地圖區塊刷怪都停 */
   spawnPaused = false;
+  /** 屍潮間隔（預設 CONFIG.spawner.waveInterval；單人 Boss 模式改成跟 Boss 週期一樣） */
+  private waveEvery: number = CONFIG.spawner.waveInterval;
+
+  /** 換屍潮時程：first 秒來第一波，之後每 every 秒一波 */
+  setWaveSchedule(first: number, every: number): void {
+    this.waveTimer = first;
+    this.waveEvery = every;
+  }
 
   /** 距離下一波屍潮還有幾秒 */
   get secondsToWave(): number {
@@ -77,6 +85,7 @@ export class Spawner {
     this.pending.length = 0;
     this.lastSpawnAt.clear();
     this.waveTimer = CONFIG.spawner.firstWaveAt;
+    this.waveEvery = CONFIG.spawner.waveInterval;
     this.activeWave = null;
     this.spawnPaused = false;
     this.wavesSpawned = 0;
@@ -111,7 +120,7 @@ export class Spawner {
     }
     this.waveTimer -= dt;
     if (this.waveTimer <= 0) {
-      this.waveTimer += CONFIG.spawner.waveInterval;
+      this.waveTimer += this.waveEvery;
       this.wavesSpawned++;
       this.lastWaveHadBehemoth = false;
       const total = Math.max(1, Math.round(diff.wave));
