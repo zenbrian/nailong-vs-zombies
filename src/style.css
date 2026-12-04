@@ -1613,47 +1613,7 @@ body::after {
   border-color: rgba(255, 210, 63, 0.4);
 }
 
-/* ── HUD 左上角：已啟動連動徽章列 ── */
-.hud-synergies {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  max-width: 280px;
-}
-.hud-synergies.empty {
-  display: none;
-}
-.syn-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 6px;
-  font-size: 11px;
-  color: var(--px-white);
-  background: rgba(18, 9, 34, 0.86);
-  border: 1px solid var(--syn-color, var(--px-teal));
-  box-shadow: 0 0 8px rgba(0, 0, 0, 0.55);
-}
-.syn-chip.awakened {
-  background: linear-gradient(90deg, rgba(84, 22, 102, 0.92), rgba(34, 14, 58, 0.92));
-  box-shadow: 0 0 10px var(--syn-color, #ff70f0);
-}
-.syn-chip-icon {
-  font-size: 12px;
-  line-height: 1;
-}
-.syn-chip-name {
-  text-shadow: 1px 1px 0 var(--px-ink);
-}
-.syn-chip-max {
-  font-family: var(--font-num);
-  font-size: 6px;
-  padding: 1px 3px;
-  background: var(--px-gold);
-  color: var(--px-ink);
-}
-
-/* ── 連動啟動／覺醒霓虹街機快訊橫幅 ── */
+/* ── 連動啟動／強化霓虹快訊橫幅 ── */
 #synergy-banner {
   position: fixed;
   top: calc(var(--safe-t) + 64px);

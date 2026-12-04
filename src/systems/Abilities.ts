@@ -80,28 +80,28 @@ export interface AbilityDef {
 export const ABILITIES: readonly AbilityDef[] = [
   { id: 'dmg', name: '奶泡增量', category: '攻擊', icon: '💥', describe: () => '主武器傷害 +40%' },
   { id: 'rate', name: '連發', category: '攻擊', icon: '⏩', describe: () => '主武器攻速 +15%' },
-  { id: 'multi', name: '散射', category: '攻擊', icon: '🔱', describe: () => '每次多發射 1 顆奶泡（多出的打中同一隻只算 40% 傷害）' },
-  { id: 'pierce', name: '貫穿', category: '攻擊', icon: '🎯', describe: () => '奶泡可多穿透 1 隻殭屍' },
+  { id: 'multi', name: '散射', category: '攻擊', icon: '🔱', describe: () => '多發射 1 顆奶泡' },
+  { id: 'pierce', name: '貫穿', category: '攻擊', icon: '🎯', describe: () => '子彈多穿透 1 隻' },
   {
     id: 'orbit',
     name: '電漿球',
     category: '攻擊',
     icon: '🔮',
-    describe: (lv) => (lv === 1 ? `取得 ${CONFIG.orbitShield.baseCount} 顆繞著你轉的電漿球，碰到殭屍就電` : '電漿球 +1 顆、傷害 +20%'),
+    describe: (lv) => (lv === 1 ? `環繞 ${CONFIG.orbitShield.baseCount} 顆電漿球電擊周圍` : '電漿球 +1、傷害 +20%'),
   },
   {
     id: 'shock',
     name: '震波',
     category: '攻擊',
     icon: '💫',
-    describe: (lv) => (lv === 1 ? `每 ${CONFIG.shockwave.cooldown} 秒震開周圍的殭屍` : '震波範圍 +15%、冷卻 -10%'),
+    describe: (lv) => (lv === 1 ? '週期性震開周圍殭屍' : '範圍 +15%、冷卻 -10%'),
   },
   {
     id: 'hp',
     name: '厚臉皮',
     category: '血量',
     icon: '❤️',
-    describe: () => '最大血量 +20，並回滿血',
+    describe: () => '最大血量 +20 並回滿',
     onPick: (t) => {
       t.player.hp = t.player.maxHp;
     },
@@ -116,15 +116,15 @@ export const ABILITIES: readonly AbilityDef[] = [
       t.player.energy = Math.min(t.player.maxEnergy, t.player.energy + 20);
     },
   },
-  { id: 'regen', name: '喘口氣', category: '能量', icon: '🌬️', describe: () => '能量回復速度 +20%' },
-  { id: 'runCost', name: '省力跑法', category: '能量', icon: '👟', describe: () => '奔跑消耗 -12%' },
-  { id: 'speed', name: '奶蛙飛毛腿', category: '移動', icon: '💨', describe: () => '走路和奔跑速度 +8%' },
+  { id: 'regen', name: '喘口氣', category: '能量', icon: '🌬️', describe: () => '能量回復 +20%' },
+  { id: 'runCost', name: '省力跑法', category: '能量', icon: '👟', describe: () => '奔跑耗能 -12%' },
+  { id: 'speed', name: '奶蛙飛毛腿', category: '移動', icon: '💨', describe: () => '移動速度 +8%' },
   {
     id: 'pickup',
     name: '大胃王',
     category: '經驗',
     icon: '🧲',
-    describe: () => `擊殺經驗 +${Math.round(XP_BONUS_PER_LEVEL * 100)}%、補給品拾取範圍 +30%`,
+    describe: () => `經驗 +${Math.round(XP_BONUS_PER_LEVEL * 100)}%、拾取範圍 +30%`,
   },
   {
     id: 'chain',
@@ -132,21 +132,14 @@ export const ABILITIES: readonly AbilityDef[] = [
     category: '攻擊',
     icon: '⚡',
     describe: (lv) =>
-      lv === 1
-        ? `每 ${CONFIG.chainLightning.cooldown} 秒電最近的殭屍，再連跳到附近共 ${CONFIG.chainLightning.jumps} 隻`
-        : '多跳 1 隻、傷害 +15%、冷卻 -10%',
+      lv === 1 ? `週期性電擊並連跳 ${CONFIG.chainLightning.jumps} 隻` : '多跳 1 隻、傷害 +15%、冷卻 -10%',
   },
   {
     id: 'puddle',
     name: '奶漬',
     category: '控場',
     icon: '🥛',
-    describe: (lv) => {
-      const c = CONFIG.milkPuddle;
-      return lv === 1
-        ? `奔跑時在身後留下牛奶，殭屍踩到移動速度 -${pctOf(c.slow)}`
-        : `奶漬變大、多留 ${c.lifePerLevel} 秒，減速再 +${pctOf(c.slowPerLevel)}`;
-    },
+    describe: (lv) => (lv === 1 ? '奔跑留下減速牛奶' : '奶漬更大、更久、更慢'),
   },
   {
     id: 'ice',
@@ -155,7 +148,7 @@ export const ABILITIES: readonly AbilityDef[] = [
     icon: '🧊',
     describe: (lv) => {
       const c = CONFIG.cardMods.ice;
-      return lv === 1 ? `奶泡命中讓殭屍移動速度 -${pctOf(c.slow)}，持續 ${c.time} 秒` : `減速再 +${pctOf(c.slowPerLevel)}`;
+      return lv === 1 ? `命中使殭屍減速 ${pctOf(c.slow)}` : `減速再 +${pctOf(c.slowPerLevel)}`;
     },
   },
   {
@@ -166,8 +159,8 @@ export const ABILITIES: readonly AbilityDef[] = [
     describe: (lv) => {
       const c = CONFIG.cardMods.crit;
       return lv === 1
-        ? `奶泡有 ${pctOf(c.chance)} 機率造成 ×${c.mul} 傷害`
-        : `暴擊機率 +${pctOf(c.chancePerLevel)}、暴擊倍率 +${c.mulPerLevel}`;
+        ? `${pctOf(c.chance)} 機率 ×${c.mul} 暴擊`
+        : `暴擊率 +${pctOf(c.chancePerLevel)}、倍率 +${c.mulPerLevel}`;
     },
   },
   {
@@ -175,14 +168,14 @@ export const ABILITIES: readonly AbilityDef[] = [
     name: '帶刺奶皮',
     category: '防禦',
     icon: '🌵',
-    describe: (lv) => (lv === 1 ? '殭屍碰到你會被彈開並受傷' : '反彈傷害 +35%'),
+    describe: (lv) => (lv === 1 ? '碰撞反彈傷害並彈開' : '反彈傷害 +35%'),
   },
   {
     id: 'ram',
     name: '衝撞',
     category: '移動',
     icon: '🏃',
-    describe: (lv) => (lv === 1 ? '奔跑時撞到殭屍會把牠撞飛並造成傷害，撞到的那下不會被咬' : '衝撞傷害 +40%、撞得更遠'),
+    describe: (lv) => (lv === 1 ? '奔跑撞飛殭屍並免傷' : '衝撞傷害 +40%、撞更遠'),
   },
   {
     id: 'lastStand',
@@ -192,7 +185,7 @@ export const ABILITIES: readonly AbilityDef[] = [
     describe: (lv) => {
       const c = CONFIG.cardMods.lastStand;
       const bonus = c.maxBonus + c.maxBonusPerLevel * (lv - 1);
-      return `血越少奶泡傷害越高（快沒血時最多 +${pctOf(bonus)}）`;
+      return `血越少傷害越高，最高 +${pctOf(bonus)}`;
     },
   },
 ];

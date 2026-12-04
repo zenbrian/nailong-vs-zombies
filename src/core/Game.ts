@@ -884,7 +884,6 @@ export class Game {
 
   private onPickAbility = (c: Choice): void => {
     const milestones = this.progression.apply(c, this.statTargets);
-    this.hud.updateSynergies(this.progression.synergies);
     if (c.kind === 'special') {
       this.audio.cardPick(c.def.tier, c.def.id);
       this.applySpecialVisuals();
@@ -1033,7 +1032,6 @@ export class Game {
     this.chain.reset();
     this.puddle.reset();
     this.progression.reset();
-    this.hud.updateSynergies(this.progression.synergies);
     this.hud.hideSynergyBanner();
     this.spawner.reset();
     this.chunks.reset();
@@ -1092,7 +1090,6 @@ export class Game {
     this.chain.reset();
     this.puddle.reset();
     this.progression.reset();
-    this.hud.updateSynergies(this.progression.synergies);
     this.hud.hideSynergyBanner();
     this.projectiles.overchargeTier = 0;
     recomputeStats(this.progression.levels, this.statTargets, this.progression.specials);

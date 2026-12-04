@@ -12,7 +12,7 @@ import {
 } from './pixelIcons';
 import { ALL_SPECIALS, type RedId, type Specials } from '../systems/Specials';
 import { getDifficultyMode, type DifficultyId } from '../systems/Difficulty';
-import { SYNERGIES, type SynergyDef, type SynergyStateMap } from '../systems/Synergies';
+import type { SynergyDef } from '../systems/Synergies';
 
 /** HTML 疊加層 HUD。只在數值變化時更新 DOM，避免每幀重排。 */
 export class Hud {
@@ -135,47 +135,25 @@ export class Hud {
   private readonly buffEls = new Map<string, { el: HTMLElement; fill: HTMLElement | null }>();
   private buffKey = '';
   private lastRunFree = false;
-  /** 已啟動的雙卡連動徽章列 + 連動啟動／覺醒快訊橫幅 */
-  private readonly synergiesEl: HTMLElement;
-  private synKey = '';
+  /** 連動啟動／強化快訊橫幅 */
   private readonly synBannerEl: HTMLElement;
   private synBannerTimer = 0;
 
-  updateSynergies(states: SynergyStateMap): void {
-    const key = SYNERGIES.map((d) => `${d.id}:${states[d.id]}`).join(',');
-    if (key === this.synKey) return;
-    this.synKey = key;
-    this.synergiesEl.innerHTML = '';
-    let count = 0;
-    for (const d of SYNERGIES) {
-      const tier = states[d.id];
-      if (tier === 0) continue;
-      count++;
-      const el = document.createElement('div');
-      el.className = `syn-chip ${tier === 2 ? 'awakened' : 'active'}`;
-      el.style.setProperty('--syn-color', d.color);
-      el.title = `${d.name}${tier === 2 ? '（覺醒）' : ''}：${tier === 2 ? d.stage2Desc : d.stage1Desc}`;
-      el.innerHTML = `<span class="syn-chip-icon">${d.icon}</span><span class="syn-chip-name">${d.name}</span>${tier === 2 ? '<span class="syn-chip-max">MAX</span>' : ''}`;
-      this.synergiesEl.appendChild(el);
-    }
-    this.synergiesEl.classList.toggle('empty', count === 0);
-  }
-
-  /** 首次啟動連動或達成覺醒時，在畫面上方顯示 2.6 秒霓虹街機橫幅 */
+  /** 觸發連動或進階強化時，在畫面上方顯示 2.4 秒霓虹快訊（以顏色與敘述區分強弱） */
   showSynergyBanner(def: SynergyDef, tier: 1 | 2): void {
     window.clearTimeout(this.synBannerTimer);
-    const awakened = tier === 2;
-    this.synBannerEl.className = awakened ? 'awakened' : 'active';
+    const boosted = tier === 2;
+    this.synBannerEl.className = boosted ? 'awakened' : 'active';
     this.synBannerEl.style.setProperty('--syn-color', def.color);
     this.synBannerEl.innerHTML =
-      `<div class="sb-kicker">${awakened ? '★ SYNERGY AWAKENED 覺醒達成 ★' : '⚡ SYNERGY ACTIVE 連動啟動 ⚡'}</div>` +
-      `<div class="sb-title">${def.icon} ${def.name}${awakened ? ' MAX' : ''}</div>` +
-      `<div class="sb-desc">${awakened ? def.stage2Desc : def.stage1Desc}</div>`;
+      `<div class="sb-kicker">${boosted ? '✦ 連動強化 ✦' : '⚡ 連動啟動 ⚡'}</div>` +
+      `<div class="sb-title">${def.icon} ${def.name}</div>` +
+      `<div class="sb-desc">${boosted ? def.stage2Desc : def.stage1Desc}</div>`;
     void this.synBannerEl.offsetWidth;
     this.synBannerEl.classList.add('visible');
     this.synBannerTimer = window.setTimeout(() => {
       this.synBannerEl.classList.remove('visible');
-    }, 2600);
+    }, 2400);
   }
 
   hideSynergyBanner(): void {
@@ -263,7 +241,6 @@ export class Hud {
               </div>
             </div>
             <div class="hud-buffs empty"></div>
-            <div class="hud-synergies empty"></div>
           </div>
           <div class="hud-center">
             <div class="time px-title">00:00</div>
@@ -302,7 +279,6 @@ export class Hud {
     this.hpStat = q('#hud .hp');
     this.adrenEl = root.querySelector<HTMLElement>('#adrenaline-fx')!;
     this.buffsEl = q('#hud .hud-buffs');
-    this.synergiesEl = q('#hud .hud-synergies');
     this.synBannerEl = root.querySelector<HTMLElement>('#synergy-banner')!;
     this.hpFill = q('#hud .hp .fill');
     this.hpTrail = q('#hud .hp .trail');

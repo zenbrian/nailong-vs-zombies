@@ -1,7 +1,5 @@
 import { CONFIG } from '../config';
-import { getAbilityDef } from '../systems/Abilities';
 import type { Choice } from '../systems/Progression';
-import { SYNERGY_AWAKEN_SUM } from '../systems/Synergies';
 
 /**
  * 升級三選一。卡片出現後短暫鎖住，避免正在推搖桿的手指剛好點到。
@@ -42,8 +40,7 @@ export class LevelUpModal {
     this.onPick = onPick;
     this.unlockAt = performance.now() + CONFIG.progression.pickDelay * 1000;
     this.titleEl.textContent = 'LEVEL UP!';
-    this.subEl.textContent =
-      `LV ${level}　選一個能力` + (remaining > 1 ? `（還有 ${remaining - 1} 次升級）` : '');
+    this.subEl.textContent = `LV ${level}　選一個能力` + (remaining > 1 ? ` · 剩 ${remaining} 次` : '');
 
     this.cardsEl.innerHTML = '';
     choices.forEach((c, idx) => {
@@ -70,26 +67,25 @@ export class LevelUpModal {
         let synHtml = '';
         const h = c.synergyHint;
         if (h) {
-          const partnerName = getAbilityDef(h.partnerId).name;
           if (h.kind === 'unlock') {
             card.classList.add('synergy', 'syn-unlock');
-            topTag = `<div class="lu-tag syn">⚡ 連動啟動</div>`;
+            topTag = `<div class="lu-tag syn">⚡ 連動</div>`;
             synHtml =
               `<div class="lu-syn unlock">` +
-              `<b>${h.def.icon} 與「${partnerName}」組成【${h.def.name}】</b>` +
+              `<b>${h.def.icon} ${h.def.name}</b>` +
               `<small>${h.def.stage1Desc}</small></div>`;
           } else if (h.kind === 'awaken') {
             card.classList.add('synergy', 'syn-awaken');
-            topTag = `<div class="lu-tag syn-max">🌟 立即覺醒</div>`;
+            topTag = `<div class="lu-tag syn-max">✦ 連動強化</div>`;
             synHtml =
               `<div class="lu-syn awaken">` +
-              `<b>${h.def.icon} 【${h.def.name}】覺醒 MAX！</b>` +
+              `<b>${h.def.icon} ${h.def.name}</b>` +
               `<small>${h.def.stage2Desc}</small></div>`;
           } else if (h.kind === 'boost') {
             card.classList.add('syn-boost');
-            synHtml = `<div class="lu-syn boost">🔗 ${h.def.icon} 強化【${h.def.name}】（${h.nextSum}/${SYNERGY_AWAKEN_SUM} 覺醒）</div>`;
+            synHtml = `<div class="lu-syn boost">${h.def.icon} ${h.def.name}</div>`;
           } else {
-            synHtml = `<div class="lu-syn maxed">✨ ${h.def.icon} 【${h.def.name}】已覺醒</div>`;
+            synHtml = `<div class="lu-syn maxed">${h.def.icon} ${h.def.name}</div>`;
           }
         }
         card.innerHTML =

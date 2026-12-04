@@ -215,8 +215,8 @@ export class TitleScreen {
       const active = id === this.diffId;
       const mulText = m.candyMul > 1 ? `🍬×${m.candyMul}` : '×1';
       const tip = unlocked
-        ? `${m.label}模式（結算奶糖 ×${m.candyMul}）`
-        : `在普通模式存活滿 ${Math.floor(CONFIG.difficulty.hardUnlockNormalSec / 60)} 分鐘解鎖`;
+        ? `${m.label}模式 · 奶糖 ×${m.candyMul}`
+        : `普通模式存活滿 ${Math.floor(CONFIG.difficulty.hardUnlockNormalSec / 60)} 分鐘解鎖`;
       return (
         `<button type="button" class="ts-diff-btn${active ? ' active' : ''}${unlocked ? '' : ' locked'}" ` +
         `data-diff="${id}" style="--diff-color:${m.color}" title="${tip}"${unlocked ? '' : ' disabled'}>` +

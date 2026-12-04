@@ -16,8 +16,6 @@ export interface SpecialDef {
 
 const su = CONFIG.specialUpgrades;
 const pct = (v: number): string => `${Math.round(v * 100)}%`;
-/** 可能有小數的百分比（0.5%） */
-const pctF = (v: number): string => `${+(v * 100).toFixed(1)}%`;
 
 /** 這個等級出現金卡的機率 */
 export function goldChanceAt(level: number): number {
@@ -32,35 +30,35 @@ export const GOLD_SPECIALS: readonly SpecialDef[] = [
     tier: 'gold',
     name: '吸血',
     icon: '🩸',
-    desc: `每殺一隻殭屍回復 ${pctF(su.lifesteal.healPct)} 最大血量（坦克 ${pctF(su.lifesteal.tankHealPct)}），每秒最多 ${pctF(su.lifesteal.maxPctPerSec)}`,
+    desc: '擊殺殭屍回復生命',
   },
   {
     id: 'sniper',
     tier: 'gold',
     name: '狙擊',
     icon: '🔭',
-    desc: `主武器攻速 -${pct(1 - 1 / su.sniper.intervalMul)}，傷害 ×${su.sniper.damageMul}`,
+    desc: `傷害 ×${su.sniper.damageMul}，攻速 -${pct(1 - 1 / su.sniper.intervalMul)}`,
   },
   {
     id: 'buddy',
     tier: 'gold',
     name: '奶粉！',
     icon: '💗',
-    desc: `召喚粉色奶蛙夥伴，自動瞄準幫你打殭屍（主武器跟你一樣，傷害 ${pct(su.buddy.damageMul)}、射速 ${pct(1 / su.buddy.intervalMul)}）`,
+    desc: '召喚粉色奶蛙自動射擊',
   },
   {
     id: 'dog',
     tier: 'gold',
     name: '奶狗！',
     icon: '🐶',
-    desc: `召喚黃色小狗，衝去咬你身邊的殭屍，一口 ×${su.dog.damageMul} 傷害並把牠撞開（傷害、攻速跟著主武器成長）`,
+    desc: '召喚小狗衝鋒撕咬並撞飛殭屍',
   },
   {
     id: 'star',
     tier: 'gold',
     name: '白金之蛙',
     icon: '👊',
-    desc: `替身浮在你背後，殭屍貼近就衝出去連打，每 ${su.star.finisherEvery} 拳一記重拳轟飛（範圍極小、傷害極高，跟著主武器成長）`,
+    desc: '替身高速連打並重拳轟飛近敵',
   },
 ];
 
@@ -70,14 +68,14 @@ export const RED_SPECIALS: readonly SpecialDef[] = [
     tier: 'red',
     name: '腎上腺素',
     icon: '💉',
-    desc: `奔跑不消耗能量，受到的傷害 -${pct(1 - su.adrenaline.damageTakenMul)}`,
+    desc: `奔跑免耗能，減傷 ${pct(1 - su.adrenaline.damageTakenMul)}`,
   },
   {
     id: 'berserk',
     tier: 'red',
     name: '狂暴',
     icon: '🔥',
-    desc: `主武器傷害 +${pct(su.berserk.damageMul - 1)}，攻速 +${pct(1 / su.berserk.intervalMul - 1)}`,
+    desc: `傷害 +${pct(su.berserk.damageMul - 1)}、攻速 +${pct(1 / su.berserk.intervalMul - 1)}`,
   },
 ];
 
