@@ -315,6 +315,55 @@ export class ParticleSystem {
     }
   }
 
+  /** 角色解鎖大爆發：雙層炫光衝擊環＋沖天光柱＋旋轉星芒彩屑噴泉 */
+  characterUnlock(x: number, z: number, accentColor: number): void {
+    // 雙層擴散光環（白金內環＋角色主題色外環）＋中心爆閃
+    this.spawn(SPRITE.RING, x, 0.95, z, 0, 0, 0, 0.42, 0.4, 3.6, 0xfff6cc, { glow: true, alpha: 0.95 });
+    this.spawn(SPRITE.RING, x, 0.85, z, 0, 0, 0, 0.62, 0.35, 5.2, accentColor, { glow: true, alpha: 0.88 });
+    this.spawn(SPRITE.SPARK, x, 1.0, z, 0, 0, 0, 0.16, 2.6, 0.8, 0xffffff, { glow: true, hold: true });
+
+    // 沖天光柱細線
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2 + Math.random() * 0.25;
+      const r = 0.25 + Math.random() * 0.45;
+      this.spawn(
+        SPRITE.TRACER,
+        x + Math.sin(a) * r,
+        0.25 + Math.random() * 0.4,
+        z + Math.cos(a) * r,
+        Math.sin(a) * 0.4,
+        5.5 + Math.random() * 3.5,
+        Math.cos(a) * 0.4,
+        0.48 + Math.random() * 0.18,
+        0.13,
+        0.04,
+        k % 2 === 0 ? 0xffef99 : accentColor,
+        { glow: true, align: true, stretch: 5.5, drag: 2.2 },
+      );
+    }
+
+    // 360° 旋轉星芒彩屑噴泉
+    for (let k = 0; k < 26; k++) {
+      const a = (k / 26) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+      const sp = 1.6 + Math.random() * 3.2;
+      const col = k % 3 === 0 ? 0xffffff : k % 3 === 1 ? 0xffd23f : accentColor;
+      this.spawn(
+        SPRITE.SPARKLE,
+        x + Math.sin(a) * 0.25,
+        0.65 + Math.random() * 0.8,
+        z + Math.cos(a) * 0.25,
+        Math.sin(a) * sp,
+        2.6 + Math.random() * 3.2,
+        Math.cos(a) * sp,
+        0.75 + Math.random() * 0.35,
+        0.34 + Math.random() * 0.14,
+        0.05,
+        col,
+        { glow: true, gravity: 7.5, drag: 1.4, spin: (Math.random() < 0.5 ? -1 : 1) * (5 + Math.random() * 5) },
+      );
+    }
+  }
+
   /** 巨石砸地：熾紅震波環＋碎石四散＋厚重塵煙 */
   boulderSmash(x: number, z: number, radius: number): void {
     this.spawn(SPRITE.RING, x, 0.12, z, 0, 0, 0, 0.38, 0.6, radius * 2.1, 0xff4c3b, { glow: true, alpha: 0.9 });

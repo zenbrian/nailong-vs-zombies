@@ -75,8 +75,12 @@ export class Player {
   character: CharacterDef = CHARACTERS[0];
 
   // 骨架動畫（有模型時）
+  private model: PlayerModel | null = null;
   private modelRoot: THREE.Group | null = null;
   private bones: Map<string, THREE.Bone> | null = null;
+  private silhouette = false;
+  /** 角色解鎖瞬間的彈跳登場動畫計時（秒） */
+  private unlockPopT = 0;
   private gaitPhase = 0;
   private gaitWalk = 0;
   private gaitRun = 0;
@@ -138,6 +142,7 @@ export class Player {
     }
 
     if (model) {
+      this.model = model;
       this.modelRoot = model.root;
       this.body.add(model.root);
       this.bones = model.bones;
@@ -163,7 +168,9 @@ export class Player {
         // 奶蛋：光波直接從蛋身正前方射出
         this.muzzleLocal.set(0, 0.72, 0.62);
       }
+      this.applySilhouetteState();
     } else {
+      this.model = null;
       this.bones = null;
       const box = new THREE.Mesh(
         new THREE.BoxGeometry(c.size, c.size, c.size),
@@ -226,6 +233,28 @@ export class Player {
   /** 開槍／發射光波時呼叫：觸發骨架後座力 */
   onShot(): void {
     this.recoil = 1;
+  }
+
+  /** 切換未解鎖角色的黑色剪影展示模式（同步隱藏手持武器） */
+  setSilhouette(on: boolean): void {
+    this.silhouette = on;
+    this.applySilhouetteState();
+  }
+
+  /** 角色解鎖瞬間播放「破繭彈起」登場動畫 */
+  playUnlockPop(): void {
+    this.unlockPopT = 0.55;
+  }
+
+  /** 開始遊戲時立即結束解鎖動畫並復位縮放 */
+  clearUnlockPop(): void {
+    this.unlockPopT = 0;
+    this.body.scale.setScalar(1);
+  }
+
+  private applySilhouetteState(): void {
+    this.model?.setSilhouette(this.silhouette);
+    if (this.pistol) this.pistol.group.visible = !this.silhouette;
   }
 
   /** 每步更新前設定；aiming=false 時改回面向移動方向 */
@@ -329,7 +358,7 @@ export class Player {
       } else {
         this.animateHumanoidBones(frameDt, style);
         if (style === 'sigma') {
-          this.updateSigmaShotgunRig(frameDt);
+          if (!this.silhouette) this.updateSigmaShotgunRig(frameDt);
         } else {
           this.updateWeapon(frameDt, style);
         }
@@ -339,6 +368,20 @@ export class Player {
       this.bobAmp = damp(this.bobAmp, targetAmp, 10, frameDt);
       this.bobPhase += frameDt * (this.running ? 15 : 10);
       this.body.position.y = Math.abs(Math.sin(this.bobPhase)) * this.bobAmp;
+    }
+
+    if (this.unlockPopT > 0) {
+      this.unlockPopT = Math.max(0, this.unlockPopT - frameDt);
+      const u = 1 - this.unlockPopT / 0.55; // 0 → 1
+      // 彈性縮放（0.84 → 1.15 → 1.0）＋輕躍落地＋帥氣小轉身
+      const scalePop = 1 + Math.sin(u * Math.PI * 2) * 0.14 * (1 - u) + (u < 0.25 ? (u / 0.25 - 1) * 0.16 : 0);
+      const hopY = Math.sin(u * Math.PI) * 0.34;
+      const spin = (1 - u) * (1 - u) * Math.PI * 1.1;
+      this.body.scale.setScalar(scalePop);
+      this.body.position.y += hopY;
+      this.root.rotation.y = this.yaw - spin;
+    } else if (this.body.scale.x !== 1) {
+      this.body.scale.setScalar(1);
     }
 
     this.body.visible = this.invulnTimer <= 0 || Math.floor(this.invulnTimer * 20) % 2 === 0;
@@ -462,6 +505,18 @@ export class Player {
     const lerp = (from: number, to: number): number => from + (to - from) * a;
 
     if (style === 'sigma') {
+      if (this.silhouette) {
+        // 未解鎖剪影模式隱藏霰彈槍，改擺寬肩霸氣自然站姿
+        rot('upperArm_L', idle * breath * 0.02, 0, -down + idle * breath * 0.02);
+        rot('lowerArm_L', -0.14);
+        rot('upperArm_R', idle * breath * 0.02, 0, down - idle * breath * 0.02);
+        rot('lowerArm_R', -0.14);
+        rot('hips', 0, 0, 0);
+        rot('spine', idle * breath * 0.02, 0, 0);
+        rot('head', -idle * breath * 0.02, 0, 0);
+        this.body.position.y = 0;
+        return;
+      }
       // 西格瑪奶蛙：雙手手臂旋轉改由 updateSigmaShotgunRig 以雙骨 IK 精準鎖在霰彈槍握把與木紋護木上
       // 側身射擊架勢主要放在 hips（整體平滑側身），spine/head 相對扭轉控制在 ±0.12 rad 內，
       // 徹底避免寬厚斜方肌與頸部因大角度對扭產生撕裂或黑線破圖！
