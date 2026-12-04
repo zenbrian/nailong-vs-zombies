@@ -89,8 +89,13 @@ export class Buddy {
     s.life = Math.max(0.7, src.life);
     s.shots = Math.min(src.shots, 5);
     s.baseShots = Math.min(src.baseShots, s.shots);
+    s.repeatHitMul = src.repeatHitMul;
     s.pierce = src.pierce;
-    s.spreadRad = src.spreadRad;
+    // 霰彈（錐形張角固定）顆數被截到 5 顆時，等比例放大間距，維持同樣的錐形
+    s.spreadRad =
+      src.baseShots > 1 && src.shots > s.shots && s.shots > 1
+        ? (src.spreadRad * (src.shots - 1)) / (s.shots - 1)
+        : src.spreadRad;
     s.randomSpread = src.randomSpread;
     s.knockbackMul = src.knockbackMul;
     s.damage = src.damage * c.damageMul;

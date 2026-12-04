@@ -16,6 +16,7 @@ export class MilkShot {
     damage: CONFIG.milkShot.damage as number,
     shots: 1, // 每次發射幾顆（散射／霰彈丸數）
     baseShots: 1, // 武器原本的顆數（不含「散射」加的）；同一發打中同一隻時，前這幾顆算全傷害
+    repeatHitMul: CONFIG.projectile.repeatHitMul as number, // 超過 baseShots 的重複命中傷害比例
     pierce: 0, // 每顆可穿透幾隻
     spreadRad: CONFIG.projectile.spreadRad as number, // 多發時每顆之間的基準夾角
     randomSpread: 0, // 單發隨機散布（衝鋒槍微抖、霰彈微隨機）
@@ -43,7 +44,7 @@ export class MilkShot {
     const s = this.stats;
     // 散射：以瞄準方向為中心，左右對稱展開（並可疊加武器自然散布）
     const base = Math.atan2(dirX, dirZ);
-    projectiles.beginVolley(s.baseShots);
+    projectiles.beginVolley(s.baseShots, s.repeatHitMul);
     for (let k = 0; k < s.shots; k++) {
       const jitter = s.randomSpread > 0 ? (Math.random() * 2 - 1) * s.randomSpread : 0;
       const a = base + (k - (s.shots - 1) / 2) * s.spreadRad + jitter;

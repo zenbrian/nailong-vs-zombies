@@ -206,7 +206,6 @@ export class TitleScreen {
         </div>
         <div class="ts-stats">
           <div><span>HP</span><div class="ts-pips">${statPips(ch.bars.hp, 'hp')}</div></div>
-          <div><span>SPD</span><div class="ts-pips">${statPips(ch.bars.spd, 'spd')}</div></div>
           <div><span>EN</span><div class="ts-pips">${statPips(ch.bars.en, 'en')}</div></div>
         </div>
         <div class="ts-weapon">武器：<b>${ch.weaponLabel}</b></div>

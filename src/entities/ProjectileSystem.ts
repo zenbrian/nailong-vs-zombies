@@ -35,8 +35,11 @@ export class ProjectileSystem {
   readonly volley: Uint32Array;
   /** 這一發裡打中同一隻時，前幾顆算全傷害（= 武器原本的顆數） */
   readonly volleyFree: Uint8Array;
+  /** 超過 volleyFree 的重複命中傷害比例（依武器） */
+  readonly repeatMul: Float32Array;
   private volleySeq = 0;
   private curFree = 1;
+  private curRepeatMul = 1;
 
   private readonly sprites: SpriteBatch;
   /** 子彈飛行高度（拿槍時改成槍口高度） */
@@ -62,6 +65,7 @@ export class ProjectileSystem {
     this.kb = new Float32Array(n);
     this.volley = new Uint32Array(n);
     this.volleyFree = new Uint8Array(n);
+    this.repeatMul = new Float32Array(n);
 
     this.sprites = new SpriteBatch(scene, n, 15, true); // 曳光彈：發光疊加
   }
@@ -73,11 +77,12 @@ export class ProjectileSystem {
 
   /**
    * 開始新的一次射擊：之後 spawn 的子彈共用這個編號（從 1 起算，0 = 無）。
-   * freeHits = 這一發打中同一隻時前幾顆算全傷害（武器原本的顆數）。
+   * freeHits = 這一發打中同一隻時前幾顆算全傷害（武器原本的顆數）；repeatMul = 之後每顆的傷害比例。
    */
-  beginVolley(freeHits = 1): void {
+  beginVolley(freeHits = 1, repeatMul: number = CONFIG.projectile.repeatHitMul): void {
     this.volleySeq = (this.volleySeq + 1) >>> 0 || 1;
     this.curFree = Math.max(1, Math.min(255, freeHits));
+    this.curRepeatMul = repeatMul;
   }
 
   spawn(
@@ -106,6 +111,7 @@ export class ProjectileSystem {
     this.kb[i] = kb;
     this.volley[i] = this.volleySeq;
     this.volleyFree[i] = this.curFree;
+    this.repeatMul[i] = this.curRepeatMul;
   }
 
   update(dt: number): void {
@@ -140,6 +146,7 @@ export class ProjectileSystem {
     this.kb[i] = this.kb[last];
     this.volley[i] = this.volley[last];
     this.volleyFree[i] = this.volleyFree[last];
+    this.repeatMul[i] = this.repeatMul[last];
   }
 
   render(alpha: number): void {

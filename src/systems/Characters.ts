@@ -14,6 +14,11 @@ export interface CharacterWeaponStats {
   spreadRad: number;
   randomSpread: number;
   knockbackMul: number;
+  /** 有設的話：多發時總張角固定為 coneRad + conePerMulti × 散射等級，彈丸平均分布（霰彈用） */
+  coneRad?: number;
+  conePerMulti?: number;
+  /** 散射加的彈丸重複打中同一隻的傷害比例；沒設用 CONFIG.projectile.repeatHitMul */
+  repeatHitMul?: number;
   /** 扇形光波專用：基礎張角（度）、射程、擊退 */
   fanArcDeg?: number;
   fanRange?: number;
@@ -42,12 +47,11 @@ export interface CharacterDef {
   comingSoon?: boolean;
   /** 角色主題強調色（選中框與標籤用） */
   accent: string;
-  /** 主畫面顯示用的 1~5 格能力條 */
-  bars: { hp: number; spd: number; en: number };
-  /** 實際套用到 recomputeStats 的基礎倍率 */
+  /** 主畫面顯示用的 1~5 格能力條（移動速度所有角色統一，不顯示） */
+  bars: { hp: number; en: number };
+  /** 實際套用到 recomputeStats 的基礎倍率（移動速度所有角色統一，沒有倍率） */
   multipliers: {
     hp: number;
-    speed: number;
     energy: number;
     damage: number;
   };
@@ -68,8 +72,8 @@ export const CHARACTERS: readonly CharacterDef[] = [
     rigStyle: 'naiwa',
     unlockCost: 0,
     accent: '#ffd23f',
-    bars: { hp: 3, spd: 3, en: 3 },
-    multipliers: { hp: 1, speed: 1, energy: 1, damage: 1 },
+    bars: { hp: 3, en: 3 },
+    multipliers: { hp: 1, energy: 1, damage: 1 },
     weaponStats: {
       interval: CONFIG.milkShot.interval,
       damage: CONFIG.milkShot.damage,
@@ -88,14 +92,14 @@ export const CHARACTERS: readonly CharacterDef[] = [
     tag: '高速連射',
     weapon: 'smg',
     weaponLabel: '衝鋒槍（連發奶彈）',
-    desc: '嬌小敏捷的大耳射手，靠超快射速與高機動壓制屍潮。',
+    desc: '嬌小敏捷的大耳射手，靠超快射速壓制屍潮。',
     modelUrl: 'models/naishu.glb',
     modelHeight: 1.48,
     rigStyle: 'naishu',
     unlockCost: 0,
     accent: '#ffe04d',
-    bars: { hp: 2, spd: 4, en: 4 },
-    multipliers: { hp: 0.85, speed: 1.12, energy: 1.15, damage: 1 },
+    bars: { hp: 2, en: 4 },
+    multipliers: { hp: 0.85, energy: 1.15, damage: 1 },
     weaponStats: {
       interval: 0.105,
       damage: 4.8,
@@ -121,16 +125,20 @@ export const CHARACTERS: readonly CharacterDef[] = [
     outlineDepthPush: 0.25,
     unlockCost: 0,
     accent: '#ff9234',
-    bars: { hp: 5, spd: 2, en: 2 },
-    multipliers: { hp: 1.35, speed: 0.94, energy: 0.9, damage: 1 },
+    bars: { hp: 5, en: 2 },
+    multipliers: { hp: 1.35, energy: 0.9, damage: 1 },
     weaponStats: {
       interval: 0.78,
-      damage: 6.8,
+      damage: 7.6, // 原 6.8：近距離 DPS 43.6 → 48.7（手槍的 1.2 倍），補償要貼近的風險
       speed: 22,
       life: 0.56,
       shots: 5,
       extraShotsPerMulti: 3, // 原 2（5→7 只 +40%，比手槍的 +100% 吃虧）；改 3 後第一張 +60%
       spreadRad: 0.125,
+      // 散射時錐形只稍微變寬（總張角 0.5 rad，每級 +0.05；Lv5 約 ±21°），加的彈丸往錐內塞密
+      coneRad: 0.5,
+      conePerMulti: 0.05,
+      repeatHitMul: 0.7, // 散射加的彈丸重複打中同一隻算 70%（手槍等預設 40%）
       randomSpread: 0.04,
       knockbackMul: 2.1,
     },
@@ -147,8 +155,8 @@ export const CHARACTERS: readonly CharacterDef[] = [
     rigStyle: 'egg',
     unlockCost: 0,
     accent: '#7ef3ff',
-    bars: { hp: 4, spd: 3, en: 5 },
-    multipliers: { hp: 1.1, speed: 1.0, energy: 1.25, damage: 1 },
+    bars: { hp: 4, en: 5 },
+    multipliers: { hp: 1.1, energy: 1.25, damage: 1 },
     weaponStats: {
       interval: 0.6,
       damage: 18,

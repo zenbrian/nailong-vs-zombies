@@ -619,7 +619,7 @@ export class Game {
           en.lastVolley[i] = pr.volley[b];
           en.volleyHits[i] = 1;
         }
-        if (en.volleyHits[i] > pr.volleyFree[b]) dmg *= CONFIG.projectile.repeatHitMul;
+        if (en.volleyHits[i] > pr.volleyFree[b]) dmg *= pr.repeatMul[b];
         const crit = m.critChance > 0 && Math.random() < m.critChance;
         if (crit) dmg *= m.critMul;
         en.hit(i, dmg, pr.vx[b] / sp, pr.vz[b] / sp, CONFIG.enemy.knockback * pr.kb[b]);

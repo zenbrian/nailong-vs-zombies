@@ -86,6 +86,7 @@ export const CONFIG = {
     spriteStretch: 5, // 沿飛行方向拉長的倍率（光尾長度）
     spreadRad: 0.18, // 散射時每顆子彈之間的夾角（約 10 度）
     // 同一發射擊打中同一隻：武器原本的顆數（手槍 1、霰彈 5）全傷害，「散射」多出來的顆數只算這個比例
+    // （預設值；角色武器可用 weaponStats.repeatHitMul 覆寫，霰彈槍 0.7）
     repeatHitMul: 0.4,
   },
 

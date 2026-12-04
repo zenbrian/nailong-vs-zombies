@@ -231,6 +231,11 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): 
   }
   s.shots = ws.shots + L.multi * ws.extraShotsPerMulti;
   s.baseShots = ws.shots;
+  s.repeatHitMul = ws.repeatHitMul ?? CONFIG.projectile.repeatHitMul;
+  if (ws.coneRad !== undefined && s.shots > 1) {
+    // 霰彈：總張角只稍微變寬，加的彈丸往錐內塞密（不往外擴成半圓）
+    s.spreadRad = (ws.coneRad + (ws.conePerMulti ?? 0) * L.multi) / (s.shots - 1);
+  }
   s.pierce = L.pierce;
 
   // 奶蛋專屬：扇形光波（散射加寬張角、貫穿加射程與波速、狙擊／狂暴同步加成）
@@ -294,8 +299,9 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): 
   p.stats.regenWalkPerSec = ec.regenWalkPerSec * (1 + 0.2 * L.regen);
   p.stats.regenIdlePerSec = ec.regenIdlePerSec * (1 + 0.2 * L.regen);
   p.stats.runCostPerSec = ec.runCostPerSec * (1 - 0.12 * L.runCost);
-  p.stats.walkSpeed = pc.walkSpeed * mul.speed * (1 + 0.08 * L.speed);
-  p.stats.runSpeed = pc.runSpeed * mul.speed * (1 + 0.08 * L.speed);
+  // 移動速度所有角色統一（跟奶蛙一樣），只看「奶蛙飛毛腿」等級
+  p.stats.walkSpeed = pc.walkSpeed * (1 + 0.08 * L.speed);
+  p.stats.runSpeed = pc.runSpeed * (1 + 0.08 * L.speed);
   p.stats.pickupRange = CONFIG.pickup.pickupRange * (1 + 0.3 * L.pickup);
   p.stats.xpMul = 1 + XP_BONUS_PER_LEVEL * L.pickup;
   // 腎上腺素：奔跑不耗能量、減傷

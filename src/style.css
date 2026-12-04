@@ -1161,9 +1161,6 @@ body::after {
 .ts-pips i.on.hp {
   background: var(--hp);
 }
-.ts-pips i.on.spd {
-  background: var(--px-teal);
-}
 .ts-pips i.on.en {
   background: var(--en);
 }
