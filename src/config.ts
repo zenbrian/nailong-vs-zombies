@@ -478,16 +478,21 @@ export const CONFIG = {
   behemoth: {
     modelUrl: 'models/zombie_behemoth.glb',
     spawnMinTime: 120, // 2:00 起屍潮才出現
-    maxAlive: 3, // 屍潮刷新時的場上存活上限（避免紅圈淹滿全圖）
+    maxAlive: 6, // 屍潮刷新時的場上存活上限（原 3）
     hardMax: 6, // 硬性上限：任何來源（含除錯 H）場上最多幾隻；也是模型批次與頭頂血條的容量
-    maxPerWave: 3, // 單波屍潮最多刷新幾隻
+    // 每波屍潮帶幾隻：2:00 起 1 隻，之後每 2 分鐘 +1，最多 maxPerWave（實際還要扣掉場上還活著的）
+    maxPerWave: 6,
+    perWaveStepSec: 120,
     outlineWidth: 0.022,
     outlineDepthPush: 0.1,
-    // 拋石 AI
-    throwMinDist: 4.5, // 太近直接近戰壓迫，不拋石
+    // 拋石 AI：偏好保持距離丟石頭，不主動貼身近戰
+    throwMinDist: 2.5, // 原 4.5：近一點也會丟（貼身時才純靠碰撞傷害）
     throwMaxDist: 17, // 拋投最大距離（涵蓋死路與轉角）
-    throwCooldown: 6.0, // 兩次拋石間隔（秒）
-    firstThrowDelay: 1.8, // 進場後稍微走出來再開始第一次拋石
+    throwCooldown: 4.5, // 兩次拋石間隔（秒），原 6.0
+    firstThrowDelay: 1.0, // 進場後多快開始第一次拋石，原 1.8
+    preferDist: 9, // 冷卻中且比這個距離近時，不再往前逼近，改成停步／後退保持距離
+    retreatDist: 6, // 比這個距離近時往後退
+    retreatSpeedMul: 0.6, // 後退速度（相對於前進速度）
     windupTime: 1.1, // 蓄力舉石時間（同時顯示地面預警紅圈）
     flightTime: 0.95, // 巨石空中飛行時間（依距離微調）
     recoverTime: 0.5, // 拋出後收勢硬直

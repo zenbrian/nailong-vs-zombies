@@ -67,7 +67,7 @@ export class Spawner {
     const bh = CONFIG.behemoth;
     // 保留 0.5 秒寬容度，確保 2:00（120s）第 2 波準時登場
     if (timeSec + 0.5 < bh.spawnMinTime) return 0;
-    const steps = Math.floor(Math.max(0, timeSec + 0.5 - bh.spawnMinTime) / 120);
+    const steps = Math.floor(Math.max(0, timeSec + 0.5 - bh.spawnMinTime) / bh.perWaveStepSec);
     return Math.min(bh.maxPerWave, 1 + steps);
   }
 

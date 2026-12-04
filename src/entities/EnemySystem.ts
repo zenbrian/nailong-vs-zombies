@@ -442,9 +442,11 @@ export class EnemySystem {
               this.bTimer[i] = 0;
             }
           } else {
-            // 重步逼近：冷卻到且在有效射程內就停下來掘地蓄力拋石
+            // 重步逼近：冷卻到且在有效射程內就停下來掘地蓄力拋石；
+            // 冷卻中若已在偏好距離內，就停步（太近則後退）等下一次拋石，不主動貼身近戰
             if (this.bCd[i] > 0) this.bCd[i] -= dt;
             const d = Math.sqrt(d2) || 1;
+            const holding = this.bCd[i] > 0 && d < bh.preferDist;
             if (this.bCd[i] <= 0 && d >= bh.throwMinDist && d <= bh.throwMaxDist) {
               const pSpeed = p.moving ? (p.running ? p.stats.runSpeed : p.stats.walkSpeed) * p.hazardSlowMul : 0;
               const lead = pSpeed * bh.leadFactor;
@@ -460,6 +462,10 @@ export class EnemySystem {
               this.vx[i] = 0;
               this.vz[i] = 0;
               this.onBehemothWindup?.(this.id[i], this.x[i], this.z[i], tx, tz, bh.windupTime, ft);
+            } else if (holding) {
+              const back = d < bh.retreatDist ? speed * bh.retreatSpeedMul : 0;
+              this.vx[i] = (-dx / d) * back;
+              this.vz[i] = (-dz / d) * back;
             } else if (flow && flow.sample(this.x[i], this.z[i], fdir)) {
               this.vx[i] = fdir.x * speed;
               this.vz[i] = fdir.z * speed;
@@ -610,6 +616,9 @@ export class EnemySystem {
         const tx = this.bTargetX[i] - this.x[i];
         const tz = this.bTargetZ[i] - this.z[i];
         if (tx * tx + tz * tz > 0.01) this.yaw[i] = dampAngle(this.yaw[i], Math.atan2(tx, tz), 10, dt);
+      } else if (this.kind[i] === BEHEMOTH && od2b < CONFIG.behemoth.preferDist ** 2 && od2b > 1e-6) {
+        // 保持距離（停步／後退）時一直面向奶蛙，倒退走而不是轉身跑掉
+        this.yaw[i] = dampAngle(this.yaw[i], Math.atan2(-ox2, -oz2), 8, dt);
       } else if (sp2 > 0.01) {
         this.yaw[i] = dampAngle(this.yaw[i], Math.atan2(this.vx[i], this.vz[i]), 8, dt);
       }
