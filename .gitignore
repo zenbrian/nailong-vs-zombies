@@ -11,3 +11,6 @@ dist
 # 系統檔
 .DS_Store
 Thumbs.db
+
+# wrangler dev 本地狀態
+.wrangler/
