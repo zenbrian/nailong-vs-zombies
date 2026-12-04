@@ -1,7 +1,7 @@
 /**
  * 合成優化後的建築貼圖圖集（搭配 InstancedMesh 暗夜冷紫染色濾鏡與低顯存設計）：
  *   - 一般建築（low / mid / tall）：各 1 張 256×256 基礎貼圖，多樣色調改由 GPU 實例染色（Draw Call 9 → 5、顯存省 ~75%）
- *   - 便利商店（7-11 / 全家）：各 1 張 512×512 貼圖 + 1 張 256×256 專屬自發光遮罩（僅招牌與落地窗亮，牆面與屋頂維持暗色背景）
+ *   - 便利商店（暖色系／冷色系，無商標無文字）：各 1 張 512×512 貼圖 + 1 張 256×256 專屬自發光遮罩（僅招牌與落地窗亮，牆面與屋頂維持暗色背景）
  *
  *   node tools/pack-building-textures.mjs
  */
@@ -15,17 +15,19 @@ const VEH_SRC = resolve('3d_models/vehicle_textures');
 const OUT_DIR = resolve('public/textures/buildings');
 mkdirSync(OUT_DIR, { recursive: true });
 
-// 清掉舊版拆開的 7 張一般建築貼圖，保持 public/textures/buildings 乾淨
+// 清掉舊版拆開的一般建築貼圖與舊超商貼圖，保持 public/textures/buildings 乾淨
 for (const f of readdirSync(OUT_DIR)) {
-  if (/^bldg_(low|mid|tall)_\d+\.jpg$/i.test(f)) unlinkSync(join(OUT_DIR, f));
+  if (/^bldg_(low|mid|tall)_\d+\.jpg$/i.test(f) || /^bldg_(711|familymart)(_emissive)?\.jpg$/i.test(f)) {
+    unlinkSync(join(OUT_DIR, f));
+  }
 }
 
 const JOBS = [
   { out: 'bldg_low.jpg', size: 256, wall: 'concrete', roof: 'tin_neutral', theme: 'low', emissiveOut: '' },
   { out: 'bldg_mid.jpg', size: 256, wall: 'tile', roof: 'concrete_dark', theme: 'mid', emissiveOut: '' },
   { out: 'bldg_tall.jpg', size: 256, wall: 'concrete', roof: 'concrete_dark', theme: 'tall', emissiveOut: '' },
-  { out: 'bldg_711.jpg', size: 512, wall: 'concrete', roof: 'concrete_dark', theme: 'store_711', emissiveOut: 'bldg_711_emissive.jpg' },
-  { out: 'bldg_familymart.jpg', size: 512, wall: 'concrete', roof: 'concrete_dark', theme: 'store_fm', emissiveOut: 'bldg_familymart_emissive.jpg' },
+  { out: 'bldg_store_warm.jpg', size: 512, wall: 'concrete', roof: 'concrete_dark', theme: 'store_warm', emissiveOut: 'bldg_store_warm_emissive.jpg' },
+  { out: 'bldg_store_cool.jpg', size: 512, wall: 'concrete', roof: 'concrete_dark', theme: 'store_cool', emissiveOut: 'bldg_store_cool_emissive.jpg' },
 ];
 
 const tmp = mkdtempSync(join(tmpdir(), 'bldg-opt-'));
@@ -79,7 +81,7 @@ $g.Clear([System.Drawing.Color]::FromArgb(255, 24, 22, 30))
 
 # 1. WALL (0,0, 320x320) - slightly muted base so buildings recede behind characters
 $wPath = if ($WallSrc -eq 'tile') { $TilePath } else { $ConcPath }
-if ($Theme -eq 'store_711' -or $Theme -eq 'store_fm') {
+if ($Theme -eq 'store_warm' -or $Theme -eq 'store_cool') {
   Draw-Tinted $g $wPath 0 0 320 320 0.72 0.70 0.78
 } else {
   Draw-Tinted $g $wPath 0 0 320 320 0.85 0.84 0.88
@@ -131,8 +133,8 @@ $sfCenter = New-Object System.Drawing.StringFormat
 $sfCenter.Alignment = [System.Drawing.StringAlignment]::Center
 $sfCenter.LineAlignment = [System.Drawing.StringAlignment]::Center
 
-if ($Theme -eq 'store_711') {
-  # ---- 7-11 STOREFRONT (0,320, 256x128) ----
+if ($Theme -eq 'store_warm') {
+  # ---- WARM CONVENIENCE STOREFRONT (0,320, 256x128) ----
   $bg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 32, 34, 40))
   $g.FillRectangle($bg, 0, 320, 256, 128); $bg.Dispose()
   $intGrad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
@@ -158,39 +160,42 @@ if ($Theme -eq 'store_711') {
   $g.FillRectangle($st1, 10, 390, 236, 4); $g.FillRectangle($st2, 10, 394, 236, 4); $g.FillRectangle($st3, 10, 398, 236, 4)
   $st1.Dispose(); $st2.Dispose(); $st3.Dispose()
 
-  # ---- 7-11 FASCIA (0,448, 320x64) ----
-  $wBr = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 242, 240, 234))
+  # ---- WARM STORE FASCIA (0,448, 320x64) - clean tri-color light band, no logos/text ----
+  $wBr = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 244, 241, 234))
   $g.FillRectangle($wBr, 0, 448, 320, 64); $wBr.Dispose()
   $oBr = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 243, 112, 33))
   $gBr = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 0, 130, 99))
   $rBr = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 236, 37, 38))
-  $g.FillRectangle($oBr, 0, 452, 320, 14); $g.FillRectangle($gBr, 0, 473, 320, 15); $g.FillRectangle($rBr, 0, 495, 320, 13)
-  $badge = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 246, 244, 240))
-  $g.FillRectangle($badge, 72, 454, 176, 52); $badge.Dispose()
-  $f7 = New-Object System.Drawing.Font('Arial Black', 17, [System.Drawing.FontStyle]::Bold)
-  $g.DrawString('7-ELEVEN', $f7, $gBr, (New-Object System.Drawing.RectangleF(72, 456, 176, 48)), $sfCenter)
-  $f7.Dispose(); $oBr.Dispose(); $gBr.Dispose(); $rBr.Dispose()
+  $g.FillRectangle($oBr, 0, 452, 320, 16)
+  $g.FillRectangle($gBr, 0, 472, 320, 16)
+  $g.FillRectangle($rBr, 0, 492, 320, 16)
+  # Subtle diagonal glass sheen accents (pure geometric, zero text)
+  $sheen = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(52, 255, 255, 255))
+  $g.FillPolygon($sheen, [System.Drawing.Point[]]@((New-Object System.Drawing.Point(56, 448)), (New-Object System.Drawing.Point(78, 448)), (New-Object System.Drawing.Point(52, 512)), (New-Object System.Drawing.Point(30, 512))))
+  $g.FillPolygon($sheen, [System.Drawing.Point[]]@((New-Object System.Drawing.Point(244, 448)), (New-Object System.Drawing.Point(262, 448)), (New-Object System.Drawing.Point(236, 512)), (New-Object System.Drawing.Point(218, 512))))
+  $sheen.Dispose(); $oBr.Dispose(); $gBr.Dispose(); $rBr.Dispose()
 
-  # ---- 7-11 ROOFTOP SIGN (320,384, 192x128) ----
+  # ---- WARM STORE ROOFTOP LIGHTBOX (320,384, 192x128) - clean geometric stripe lightbox, no text ----
   $boxBg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 246, 244, 238))
   $g.FillRectangle($boxBg, 320, 384, 192, 128); $boxBg.Dispose()
   $oBr = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 243, 112, 33))
   $gBr = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 0, 130, 99))
   $rBr = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 236, 37, 38))
-  $g.FillRectangle($oBr, 324, 388, 184, 14); $g.FillRectangle($gBr, 324, 405, 184, 10); $g.FillRectangle($rBr, 324, 488, 184, 18)
-  $fBig = New-Object System.Drawing.Font('Arial Black', 32, [System.Drawing.FontStyle]::Bold)
-  $fSub = New-Object System.Drawing.Font('Arial Black', 13, [System.Drawing.FontStyle]::Bold)
-  $g.DrawString('7-11', $fBig, $rBr, (New-Object System.Drawing.RectangleF(324, 412, 184, 52)), $sfCenter)
-  $g.DrawString('ELEVEN', $fSub, $gBr, (New-Object System.Drawing.RectangleF(324, 460, 184, 24)), $sfCenter)
-  $wTxt = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 255, 255, 255))
-  $f24 = New-Object System.Drawing.Font('Arial', 10, [System.Drawing.FontStyle]::Bold)
-  $g.DrawString('OPEN 24H', $f24, $wTxt, (New-Object System.Drawing.RectangleF(324, 488, 184, 18)), $sfCenter)
-  $fBig.Dispose(); $fSub.Dispose(); $f24.Dispose(); $wTxt.Dispose(); $oBr.Dispose(); $gBr.Dispose(); $rBr.Dispose()
+  $g.FillRectangle($oBr, 326, 390, 180, 22)
+  $g.FillRectangle($gBr, 326, 417, 180, 16)
+  $g.FillRectangle($rBr, 326, 484, 180, 22)
+  # Abstract glowing center emblem (clean geometric horizontal bars + warm dot, zero text/logo)
+  $g.FillRectangle($oBr, 356, 447, 44, 10)
+  $g.FillRectangle($gBr, 408, 447, 68, 10)
+  $g.FillRectangle($rBr, 356, 463, 120, 8)
+  $sheen = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(40, 255, 255, 255))
+  $g.FillPolygon($sheen, [System.Drawing.Point[]]@((New-Object System.Drawing.Point(346, 388)), (New-Object System.Drawing.Point(378, 388)), (New-Object System.Drawing.Point(340, 508)), (New-Object System.Drawing.Point(324, 508))))
+  $sheen.Dispose(); $oBr.Dispose(); $gBr.Dispose(); $rBr.Dispose()
   $frPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 24, 20, 30), 6)
   $g.DrawRectangle($frPen, 323, 387, 186, 122); $frPen.Dispose()
 
-} elseif ($Theme -eq 'store_fm') {
-  # ---- FAMILYMART STOREFRONT (0,320, 256x128) ----
+} elseif ($Theme -eq 'store_cool') {
+  # ---- COOL CONVENIENCE STOREFRONT (0,320, 256x128) ----
   $bg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 32, 34, 42))
   $g.FillRectangle($bg, 0, 320, 256, 128); $bg.Dispose()
   $intGrad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
@@ -215,31 +220,32 @@ if ($Theme -eq 'store_711') {
   $g.FillRectangle($fgBr, 10, 391, 236, 5); $g.FillRectangle($fbBr, 10, 396, 236, 5)
   $fgBr.Dispose(); $fbBr.Dispose()
 
-  # ---- FAMILYMART FASCIA (0,448, 320x64) ----
-  $wBr = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 242, 246, 250))
+  # ---- COOL STORE FASCIA (0,448, 320x64) - clean green/white/blue light band, no logos/text ----
+  $wBr = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 242, 247, 252))
   $g.FillRectangle($wBr, 0, 448, 320, 64); $wBr.Dispose()
   $fmG = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 0, 166, 68))
   $fmB = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 0, 140, 214))
-  $g.FillRectangle($fmG, 0, 450, 320, 17); $g.FillRectangle($fmB, 0, 491, 320, 18)
-  $fFm = New-Object System.Drawing.Font('Arial Black', 16, [System.Drawing.FontStyle]::Bold)
-  $g.DrawString('FamilyMart', $fFm, $fmB, (New-Object System.Drawing.RectangleF(0, 466, 320, 26)), $sfCenter)
-  $fFm.Dispose(); $fmG.Dispose(); $fmB.Dispose()
+  $g.FillRectangle($fmG, 0, 450, 320, 19); $g.FillRectangle($fmB, 0, 490, 320, 19)
+  # Subtle diagonal highlight sheen across clean white center band
+  $sheen = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(46, 0, 166, 214))
+  $g.FillPolygon($sheen, [System.Drawing.Point[]]@((New-Object System.Drawing.Point(68, 469)), (New-Object System.Drawing.Point(94, 469)), (New-Object System.Drawing.Point(80, 490)), (New-Object System.Drawing.Point(54, 490))))
+  $g.FillPolygon($sheen, [System.Drawing.Point[]]@((New-Object System.Drawing.Point(224, 469)), (New-Object System.Drawing.Point(250, 469)), (New-Object System.Drawing.Point(236, 490)), (New-Object System.Drawing.Point(210, 490))))
+  $sheen.Dispose(); $fmG.Dispose(); $fmB.Dispose()
 
-  # ---- FAMILYMART ROOFTOP SIGN (320,384, 192x128) ----
-  $boxBg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 244, 248, 252))
+  # ---- COOL STORE ROOFTOP LIGHTBOX (320,384, 192x128) - clean geometric stripe lightbox, no text ----
+  $boxBg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 244, 249, 253))
   $g.FillRectangle($boxBg, 320, 384, 192, 128); $boxBg.Dispose()
   $fmG = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 0, 166, 68))
   $fmB = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 0, 140, 214))
-  $g.FillRectangle($fmG, 324, 388, 184, 22); $g.FillRectangle($fmB, 324, 486, 184, 20)
-  $fCn = New-Object System.Drawing.Font('Microsoft JhengHei', 27, [System.Drawing.FontStyle]::Bold)
-  $fEn = New-Object System.Drawing.Font('Arial Black', 12, [System.Drawing.FontStyle]::Bold)
-  $wTxt = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 255, 255, 255))
-  $cnTitle = ([char]0x5168) + ([char]0x5BB6)
-  $g.DrawString($cnTitle, $fCn, $fmB, (New-Object System.Drawing.RectangleF(324, 412, 184, 46)), $sfCenter)
-  $g.DrawString('FamilyMart', $fEn, $fmG, (New-Object System.Drawing.RectangleF(324, 458, 184, 24)), $sfCenter)
-  $f24 = New-Object System.Drawing.Font('Arial', 10, [System.Drawing.FontStyle]::Bold)
-  $g.DrawString('24H OPEN', $f24, $wTxt, (New-Object System.Drawing.RectangleF(324, 486, 184, 20)), $sfCenter)
-  $fCn.Dispose(); $fEn.Dispose(); $f24.Dispose(); $wTxt.Dispose(); $fmG.Dispose(); $fmB.Dispose()
+  $g.FillRectangle($fmG, 326, 390, 180, 28); $g.FillRectangle($fmB, 326, 478, 180, 28)
+  # Abstract glowing center bars (pure geometric, zero text/logo)
+  $g.FillRectangle($fmB, 354, 434, 72, 10)
+  $g.FillRectangle($fmG, 434, 434, 44, 10)
+  $g.FillRectangle($fmG, 354, 452, 44, 10)
+  $g.FillRectangle($fmB, 406, 452, 72, 10)
+  $sheen = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(38, 255, 255, 255))
+  $g.FillPolygon($sheen, [System.Drawing.Point[]]@((New-Object System.Drawing.Point(348, 388)), (New-Object System.Drawing.Point(382, 388)), (New-Object System.Drawing.Point(342, 508)), (New-Object System.Drawing.Point(324, 508))))
+  $sheen.Dispose(); $fmG.Dispose(); $fmB.Dispose()
   $frPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 22, 24, 34), 6)
   $g.DrawRectangle($frPen, 323, 387, 186, 122); $frPen.Dispose()
 

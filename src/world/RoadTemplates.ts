@@ -45,7 +45,7 @@ export interface ResolvedBuilding {
   height: number;
 }
 
-/** 決定性把一個 building 欄位解析成具體的 3D 建築款式（含低密度 7-11 / 全家便利商店） */
+/** 決定性把一個 building 欄位解析成具體的 3D 建築款式（含低密度暖色／冷色便利商店） */
 export function resolveBuilding(
   box: LocalBox,
   cellHash: number,
@@ -64,8 +64,8 @@ export function resolveBuilding(
     if (box.bldgTier === 'low') {
       kind = roll < 700 ? 'low' : 'mid';
     } else if (allowConvenienceStore && roll >= 970) {
-      // 單棟約 1.5% 7-11、1.5% 全家（且同區塊最多只出 1 間），維持地標稀有感
-      kind = roll < 985 ? 'store711' : 'storeFamilyMart';
+      // 單棟約 1.5% 暖色超商、1.5% 冷色超商（且同區塊最多只出 1 間），維持地標稀有感
+      kind = roll < 985 ? 'storeWarm' : 'storeCool';
     } else if (roll < 280) {
       kind = 'low';
     } else if (roll < 740) {
