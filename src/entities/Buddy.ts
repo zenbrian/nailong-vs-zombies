@@ -88,6 +88,7 @@ export class Buddy {
     s.speed = src.speed;
     s.life = Math.max(0.7, src.life);
     s.shots = Math.min(src.shots, 5);
+    s.baseShots = Math.min(src.baseShots, s.shots);
     s.pierce = src.pierce;
     s.spreadRad = src.spreadRad;
     s.randomSpread = src.randomSpread;

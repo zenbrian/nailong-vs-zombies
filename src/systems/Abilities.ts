@@ -78,9 +78,9 @@ export interface AbilityDef {
 }
 
 export const ABILITIES: readonly AbilityDef[] = [
-  { id: 'dmg', name: '奶泡增量', category: '攻擊', icon: '💥', describe: () => '主武器傷害 +25%' },
+  { id: 'dmg', name: '奶泡增量', category: '攻擊', icon: '💥', describe: () => '主武器傷害 +40%' },
   { id: 'rate', name: '連發', category: '攻擊', icon: '⏩', describe: () => '主武器攻速 +15%' },
-  { id: 'multi', name: '散射', category: '攻擊', icon: '🔱', describe: () => '每次多發射 1 顆奶泡' },
+  { id: 'multi', name: '散射', category: '攻擊', icon: '🔱', describe: () => '每次多發射 1 顆奶泡（多出的打中同一隻只算 40% 傷害）' },
   { id: 'pierce', name: '貫穿', category: '攻擊', icon: '🎯', describe: () => '奶泡可多穿透 1 隻殭屍' },
   {
     id: 'orbit',
@@ -214,7 +214,7 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): 
   const ws = ch.weaponStats;
   const s = t.milkShot.stats;
   // 順序：角色專屬主武器基礎值 × 角色倍率 → 普通卡等級 → 金卡倍率 → 紅卡倍率
-  s.damage = ws.damage * mul.damage * (1 + 0.25 * L.dmg);
+  s.damage = ws.damage * mul.damage * (1 + 0.4 * L.dmg);
   s.interval = ws.interval / (1 + 0.15 * L.rate);
   s.speed = ws.speed;
   s.life = ws.life;
@@ -230,6 +230,7 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): 
     s.interval *= su.berserk.intervalMul;
   }
   s.shots = ws.shots + L.multi * ws.extraShotsPerMulti;
+  s.baseShots = ws.shots;
   s.pierce = L.pierce;
 
   // 奶蛋專屬：扇形光波（散射加寬張角、貫穿加射程與波速、狙擊／狂暴同步加成）

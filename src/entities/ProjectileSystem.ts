@@ -31,6 +31,12 @@ export class ProjectileSystem {
   readonly owner: Uint8Array;
   /** 命中擊退倍率（霰彈槍較重） */
   readonly kb: Float32Array;
+  /** 同一次射擊的編號（散射／霰彈同一發共用）；用來讓同一發重複打中同一隻時傷害打折 */
+  readonly volley: Uint32Array;
+  /** 這一發裡打中同一隻時，前幾顆算全傷害（= 武器原本的顆數） */
+  readonly volleyFree: Uint8Array;
+  private volleySeq = 0;
+  private curFree = 1;
 
   private readonly sprites: SpriteBatch;
   /** 子彈飛行高度（拿槍時改成槍口高度） */
@@ -54,6 +60,8 @@ export class ProjectileSystem {
     this.lastHit = new Uint32Array(n);
     this.owner = new Uint8Array(n);
     this.kb = new Float32Array(n);
+    this.volley = new Uint32Array(n);
+    this.volleyFree = new Uint8Array(n);
 
     this.sprites = new SpriteBatch(scene, n, 15, true); // 曳光彈：發光疊加
   }
@@ -61,6 +69,15 @@ export class ProjectileSystem {
   reset(): void {
     this.count = 0;
     this.sprites.commit(0);
+  }
+
+  /**
+   * 開始新的一次射擊：之後 spawn 的子彈共用這個編號（從 1 起算，0 = 無）。
+   * freeHits = 這一發打中同一隻時前幾顆算全傷害（武器原本的顆數）。
+   */
+  beginVolley(freeHits = 1): void {
+    this.volleySeq = (this.volleySeq + 1) >>> 0 || 1;
+    this.curFree = Math.max(1, Math.min(255, freeHits));
   }
 
   spawn(
@@ -87,6 +104,8 @@ export class ProjectileSystem {
     this.lastHit[i] = 0;
     this.owner[i] = owner;
     this.kb[i] = kb;
+    this.volley[i] = this.volleySeq;
+    this.volleyFree[i] = this.curFree;
   }
 
   update(dt: number): void {
@@ -119,6 +138,8 @@ export class ProjectileSystem {
     this.lastHit[i] = this.lastHit[last];
     this.owner[i] = this.owner[last];
     this.kb[i] = this.kb[last];
+    this.volley[i] = this.volley[last];
+    this.volleyFree[i] = this.volleyFree[last];
   }
 
   render(alpha: number): void {

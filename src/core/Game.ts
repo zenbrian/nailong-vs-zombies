@@ -612,6 +612,14 @@ export class Game {
         if (dx * dx + dz * dz > hitR * hitR) continue;
         const sp = Math.hypot(pr.vx[b], pr.vz[b]) || 1;
         let dmg = pr.damage[b] * (pr.owner[b] === 0 ? lastStandMul : 1);
+        // 同一發射擊打中同一隻：武器原本的顆數全傷害，超過的（散射加的）只算部分傷害，避免近距離整排子彈灌同一隻
+        if (en.lastVolley[i] === pr.volley[b]) {
+          if (en.volleyHits[i] < 255) en.volleyHits[i]++;
+        } else {
+          en.lastVolley[i] = pr.volley[b];
+          en.volleyHits[i] = 1;
+        }
+        if (en.volleyHits[i] > pr.volleyFree[b]) dmg *= CONFIG.projectile.repeatHitMul;
         const crit = m.critChance > 0 && Math.random() < m.critChance;
         if (crit) dmg *= m.critMul;
         en.hit(i, dmg, pr.vx[b] / sp, pr.vz[b] / sp, CONFIG.enemy.knockback * pr.kb[b]);

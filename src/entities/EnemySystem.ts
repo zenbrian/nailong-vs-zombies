@@ -117,6 +117,10 @@ export class EnemySystem {
   readonly slowMul: Float32Array;
   /** 碰到奶蛙時「帶刺奶皮／衝撞」的冷卻 */
   private readonly touchCd: Float32Array;
+  /** 最近一次被哪一發射擊（子彈 volley 編號）打中；同一發重複命中時傷害打折 */
+  readonly lastVolley: Uint32Array;
+  /** 這一發已經打中這隻幾顆 */
+  readonly volleyHits: Uint8Array;
   /** 巨石巨屍拋石狀態機（僅 kind === BEHEMOTH 使用） */
   readonly bState: Uint8Array;
   readonly bTimer: Float32Array;
@@ -191,6 +195,8 @@ export class EnemySystem {
     this.slowT = new Float32Array(n);
     this.slowMul = new Float32Array(n);
     this.touchCd = new Float32Array(n);
+    this.lastVolley = new Uint32Array(n);
+    this.volleyHits = new Uint8Array(n);
     this.bState = new Uint8Array(n);
     this.bTimer = new Float32Array(n);
     this.bCd = new Float32Array(n);
@@ -296,6 +302,8 @@ export class EnemySystem {
     this.slowT[i] = 0;
     this.slowMul[i] = 1;
     this.touchCd[i] = 0;
+    this.lastVolley[i] = 0;
+    this.volleyHits[i] = 0;
     this.bState[i] = BH_CHASE;
     this.bTimer[i] = 0;
     this.bCd[i] = kind === BEHEMOTH ? CONFIG.behemoth.firstThrowDelay : 0;
@@ -337,6 +345,8 @@ export class EnemySystem {
     this.slowT[i] = this.slowT[l];
     this.slowMul[i] = this.slowMul[l];
     this.touchCd[i] = this.touchCd[l];
+    this.lastVolley[i] = this.lastVolley[l];
+    this.volleyHits[i] = this.volleyHits[l];
     this.bState[i] = this.bState[l];
     this.bTimer[i] = this.bTimer[l];
     this.bCd[i] = this.bCd[l];
