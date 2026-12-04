@@ -505,6 +505,11 @@ export class Game {
         } else {
           const r = this.remotes.get(by);
           if (r) killerHpFrac = r.hpFrac;
+          // 多人助攻經驗：非尾刀且未倒地可拿部分經驗；坦克／巨石巨屍全隊 100% 共享
+          if (mp && !p.downed) {
+            const share = isHeavy ? 1 : CONFIG.multiplayer.assistXpRatio;
+            this.local.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[kind].xp * share * p.stats.xpMul);
+          }
         }
         if (mp) this.killBatch.push(Math.round(en.x[i] * 10) / 10, Math.round(en.z[i] * 10) / 10, kind, by);
         this.particles.death(en.x[i], en.z[i]);
@@ -1320,6 +1325,7 @@ export class Game {
     const client = this.mode === 'client';
     this.spawner.enabled = !client;
     this.pickups.enabled = !client;
+    this.pickups.playerCount = client ? 1 : lobby.players.length;
     this.enemies.netSink = client
       ? {
           hit: (id, dmg, dx, dz, kb) => this.outHits.push(id, Math.round(dmg * 100) / 100, Math.round(dx * 100) / 100, Math.round(dz * 100) / 100, Math.round(kb * 100) / 100),
@@ -1565,6 +1571,9 @@ export class Game {
                 if (typeof v === typeof pc[k]) pc[k] = v as number | boolean;
               }
             }
+            if (typeof msg.pr === 'number' && Number.isFinite(msg.pr)) {
+              r.player.stats.pickupRange = Math.max(1, Math.min(20, msg.pr));
+            }
             break;
           }
           case 'shots':
@@ -1606,7 +1615,7 @@ export class Game {
     for (const r of this.remotes.values()) if (r.slot !== from && r.online) s.sendFast(msg, r.slot);
   }
 
-  /** 多人：難度隨人數提升（只有房主在算） */
+  /** 多人：難度與補給機率隨人數提升（只有房主在算） */
   private applyTeamScaling(): void {
     let n = 1;
     for (const r of this.remotes.values()) if (r.online) n++;
@@ -1615,7 +1624,9 @@ export class Game {
     this.diff.chunkMax *= sc.chunkMax[k];
     this.diff.wave *= sc.wave[k];
     this.diff.hpMul *= sc.hpMul[k];
-    this.spawner.behemothHpMul = sc.behemothHp[k];
+    // 除掉已乘上的 hpMul，讓巨石巨屍只套用 behemothHp 倍率、不重複疊乘
+    this.spawner.behemothHpMul = sc.behemothHp[k] / sc.hpMul[k];
+    this.pickups.playerCount = n;
   }
 
   /** 殭屍尋路目標：還站著的玩家（全倒時用全部） */
@@ -1982,6 +1993,9 @@ export class Game {
               this.local.kills++;
               if (ls) stolen += isBehemoth ? ls.behemothHealPct : isTank ? ls.tankHealPct : ls.healPct;
               this.local.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[kind].xp * p.stats.xpMul);
+            } else if (!p.downed) {
+              const share = isTank || isBehemoth ? 1 : CONFIG.multiplayer.assistXpRatio;
+              this.local.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[kind].xp * share * p.stats.xpMul);
             }
             this.particles.death(x, z);
             if (isBehemoth) this.particles.boulderSmash(x, z, 1.5);
@@ -2033,14 +2047,15 @@ export class Game {
       this.outSlows = [];
       this.outStuns = [];
     }
-    // 碰撞數值（反甲、衝撞）有變才送
+    // 碰撞數值（反甲、衝撞）與拾取範圍（大胃王）有變才送
     this.contactTimer -= dt;
     if (this.contactTimer <= 0) {
       this.contactTimer = 0.5;
-      const json = JSON.stringify(p.contact);
+      const pr = Math.round(p.stats.pickupRange * 100) / 100;
+      const json = JSON.stringify({ c: p.contact, pr });
       if (json !== this.lastContactJson) {
         this.lastContactJson = json;
-        s.send({ t: 'contact', c: p.contact });
+        s.send({ t: 'contact', c: p.contact, pr });
       }
     }
     this.stateTimer -= dt;
@@ -2142,6 +2157,7 @@ export class Game {
     this.enemies.attacker = 0;
     this.spawner.enabled = true;
     this.pickups.enabled = true;
+    this.pickups.playerCount = 1;
     this.spawner.behemothHpMul = 1;
     this.mode = 'sp';
     this.mySlot = 0;

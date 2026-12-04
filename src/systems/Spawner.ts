@@ -15,11 +15,23 @@ import type { DifficultyParams } from './Difficulty';
  * 生成點只用「離奶蛙的距離」判斷（≥ minPlayerDist，已超出正常鏡頭範圍），不看鏡頭，除錯縮放不影響刷怪。
  * 滿額時清掉遠處、畫面外的非屍潮殭屍騰位置（這裡仍看鏡頭，避免玩家看到殭屍憑空消失）。
  */
+interface ActiveWave {
+  remaining: number;
+  tanksRemaining: number;
+  batchesLeft: number;
+  timer: number;
+  hpMul: number;
+  runner: number;
+  offset: number;
+  batchIndex: number;
+}
+
 export class Spawner {
   private readonly pending: number[] = []; // [cx, cz, cx, cz, ...]
   private readonly lastSpawnAt = new Map<string, number>();
   private readonly pt = { x: 0, z: 0 };
   private waveTimer: number = CONFIG.spawner.firstWaveAt;
+  private activeWave: ActiveWave | null = null;
 
   /** 距離下一波屍潮還有幾秒 */
   get secondsToWave(): number {
@@ -63,6 +75,7 @@ export class Spawner {
     this.pending.length = 0;
     this.lastSpawnAt.clear();
     this.waveTimer = CONFIG.spawner.firstWaveAt;
+    this.activeWave = null;
     this.wavesSpawned = 0;
     this.lastWaveHadBehemoth = false;
     for (const k of Object.keys(this.stats) as (keyof typeof this.stats)[]) this.stats[k] = 0;
@@ -77,54 +90,102 @@ export class Spawner {
   }
 
   /**
-   * ps：所有玩家（單人模式只有一個）。屍潮平均分給還站著的玩家，各自被圍一圈；
-   * 生成點、清除、回收都看「離最近的玩家」多遠。
+   * ps：所有玩家（單人模式只有一個）。屍潮分批陸續湧出、平均分給還站著的玩家（含坦克數平分），
+   * 生成點、清除、回收都看「離最近的玩家」多遠，避免生在任何隊友畫面內。
    */
   update(dt: number, time: number, ps: readonly Player[], diff: DifficultyParams): void {
-    // (C) 屍潮
+    // (C) 屍潮：先推進上一波尚未出完的批次
+    if (this.activeWave) {
+      this.activeWave.timer -= dt;
+      if (this.activeWave.timer <= 0) this.flushWaveBatch(ps);
+    }
     this.waveTimer -= dt;
     if (this.waveTimer <= 0) {
       this.waveTimer += CONFIG.spawner.waveInterval;
       this.wavesSpawned++;
       this.lastWaveHadBehemoth = false;
+      const total = Math.max(1, Math.round(diff.wave));
+      const totalTanks = Math.min(total, Math.floor(diff.tanks));
+      const batches = Math.max(1, Math.min(CONFIG.spawner.waveBatches, total));
+      this.activeWave = {
+        remaining: total,
+        tanksRemaining: totalTanks,
+        batchesLeft: batches,
+        timer: 0,
+        hpMul: diff.hpMul,
+        runner: diff.runner,
+        offset: Math.random() * Math.PI * 2,
+        batchIndex: 0,
+      };
+      this.flushWaveBatch(ps);
       const standing = ps.filter((p) => !p.downed);
       const targets = standing.length > 0 ? standing : ps;
-      const each = Math.round(diff.wave) / targets.length;
-      for (let k = 0; k < targets.length; k++) {
-        // 小數部分輪流分配，總數維持 diff.wave
-        const n = Math.floor(each * (k + 1)) - Math.floor(each * k);
-        this.spawnWave(targets[k], ps, n, diff);
-      }
       this.spawnBehemoths(time, targets[Math.floor(Math.random() * targets.length)], ps, diff);
     }
     // (A) 區塊刷怪
     this.processChunks(time, ps, diff);
   }
 
-  private spawnWave(p: Player, ps: readonly Player[], n: number, diff: DifficultyParams): void {
+  /** 刷出目前屍潮的下一批（隻數與坦克數都平均分給還站著的玩家） */
+  private flushWaveBatch(ps: readonly Player[]): void {
+    const w = this.activeWave;
+    if (!w) return;
+    const standing = ps.filter((p) => !p.downed);
+    const targets = standing.length > 0 ? standing : ps;
+    const batchN = Math.ceil(w.remaining / w.batchesLeft);
+    const batchTanks = Math.min(batchN, Math.ceil(w.tanksRemaining / w.batchesLeft));
+    w.remaining -= batchN;
+    w.tanksRemaining -= batchTanks;
+    w.batchesLeft--;
+    const batchIdx = w.batchIndex++;
+    const batchOffset = w.offset + batchIdx * 0.7;
+
+    const each = batchN / targets.length;
+    const eachTank = batchTanks / targets.length;
+    for (let k = 0; k < targets.length; k++) {
+      // 小數部分輪流分配（每批輪換起始玩家，避免單隻坦克老是刷在同一位玩家旁邊）
+      const target = targets[(k + batchIdx) % targets.length];
+      const n = Math.floor(each * (k + 1)) - Math.floor(each * k);
+      const tanks = Math.min(n, Math.floor(eachTank * (k + 1)) - Math.floor(eachTank * k));
+      if (n > 0) this.spawnWave(target, ps, n, tanks, w.hpMul, w.runner, batchOffset);
+    }
+
+    if (w.batchesLeft <= 0 || w.remaining <= 0) this.activeWave = null;
+    else w.timer = CONFIG.spawner.waveBatchInterval;
+  }
+
+  private spawnWave(
+    p: Player,
+    ps: readonly Player[],
+    n: number,
+    tanks: number,
+    hpMul: number,
+    runnerChance: number,
+    offset: number,
+  ): void {
     const s = CONFIG.spawner;
-    const offset = Math.random() * Math.PI * 2;
+    const min2 = s.minPlayerDist * s.minPlayerDist;
     const step = (Math.PI * 2) / Math.max(1, n);
-    // 坦克平均分散在包圍圈上（例如 3 隻就每隔 1/3 圈一隻）
-    const tanks = Math.min(n, Math.floor(diff.tanks));
+    // 坦克平均分散在包圍圈上（例如 2 隻就每隔半圈一隻）
     const tankEvery = tanks > 0 ? n / tanks : Infinity;
     let nextTank = 0;
     for (let k = 0; k < n; k++) {
-      let kind = this.rollKind(diff);
+      let kind = Math.random() < runnerChance ? RUNNER : NORMAL;
       if (k >= nextTank && tanks > 0) {
         kind = TANK;
         nextTank += tankEvery;
       }
       const rad = CONFIG.enemy.radius * CONFIG.enemy.kinds[kind].scale;
-      // 從包圍圈半徑開始，若在畫面內或在建築裡就往外推；整條射線都被擋住時，在相鄰間隔內換幾個角度再試
+      // 從包圍圈半徑開始，若太靠近任何隊友或在建築裡就往外推；整條射線都被擋住時換相鄰角度再試
       let x = 0;
       let z = 0;
       let ok = false;
       for (let j = 0; j < 4 && !ok; j++) {
         const a = offset + k * step + (j === 0 ? 0 : (Math.random() - 0.5) * step);
-        for (let r = s.waveRadius; r <= s.waveRadius + 24; r += 1.5) {
+        for (let r = s.waveRadius; r <= s.waveRadius + 36; r += 1.5) {
           x = p.x + Math.sin(a) * r;
           z = p.z + Math.cos(a) * r;
+          if (this.nearest2(x, z, ps) < min2) continue; // 避開所有隊友畫面
           if (this.chunks.isBlocked(x, z, rad + 0.2)) continue;
           if (this.flow && !this.flow.isReachable(x, z)) continue; // 被建築圍住的死角
 
@@ -137,15 +198,16 @@ export class Spawner {
         this.stats.skippedFull++;
         return;
       }
-      this.enemies.spawn(x, z, CHASE, diff.hpMul, kind, true);
+      this.enemies.spawn(x, z, CHASE, hpMul, kind, true);
       this.stats.waveSpawned++;
       if (kind === TANK) this.stats.tanksSpawned++;
     }
   }
 
-  /** 2:00 起屍潮額外刷新巨石巨屍（遵守場上同時存活上限，確保玩家仍可閃避） */
+  /** 2:00 起屍潮額外刷新巨石巨屍（遵守場上同時存活上限，並避開所有隊友畫面） */
   private spawnBehemoths(time: number, p: Player, ps: readonly Player[], diff: DifficultyParams): void {
     const s = CONFIG.spawner;
+    const min2 = s.minPlayerDist * s.minPlayerDist;
     const offset = Math.random() * Math.PI * 2;
     const bh = CONFIG.behemoth;
     const quota = this.behemothQuotaAt(time);
@@ -161,9 +223,10 @@ export class Spawner {
         let ok = false;
         for (let j = 0; j < 8 && !ok; j++) {
           const a = bOffset + b * bStep + (j === 0 ? 0 : (Math.random() - 0.5) * 0.9);
-          for (let r = s.waveRadius; r <= s.waveRadius + 28; r += 1.5) {
+          for (let r = s.waveRadius; r <= s.waveRadius + 36; r += 1.5) {
             bx = p.x + Math.sin(a) * r;
             bz = p.z + Math.cos(a) * r;
+            if (this.nearest2(bx, bz, ps) < min2) continue; // 避開所有隊友畫面
             if (this.chunks.isBlocked(bx, bz, bRad + 0.3)) continue;
             if (this.flow && !this.flow.isReachable(bx, bz)) continue;
             ok = true;
