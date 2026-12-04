@@ -230,6 +230,10 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): 
     s.damage *= su.berserk.damageMul;
     s.interval *= su.berserk.intervalMul;
   }
+  // 升級成長倍率（相對於角色武器原本的數值）：給奶狗、白金之蛙這類有自己基礎數值的夥伴用
+  // 會帶到：奶泡增量、連發、狙擊、狂暴；不含散射、貫穿
+  s.dmgGrowth = s.damage / ws.damage;
+  s.rateGrowth = ws.interval / s.interval;
   s.shots = ws.shots + L.multi * ws.extraShotsPerMulti;
   s.baseShots = ws.shots;
   s.repeatHitMul = ws.repeatHitMul ?? CONFIG.projectile.repeatHitMul;
