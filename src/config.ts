@@ -168,7 +168,7 @@ export const CONFIG = {
 
   // 補給品：血量（愛心）與能量（閃電），卡通渲染（3 渲 2）
   pickup: {
-    max: 32, // 愛心＋閃電的場上上限（奶糖另外算，見 candy.max）
+    max: 48, // 愛心＋閃電的場上上限（多人 4 人探索空間較大，原 32；奶糖另外算，見 candy.max）
     pickupRange: 2.5, // 初始拾取範圍：進入這個距離就被吸過來（「大胃王」每級 +30%）
     healAmount: 25,
     energyAmount: 40,
@@ -531,7 +531,9 @@ export const CONFIG = {
     firstWaveAt: 60, // 第一波 1:00 來
     waveInterval: 120, // 之後每 2 分鐘一次（3:00、5:00、7:00…），原本每 60 秒太頻繁
     waveWarning: 3, // 來襲前幾秒開始警告
-    waveRadius: 22, // 包圍圈半徑（該點在建築裡會再往外推）；跟 minPlayerDist 一樣確保在畫面外
+    waveRadius: 22, // 包圍圈半徑（該點在建築裡或太靠近隊友會再往外推）；跟 minPlayerDist 一樣確保在畫面外
+    waveBatches: 4, // 每波屍潮分幾批陸續湧出（避免 1 幀內 360° 瞬間貼臉與卡頓）
+    waveBatchInterval: 2, // 各批之間的間隔秒數（4 批共 6 秒刷完）
   },
 
   // 難度時間表（兩點之間線性插值；最後一點之後依 perMinute 繼續成長）
@@ -559,13 +561,13 @@ export const CONFIG = {
         label: '簡單',
         color: '#52e59f',
         candyMul: 1, // 結算奶糖倍率（無條件捨去）
-        timeScale: 1.0, // 難度時間流速倍率
+        timeScale: 0.82, // 難度時間流速倍率（比普通更平緩）
         timeOffset: 0, // 難度時間偏移（秒）
-        hpMul: 1.0, // 殭屍血量倍率
-        countMul: 1.0, // 殭屍數量倍率（區塊刷怪、屍潮）
-        speedMul: 1.0, // 殭屍移動速度倍率
-        damageMul: 1.0, // 敵人傷害倍率（碰撞＋巨石砸地＋裂地持續傷）
-        behemothThrowCd: 4.5, // 巨石巨屍拋石冷卻（秒）
+        hpMul: 0.8, // 殭屍血量倍率
+        countMul: 0.8, // 殭屍數量倍率（區塊刷怪、屍潮）
+        speedMul: 0.94, // 殭屍移動速度倍率
+        damageMul: 0.8, // 敵人傷害倍率（碰撞＋巨石砸地＋裂地持續傷）
+        behemothThrowCd: 6.0, // 巨石巨屍拋石冷卻（秒）
       },
       normal: {
         label: '普通',
@@ -717,13 +719,15 @@ export const CONFIG = {
       { id: 'purple', name: '紫', hex: '#b45cff' },
     ],
     nameMaxLen: 8,
-    // 難度隨人數提升（索引 = 人數 - 1）
+    // 難度與資源隨人數調整（索引 = 人數 - 1）
     scaling: {
       chunkMax: [1, 1.3, 1.6, 1.9],
-      wave: [1, 1.6, 2.2, 2.8],
-      hpMul: [1, 1.2, 1.4, 1.6],
-      behemothHp: [1, 1.6, 2.2, 2.8],
+      wave: [1, 1.35, 1.7, 2.0],
+      hpMul: [1, 1.1, 1.2, 1.3],
+      behemothHp: [1, 1.4, 1.8, 2.2],
+      pickupChance: [1, 1.4, 1.7, 2.0], // 每個新區塊的愛心／閃電生成機率倍率（單人維持 1）
     },
+    assistXpRatio: 0.45, // 多人非尾刀且未倒地的隊友拿到的助攻經驗比例（坦克／巨石巨屍全隊 100% 共享）
     // 倒地與救起
     revive: {
       crawlSpeedMul: 0.25, // 倒地爬行速度倍率

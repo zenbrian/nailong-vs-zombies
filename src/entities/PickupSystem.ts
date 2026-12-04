@@ -104,6 +104,8 @@ export class PickupSystem {
 
   /** 多人模式的隊友端不自己生補給（補給都是房主生的，見 applyNet） */
   enabled = true;
+  /** 目前在線人數（多人模式下依人數提高區塊愛心／閃電生成機率，單人為 1 不變） */
+  playerCount = 1;
 
   /** 網路同步用：目前場上的補給（種類與位置） */
   get netType(): Uint8Array {
@@ -298,8 +300,10 @@ export class PickupSystem {
           }
         }
       };
-      tryOne(HEAL, c.chunkHealChance);
-      tryOne(ENERGY, c.chunkEnergyChance);
+      const pc = CONFIG.multiplayer.scaling.pickupChance;
+      const pkMul = pc[Math.max(0, Math.min(pc.length - 1, this.playerCount - 1))];
+      tryOne(HEAL, Math.min(1, c.chunkHealChance * pkMul));
+      tryOne(ENERGY, Math.min(1, c.chunkEnergyChance * pkMul));
       tryOne(CANDY, cd.chunkChance);
     }
     this.pending.length = 0;
