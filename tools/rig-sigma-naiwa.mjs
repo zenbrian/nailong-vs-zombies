@@ -15,6 +15,10 @@ import { weld, simplify, prune, dedup } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const sharp = require('sharp');
 
 const SRC = process.argv[2] ?? '3d_models/sigma_naiwa_colored.glb';
 const OUT = process.argv[3] ?? 'public/models/sigma_naiwa.glb';
@@ -156,14 +160,34 @@ await doc.transform(
 );
 const trisAfter = prim.getIndices().getCount() / 3;
 
-// ══ 3. 材質：只留 2048px 無損顏色貼圖（拿掉低解析 512px 雜訊法線貼圖，臉部才不會凹凸走樣）══
+// ══ 2.5 幾何比例微調：補厚軀幹與大腿側面 Z 軸厚度（修正原本側面偏扁平），胸肌更飽滿、頭與腳保持原比例 ══
+{
+  const pArr = prim.getAttribute('POSITION').getArray();
+  const vCount = pArr.length / 3;
+  const smoothstep = (e0, e1, v) => {
+    const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  for (let i = 0; i < vCount; i++) {
+    const y = pArr[i * 3 + 1];
+    const z = pArr[i * 3 + 2];
+    const u = (y - yMin) / H; // 0 = 腳底, 1 = 頭頂
+    // 身體中段（大腿上緣到胸肩）平滑加厚 Z 軸 +16%，頭頸與腳底平滑歸零不變形
+    const bodyWeight = smoothstep(0.12, 0.30, u) * (1 - smoothstep(0.76, 0.85, u));
+    const dz = z - torsoZ;
+    let zScale = 1 + 0.16 * bodyWeight;
+    // 胸大肌前側微微再挺出，側看更厚實霸氣
+    if (dz > 0) {
+      const chestWeight = smoothstep(0.54, 0.68, u) * (1 - smoothstep(0.74, 0.82, u));
+      zScale += 0.06 * chestWeight;
+    }
+    pArr[i * 3 + 2] = torsoZ + dz * zScale;
+  }
+}
+
+// ══ 3. 材質準備（後續第 4.5 步會將 3D 肌肉凹槽與環境光遮蔽烘焙回顏色貼圖） ══
 const mat = prim.getMaterial();
 mat.setMetallicRoughnessTexture(null).setNormalTexture(null).setMetallicFactor(0).setRoughnessFactor(1);
-const baseTex = mat.getBaseColorTexture();
-if (baseTex) {
-  const img = baseTex.getImage();
-  if (img && img[0] === 0xff && img[1] === 0xd8) baseTex.setMimeType('image/jpeg');
-}
 mat.setName('sigma_naiwa');
 meshNode.setName('sigma_naiwa');
 meshNode.getMesh().setName('sigma_naiwa');
@@ -233,6 +257,222 @@ let numGroups = 0;
     normals[i * 3] = curN[g]; normals[i * 3 + 1] = curN[g + 1]; normals[i * 3 + 2] = curN[g + 2];
   }
   prim.setAttribute('NORMAL', doc.createAccessor('NORMAL').setType('VEC3').setArray(normals).setBuffer(buffer));
+
+  // ══ 4.5 從真實 3D 幾何烘焙「肌肉凹槽曲率陰影 + 環境光遮蔽（AO）」進顏色貼圖 ══
+  // 解決原貼圖全平塗亮黃色在遊戲 3 段卡通材質下缺乏立體感與陰影的問題：
+  // 黃色肌肉區用暖橘褐陰影（不髒灰）、白色胸腹區用立體灰藍褐陰影、青綠眼球自動保護。
+  const baseTex = mat.getBaseColorTexture();
+  const uvAcc = prim.getAttribute('TEXCOORD_0');
+  if (baseTex && baseTex.getImage() && uvAcc) {
+    // 1) 算出每個空間群組的基準座標與 4 輪 Laplacian 平滑表面，差值投影到法線就是精準肌肉凹凸曲率
+    const gPos = new Float32Array(numGroups * 3);
+    const gSeen = new Uint8Array(numGroups);
+    for (let i = 0; i < n; i++) {
+      const g = groupOf[i];
+      if (gSeen[g]) continue;
+      gSeen[g] = 1;
+      gPos[g * 3] = pos[i * 3];
+      gPos[g * 3 + 1] = pos[i * 3 + 1];
+      gPos[g * 3 + 2] = pos[i * 3 + 2];
+    }
+    let smCur = gPos.slice();
+    let smNxt = new Float32Array(numGroups * 3);
+    for (let iter = 0; iter < 5; iter++) {
+      for (let g = 0; g < numGroups; g++) {
+        const k = g * 3;
+        const nbrs = nAdj[g];
+        if (nbrs.size === 0) {
+          smNxt[k] = smCur[k]; smNxt[k + 1] = smCur[k + 1]; smNxt[k + 2] = smCur[k + 2];
+          continue;
+        }
+        const inv = 1 / nbrs.size;
+        let ax = 0, ay = 0, az = 0;
+        for (const nb of nbrs) {
+          ax += smCur[nb * 3]; ay += smCur[nb * 3 + 1]; az += smCur[nb * 3 + 2];
+        }
+        smNxt[k] = smCur[k] * 0.45 + ax * inv * 0.55;
+        smNxt[k + 1] = smCur[k + 1] * 0.45 + ay * inv * 0.55;
+        smNxt[k + 2] = smCur[k + 2] * 0.45 + az * inv * 0.55;
+      }
+      const tmp = smCur; smCur = smNxt; smNxt = tmp;
+    }
+
+    const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+    const sstep = (e0, e1, v) => {
+      const t = clamp01((v - e0) / (e1 - e0));
+      return t * t * (3 - 2 * t);
+    };
+
+    let vDark = new Float32Array(numGroups);
+    let vLite = new Float32Array(numGroups);
+    for (let g = 0; g < numGroups; g++) {
+      const k = g * 3;
+      const px = gPos[k], py = gPos[k + 1], pz = gPos[k + 2];
+      const nx = curN[k], ny = curN[k + 1], nz = curN[k + 2];
+
+      // (a) 肌肉凹槽曲率：負值 = 凹陷溝槽（腹肌線、胸肌縫、三角肌分界、下巴折線、指縫）
+      const dx = px - smCur[k];
+      const dy = py - smCur[k + 1];
+      const dz = pz - smCur[k + 2];
+      const curv = (dx * nx + dy * ny + dz * nz) / H;
+      const crevice = clamp01((-curv - 0.00025) / 0.0042);
+      const ridge = clamp01((curv - 0.0005) / 0.0048);
+
+      // (b) 下向體積底影（下巴底、胸肌下緣、二頭肌底面、腹肌塊下沿、臀部下緣）
+      const downShade = sstep(-0.08, -0.78, ny) * 0.46;
+
+      // (c) 身體夾縫環境光遮蔽：腋下、下巴頸窩、跨下腿內側、接地腳緣
+      const ax = Math.abs(px);
+      const pitDist = Math.hypot((ax - torsoEdgeX * 1.02) / (H * 0.11), (py - armpitY) / (H * 0.095));
+      const armpitAo = (1 - sstep(0.45, 1.35, pitDist)) * 0.42;
+
+      const neckDist = Math.hypot(ax / (H * 0.14), (py - (neckY - H * 0.005)) / (H * 0.065));
+      const chinShadow = (1 - sstep(0.35, 1.25, neckDist)) * (pz > torsoZ ? 0.36 : 0.18) * (ny < 0.25 ? 1 : 0.45);
+
+      const crotchDist = Math.hypot(ax / (H * 0.12), (py - crotchY) / (H * 0.10));
+      const crotchAo = (1 - sstep(0.35, 1.3, crotchDist)) * 0.38;
+
+      // 手臂內側朝向軀幹的自然微影
+      const innerArmAo = ax > torsoEdgeX * 0.9 && py < armpitY && py > crotchY * 0.7 && (px * nx < -0.25)
+        ? clamp01((-px * nx / (ax || 1) - 0.25) * 0.45)
+        : 0;
+
+      // 腳底微接觸影
+      const footAo = (1 - sstep(0.0, 0.065, (py - yMin) / H)) * 0.24;
+
+      // 整體由上而下的柔和體積漸層（下半身微穩重，視線聚焦在頭胸與雙臂）
+      const vertGrad = (1 - sstep(0.05, 0.78, (py - yMin) / H)) * 0.14;
+
+      vDark[g] = clamp01(crevice * 0.72 + downShade + armpitAo + chinShadow + crotchAo + innerArmAo + footAo + vertGrad);
+      vLite[g] = clamp01(ridge * 0.65 * (ny > -0.15 ? 1 : 0.2));
+    }
+
+    // 1 輪輕柔空間平滑，消除三角面顆粒感同時保留銳利肌肉溝槽
+    const vDarkSm = new Float32Array(numGroups);
+    const vLiteSm = new Float32Array(numGroups);
+    for (let g = 0; g < numGroups; g++) {
+      const nbrs = nAdj[g];
+      if (!nbrs.size) { vDarkSm[g] = vDark[g]; vLiteSm[g] = vLite[g]; continue; }
+      let sd = 0, sl = 0;
+      for (const nb of nbrs) { sd += vDark[nb]; sl += vLite[nb]; }
+      vDarkSm[g] = vDark[g] * 0.65 + (sd / nbrs.size) * 0.35;
+      vLiteSm[g] = vLite[g] * 0.65 + (sl / nbrs.size) * 0.35;
+    }
+    vDark = vDarkSm;
+    vLite = vLiteSm;
+
+    // 2) 將每個三角形的 (vDark, vLite) 光柵化進 1024x1024 UV 陰影圖並做外推防接縫
+    const TEX_SIZE = 1024;
+    const aoDark = new Float32Array(TEX_SIZE * TEX_SIZE);
+    const aoLite = new Float32Array(TEX_SIZE * TEX_SIZE);
+    const aoMask = new Uint8Array(TEX_SIZE * TEX_SIZE);
+    const uv = uvAcc.getArray();
+
+    for (let t = 0; t < idx.length; t += 3) {
+      const i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
+      const u0 = uv[i0 * 2] * (TEX_SIZE - 1), v0 = uv[i0 * 2 + 1] * (TEX_SIZE - 1);
+      const u1 = uv[i1 * 2] * (TEX_SIZE - 1), v1 = uv[i1 * 2 + 1] * (TEX_SIZE - 1);
+      const u2 = uv[i2 * 2] * (TEX_SIZE - 1), v2 = uv[i2 * 2 + 1] * (TEX_SIZE - 1);
+
+      const minX = Math.max(0, Math.floor(Math.min(u0, u1, u2)));
+      const maxX = Math.min(TEX_SIZE - 1, Math.ceil(Math.max(u0, u1, u2)));
+      const minY = Math.max(0, Math.floor(Math.min(v0, v1, v2)));
+      const maxY = Math.min(TEX_SIZE - 1, Math.ceil(Math.max(v0, v1, v2)));
+
+      const denom = (v1 - v2) * (u0 - u2) + (u2 - u1) * (v0 - v2);
+      if (Math.abs(denom) < 1e-6) continue;
+      const invD = 1 / denom;
+
+      const d0 = vDark[groupOf[i0]], d1 = vDark[groupOf[i1]], d2 = vDark[groupOf[i2]];
+      const l0 = vLite[groupOf[i0]], l1 = vLite[groupOf[i1]], l2 = vLite[groupOf[i2]];
+
+      for (let py = minY; py <= maxY; py++) {
+        for (let px = minX; px <= maxX; px++) {
+          const w0 = ((v1 - v2) * (px - u2) + (u2 - u1) * (py - v2)) * invD;
+          const w1 = ((v2 - v0) * (px - u2) + (u0 - u2) * (py - v2)) * invD;
+          const w2 = 1 - w0 - w1;
+          if (w0 < -0.02 || w1 < -0.02 || w2 < -0.02) continue;
+          const pIdx = py * TEX_SIZE + px;
+          aoDark[pIdx] = clamp01(w0 * d0 + w1 * d1 + w2 * d2);
+          aoLite[pIdx] = clamp01(w0 * l0 + w1 * l1 + w2 * l2);
+          aoMask[pIdx] = 1;
+        }
+      }
+    }
+
+    // 6px UV 邊緣外推（Dilation），避免 mipmap 採樣到 UV 縫外變成亮邊或黑點
+    for (let pass = 0; pass < 6; pass++) {
+      const nextMask = aoMask.slice();
+      for (let py = 0; py < TEX_SIZE; py++) {
+        for (let px = 0; px < TEX_SIZE; px++) {
+          const pIdx = py * TEX_SIZE + px;
+          if (aoMask[pIdx]) continue;
+          let sd = 0, sl = 0, cnt = 0;
+          if (px > 0 && aoMask[pIdx - 1]) { sd += aoDark[pIdx - 1]; sl += aoLite[pIdx - 1]; cnt++; }
+          if (px + 1 < TEX_SIZE && aoMask[pIdx + 1]) { sd += aoDark[pIdx + 1]; sl += aoLite[pIdx + 1]; cnt++; }
+          if (py > 0 && aoMask[pIdx - TEX_SIZE]) { sd += aoDark[pIdx - TEX_SIZE]; sl += aoLite[pIdx - TEX_SIZE]; cnt++; }
+          if (py + 1 < TEX_SIZE && aoMask[pIdx + TEX_SIZE]) { sd += aoDark[pIdx + TEX_SIZE]; sl += aoLite[pIdx + TEX_SIZE]; cnt++; }
+          if (cnt > 0) {
+            aoDark[pIdx] = sd / cnt;
+            aoLite[pIdx] = sl / cnt;
+            nextMask[pIdx] = 1;
+          }
+        }
+      }
+      aoMask.set(nextMask);
+    }
+
+    // 3) 合成到 BaseColor 貼圖（按像素色相分區：黃皮暖橘褐影、白腹立體灰褐影、青綠眼與嘴線完全保護）
+    const srcRaw = await sharp(Buffer.from(baseTex.getImage()))
+      .resize(TEX_SIZE, TEX_SIZE, { fit: 'fill' })
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+
+    const outRaw = Buffer.alloc(TEX_SIZE * TEX_SIZE * 3);
+    for (let p = 0; p < TEX_SIZE * TEX_SIZE; p++) {
+      const i3 = p * 3;
+      const r = srcRaw[i3], g = srcRaw[i3 + 1], b = srcRaw[i3 + 2];
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+
+      // 保護眼睛（青綠虹膜、黑瞳孔）與深色嘴線，不壓暗
+      const isEyeTeal = g > r * 0.92 && b > r * 0.72 && maxC - minC > 22;
+      const isDarkFeature = luma < 52;
+
+      if (!aoMask[p] || isEyeTeal || isDarkFeature) {
+        outRaw[i3] = r; outRaw[i3 + 1] = g; outRaw[i3 + 2] = b;
+        continue;
+      }
+
+      const d = aoDark[p];
+      const l = aoLite[p];
+      const isWhiteBelly = minC > 145 && maxC - minC < 58;
+
+      let nr, ng, nb;
+      if (isWhiteBelly) {
+        // 白色胸腹肌與指甲：冷暖平衡的雕塑陰影，讓六塊腹肌溝槽超立體
+        nr = r * (1 - 0.38 * d) + l * 10;
+        ng = g * (1 - 0.41 * d) + l * 9;
+        nb = b * (1 - 0.36 * d) + l * 8;
+      } else {
+        // 黃色肌肉皮膚：暖橘褐／焦糖陰影（模仿奶蛙貼圖的動漫暖影，不發灰不顯髒）
+        nr = r * (1 - 0.26 * d) + l * 14;
+        ng = g * (1 - 0.46 * d) + l * 12;
+        nb = b * (1 - 0.68 * d) + l * 6;
+      }
+      outRaw[i3] = Math.max(0, Math.min(255, Math.round(nr)));
+      outRaw[i3 + 1] = Math.max(0, Math.min(255, Math.round(ng)));
+      outRaw[i3 + 2] = Math.max(0, Math.min(255, Math.round(nb)));
+    }
+
+    const bakedJpg = await sharp(outRaw, { raw: { width: TEX_SIZE, height: TEX_SIZE, channels: 3 } })
+      .jpeg({ quality: 90, mozjpeg: true })
+      .toBuffer();
+
+    baseTex.setImage(new Uint8Array(bakedJpg)).setMimeType('image/jpeg');
+  }
 }
 
 // ══ 5. 標準 13 根人形骨頭 ══
