@@ -16,6 +16,9 @@ import {
   type ZombieModelSet,
 } from './ZombieModels';
 
+/** lastHitBy 標記：毒圈縮到底時清掉的殭屍（不算擊殺、不給經驗、不掉寶，Game 直接移除） */
+export const PURGED = 254;
+
 /** horde 標記：修發電機叫出來的屍潮 */
 export const HORDE_GEN = 2;
 export const WANDER = 0;

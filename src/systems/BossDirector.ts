@@ -2,7 +2,7 @@ import type * as THREE from 'three';
 import { CONFIG } from '../config';
 import { BossArena } from '../entities/BossArena';
 import { type BossBar, type BossFx, BossSystem, BOSS_TYPES, type BossType } from '../entities/BossSystem';
-import { type EnemySystem, isBossKind } from '../entities/EnemySystem';
+import { type EnemySystem, isBossKind, PURGED } from '../entities/EnemySystem';
 import type { Player } from '../entities/Player';
 import type { ChunkManager } from '../world/ChunkManager';
 import type { FlowField } from '../world/FlowField';
@@ -527,7 +527,18 @@ export class BossDirector {
     const slot = this.slot;
     if (!this.sys.spawn(type, slot, x, z, px, pz, en, hpMul)) return; // 下一步再試
     this.phase = 'fight';
+    this.purgeOutside(en);
     hooks.spawned(BossSystem.displayName(type), slot);
+  }
+
+  /** 毒圈縮到底、Boss 登場：圈外的殭屍全部清掉（含屍潮），避免干擾 Boss 戰；Game 移除時不給經驗也不掉寶 */
+  private purgeOutside(en: EnemySystem): void {
+    for (let i = 0; i < en.count; i++) {
+      if (en.hp[i] <= 0 || isBossKind(en.kind[i])) continue;
+      if ((en.x[i] - this.cx) ** 2 + (en.z[i] - this.cz) ** 2 <= this.r * this.r) continue;
+      en.hp[i] = 0;
+      en.lastHitBy[i] = PURGED;
+    }
   }
 
   private keepBossInside(en: EnemySystem): void {

@@ -4,7 +4,7 @@ import { Loop } from './Loop';
 import { PlayerSlot } from './PlayerSlot';
 import { ParticleSystem } from '../entities/ParticleSystem';
 import { ProjectileSystem } from '../entities/ProjectileSystem';
-import { BEHEMOTH, BH_WINDUP, CHASE, EGG, EnemySystem, isBossKind, RUNNER, TANK, WANDER } from '../entities/EnemySystem';
+import { BEHEMOTH, BH_WINDUP, CHASE, EGG, EnemySystem, isBossKind, PURGED, RUNNER, TANK, WANDER } from '../entities/EnemySystem';
 import { BOSS_TYPES, type BossBar } from '../entities/BossSystem';
 import { GeneratorSystem, type GeneratorHooks } from '../entities/GeneratorSystem';
 import { GeneratorHud } from '../ui/GeneratorHud';
@@ -661,7 +661,14 @@ export class Game {
     const fx = this.local.progression.specials;
     const ls = fx.has('lifesteal') ? CONFIG.specialUpgrades.lifesteal : null;
     let stolen = 0;
+    let purgeFx = 0;
     for (let i = en.count - 1; i >= 0; i--) {
+      if (en.hp[i] <= 0 && en.lastHitBy[i] === PURGED) {
+        // 被毒圈清掉：只冒一點綠煙（數量太多就不每隻都演），不算擊殺、不給經驗、不掉寶
+        if (purgeFx++ < 40) this.particles.sparkle(en.x[i], 1.0, en.z[i], 0x7dff5a);
+        en.remove(i);
+        continue;
+      }
       if (en.hp[i] <= 0) {
         const kind = en.kind[i];
         const isTank = kind === TANK;

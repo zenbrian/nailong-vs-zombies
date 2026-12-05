@@ -526,7 +526,7 @@ export class BossSystem implements BossControl {
 
   private checkEnrage(u: Unit, en: EnemySystem, i: number, fx: BossFx): void {
     const B = CONFIG.boss;
-    if (u.enraged || this.type === 'twins' || this.slot < B.count - 1) return;
+    if (!B.enrage || u.enraged || this.type === 'twins' || this.slot < B.count - 1) return;
     if (en.hp[i] > en.maxHp[i] * B.enrageAt) return;
     u.enraged = true;
     u.speedMul *= B.enrageSpeedMul;
