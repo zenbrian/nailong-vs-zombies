@@ -51,6 +51,12 @@ export class Progression {
     return Math.min(1, this.xp / this.xpToNext());
   }
 
+  /** 直接升一級（發電機獎勵）：經驗條進度不變 */
+  grantLevel(): void {
+    this.level++;
+    this.pending++;
+  }
+
   addXp(amount: number): void {
     this.xp += amount;
     let need = this.xpToNext();

@@ -2993,3 +2993,79 @@ body::after {
     font-size: 13px;
   }
 }
+
+/* 發電機：畫面外時邊緣的 ⚡ 箭頭；修理中上方顯示剩幾隻 */
+#gen-arrow {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  display: none;
+}
+#gen-arrow.visible {
+  display: block;
+}
+#gen-arrow .ga-tip {
+  position: absolute;
+  left: -22px;
+  top: -22px;
+  width: 44px;
+  height: 44px;
+  background: #ffd23f;
+  clip-path: polygon(100% 50%, 62% 18%, 62% 82%);
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.9));
+}
+#gen-arrow .ga-icon {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  font-size: 20px;
+  filter: drop-shadow(1px 1px 0 var(--px-ink));
+}
+#gen-arrow .ga-dist {
+  position: absolute;
+  left: 0;
+  top: 14px;
+  transform: translateX(-50%);
+  font-family: var(--font-text);
+  font-size: 12px;
+  color: #ffe9a3;
+  white-space: nowrap;
+  text-shadow:
+    1px 1px 0 var(--px-ink),
+    0 0 4px rgba(0, 0, 0, 0.9);
+}
+#gen-status {
+  position: fixed;
+  top: calc(var(--safe-t) + 100px);
+  left: 50%;
+  z-index: 5;
+  transform: translateX(-50%);
+  pointer-events: none;
+  display: none;
+  font-family: var(--font-text);
+  font-size: 15px;
+  font-weight: bold;
+  color: #ffe08a;
+  text-shadow:
+    2px 2px 0 var(--px-ink),
+    0 0 8px rgba(0, 0, 0, 0.85);
+  white-space: nowrap;
+}
+#gen-status.visible {
+  display: block;
+}
+#gen-status b {
+  color: #fff;
+  font-size: 18px;
+}
+@media (max-height: 480px) {
+  #gen-status {
+    top: calc(var(--safe-t) + 74px);
+    font-size: 13px;
+  }
+}

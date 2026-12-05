@@ -6,6 +6,8 @@ import { ParticleSystem } from '../entities/ParticleSystem';
 import { ProjectileSystem } from '../entities/ProjectileSystem';
 import { BEHEMOTH, BH_WINDUP, CHASE, EGG, EnemySystem, isBossKind, RUNNER, TANK, WANDER } from '../entities/EnemySystem';
 import { BOSS_TYPES, type BossBar } from '../entities/BossSystem';
+import { GeneratorSystem, type GeneratorHooks } from '../entities/GeneratorSystem';
+import { GeneratorHud } from '../ui/GeneratorHud';
 import { BoulderHazardSystem } from '../entities/BoulderHazardSystem';
 import { CANDY, ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
 import { clonePlayerModel, loadPlayerModel, type PlayerModel } from '../entities/PlayerModel';
@@ -147,6 +149,25 @@ export class Game {
   /** Boss 與通關（目前只有單人模式） */
   private readonly boss: BossDirector;
   private readonly bossHud: BossHud;
+  /** 發電機（單人）：修好升一級 */
+  private readonly generators: GeneratorSystem;
+  private readonly genHud: GeneratorHud;
+  private readonly genPt = { x: 0, z: 0 };
+  private readonly genHooks: GeneratorHooks = {
+    start: (x, z) => {
+      this.spawner.startGenWave(x, z, this.diff, CONFIG.generator.waveMul);
+      this.bossHud.announce('發電機修理中！', '清光來襲的殭屍就能修好', 2.6);
+      this.audio.waveWarning();
+    },
+    repaired: (x, z) => {
+      this.particles.sparkle(x, 1.4, z, 0xffd23f);
+      this.particles.sparkle(x, 2.4, z, 0xfff2a8);
+      this.rig.addTrauma(0.2);
+      this.bossHud.announce('發電機修好了！', '獲得一次升級', 2.2, 'good');
+      this.local.progression.grantLevel();
+    },
+    spark: (x, z) => this.particles.sparkle(x, 2.0, z, 0xffb347),
+  };
   private readonly bossHooks: BossHooks;
   /** 打倒最後一隻 Boss 後，過幾秒才跳通關畫面（讓爆炸演出播完） */
   private victoryDelay = 0;
@@ -285,6 +306,7 @@ export class Game {
     // Spawner 要在第一次 chunks.update 之前建立，才收得到開局周圍區塊的事件
     this.spawner = new Spawner(this.chunks, this.enemies, this.rig, this.flow);
     this.boss = new BossDirector(this.scene);
+    this.generators = new GeneratorSystem(this.scene, this.chunks, this.flow);
     this.chunks.update(this.local.player.x, this.local.player.z);
     // 主畫面階段先清空刷出的殭屍與補給，保留乾淨的暗夜街景舞台
     this.enemies.reset();
@@ -306,6 +328,7 @@ export class Game {
     this.hud = new Hud(root);
     this.hud.setVisible(false);
     this.bossHud = new BossHud(root);
+    this.genHud = new GeneratorHud(root);
     this.bossHooks = {
       announce: () => {
         this.bossHud.announce('⚠ 一分鐘後 Boss 來襲', '往圈內集合！待在圈外會扣血', 4.2);
@@ -519,6 +542,7 @@ export class Game {
     const wasInsideArena = this.boss.isInside(p.x, p.z, CONFIG.player.radius);
     p.update(dt, this.intent, this.chunks);
     if (bossOn) this.boss.constrainPlayer(p, wasInsideArena); // 空氣牆：只進不出
+    if (!mp) this.generators.collide(p, CONFIG.player.radius);
     if (!wasExhausted && p.exhausted) this.audio.exhausted();
     if (mp) this.applyTether();
     // 區塊載入屬於遊戲邏輯（會觸發刷怪），放在邏輯步裡，不依賴畫面是否有在畫
@@ -559,6 +583,12 @@ export class Game {
       if (mp) this.session?.send({ t: 'wave', e: 'spawn', bh: this.spawner.lastWaveHadBehemoth });
     }
     this.updateBgmIntensity(dt, this.spawner.waveIncoming);
+    // 發電機（單人）：Boss 預警與 Boss 戰期間不生成、也不能開始修
+    if (!mp) {
+      const genOk = this.boss.phase === 'idle';
+      const left = this.spawner.genWavePending + en.countGenHorde();
+      this.generators.update(dt, this.time, p.x, p.z, !p.downed, genOk, left, this.genHooks);
+    }
 
     // 5. 子彈與扇形光波：移動 → 判定 → 發射新的
     this.stepShooting(dt, lastStandMul);
@@ -1231,6 +1261,7 @@ export class Game {
     this.hud.setWaveWarning(false);
     this.hud.hideSynergyBanner();
     this.bossHud.reset();
+    this.genHud.reset();
 
     const res = recordRunResult(this.time, this.local.kills, this.local.candies, this.difficultyId);
     const mode = getDifficultyMode(this.difficultyId);
@@ -1291,6 +1322,19 @@ export class Game {
     this.bossHud.setZoneGuide(true, px + Math.cos(ang) * R, py + Math.sin(ang) * R, ang, Math.max(0, dist), this.boss.outside);
   }
 
+  /** 發電機提示：畫面外的發電機 → 邊緣箭頭；修理中 → 上方剩幾隻 */
+  private updateGenHud(): void {
+    const p = this.local.player;
+    const on = this.mode === 'sp' && (this.state === 'playing' || this.state === 'paused' || this.state === 'levelup');
+    const rep = on ? this.generators.repairing : null;
+    this.genHud.setStatus(rep ? this.spawner.genWavePending + this.enemies.countGenHorde() : -1);
+    if (on && !p.downed && this.generators.nearestBroken(p.viewX, p.viewZ, this.genPt)) {
+      const t = this.genPt;
+      this.rig.toScreen(t.x, 1, t.z, this.screenPt);
+      this.genHud.setArrow(true, this.screenPt.x, this.screenPt.y, Math.hypot(t.x - p.viewX, t.z - p.viewZ));
+    } else this.genHud.setArrow(false);
+  }
+
   /** 打倒全部 Boss：通關結算（存活紀錄照算，另外記通關次數、最快通關，可能解鎖下一個難度） */
   private victory(): void {
     this.state = 'victory';
@@ -1299,6 +1343,7 @@ export class Game {
     this.hud.hideSynergyBanner();
     this.levelUpModal.hide();
     this.bossHud.reset();
+    this.genHud.reset();
 
     const clear = recordClear(this.difficultyId, this.time);
     const base = this.local.candies + CONFIG.boss.clearCandies;
@@ -1397,6 +1442,8 @@ export class Game {
     this.boulders.reset();
     this.boss.reset();
     this.bossHud.reset();
+    this.generators.reset();
+    this.genHud.reset();
     this.hud.updateBossBars(this.bossBarBuf, 0);
     this.projectiles.reset();
     this.pickups.reset();
@@ -1444,6 +1491,8 @@ export class Game {
     this.boulders.reset();
     this.boss.reset();
     this.bossHud.reset();
+    this.generators.reset();
+    this.genHud.reset();
     this.victoryDelay = 0;
     this.hud.updateBossBars(this.bossBarBuf, 0);
     this.projectiles.reset();
@@ -2481,6 +2530,8 @@ export class Game {
     }
     this.bossHud.setBars(this.bossBars, bars);
     this.updateZoneGuide();
+    this.generators.render(performance.now() / 1000);
+    this.updateGenHud();
     this.debug.update(frameDt, this.renderer, () => {
       const c = this.chunks;
       const en = this.enemies;
@@ -2494,7 +2545,7 @@ export class Game {
         `culled ${s.culled}  despawned ${s.despawned}  full-skip ${s.skippedFull}\n` +
         `bullets ${this.projectiles.count}  xp ${this.local.progression.xp.toFixed(1)}/${this.local.progression.xpToNext()} (×${p.stats.xpMul.toFixed(2)})\n` +
         `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}  candy ${this.pickups.countOf(CANDY)}  (run ${this.local.candies})\n` +
-        `boss ${this.boss.phase} ${this.boss.defeatedCount}/${CONFIG.boss.count} ${this.boss.name}  next ${this.boss.secondsToBoss.toFixed(0)}s  (O 跳過 / U 砍血 / J 換 Boss)\n` +
+        `boss ${this.boss.phase} ${this.boss.defeatedCount}/${CONFIG.boss.count} ${this.boss.name}  next ${this.boss.secondsToBoss.toFixed(0)}s  (O 跳過 / U 砍血 / J 換 Boss / Y 放發電機)\n` +
         `chunkMax ${this.diff.chunkMax.toFixed(1)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}  runner ${Math.round(this.diff.runner * 100)}%  tanks ${Math.floor(this.diff.tanks)}  behemoth ${en.countByKind(BEHEMOTH)}\n` +
         `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  seed ${c.seed.toString(16).padStart(8, '0')}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
         `gold ${fx.ownedGold.join(',') || '-'}  adrenaline ${fx.timers.adrenaline.toFixed(1)}s  berserk ${fx.timers.berserk.toFixed(1)}s  shot ${this.local.milkShot.stats.damage.toFixed(1)}dmg / ${this.local.milkShot.stats.interval.toFixed(3)}s${fx.force ? `  next: ${fx.force}` : ''}\n` +
@@ -2544,6 +2595,8 @@ export class Game {
       // Boss：O = 跳過等待（平時 → 廣播 → 倒數 → 登場）；U = Boss 血量先砍到一半以下（測狂暴），再按一次剩 1 滴
       if (e.code === 'KeyO') this.boss.debugSkip();
       if (e.code === 'KeyU') this.boss.debugCut(this.enemies);
+      // Y = 在前方放一台發電機
+      if (e.code === 'KeyY') this.generators.debugPlace(this.local.player.x + 9, this.local.player.z);
       // J = 換下一隻 Boss 的種類（推土巨屍 → 屍母 → 雙生屍）
       if (e.code === 'KeyJ' && this.boss.phase !== 'fight') {
         const types = BOSS_TYPES;

@@ -529,6 +529,25 @@ export const CONFIG = {
     candyDrops: 3,
   },
 
+  /**
+   * 發電機（目前只有單人）：像補品一樣，新區塊有機率出現一台壞掉的發電機。
+   * 走進圓圈開始修理 → 周圍湧出一波屍潮 → 這波清光就修好 → 直接升一級（平常的三選一）。
+   */
+  generator: {
+    enabled: true,
+    chunkChance: 0.05, // 每個新載入的區塊有機率出現一台
+    firstAt: 30, // 開局幾秒後才會開始出現
+    maxBroken: 2, // 場上同時最多幾台還沒修好的
+    minGap: 60, // 兩台之間至少隔幾秒才會再生成
+    minPlayerDist: 14, // 生成點離玩家至少多遠
+    minApart: 24, // 兩台發電機之間至少多遠
+    despawnDist: 70, // 離玩家超過這個距離（而且沒在修）就移除
+    ringRadius: 4, // 走進這個範圍就開始修
+    bodyRadius: 1.3, // 本體碰撞半徑（玩家走不進去）
+    waveMul: 0.6, // 叫出來的屍潮是一般屍潮的幾倍
+    minRepairTime: 2, // 最少修幾秒（避免一隻都沒刷出來時瞬間修好）
+  },
+
   /** Boss 與通關（規劃見 docs/PLAN-bosses.md）。目前只在單人模式啟用，Boss 先用放大的一般殭屍代替 */
   boss: {
     enabled: true,

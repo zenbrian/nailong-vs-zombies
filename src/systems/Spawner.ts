@@ -2,7 +2,7 @@ import { CONFIG } from '../config';
 import { ChunkManager } from '../world/ChunkManager';
 import type { CameraRig } from '../world/CameraRig';
 import type { FlowField } from '../world/FlowField';
-import { BEHEMOTH, CHASE, NORMAL, RUNNER, TANK, WANDER, type EnemySystem } from '../entities/EnemySystem';
+import { BEHEMOTH, CHASE, HORDE_GEN, NORMAL, RUNNER, TANK, WANDER, type EnemySystem } from '../entities/EnemySystem';
 import type { Player } from '../entities/Player';
 import type { DifficultyParams } from './Difficulty';
 
@@ -26,12 +26,26 @@ interface ActiveWave {
   batchIndex: number;
 }
 
+/** 修發電機叫出來的屍潮：以發電機為中心圍一圈，分批湧出 */
+interface GenWave {
+  x: number;
+  z: number;
+  remaining: number;
+  tanksRemaining: number;
+  batchesLeft: number;
+  timer: number;
+  hpMul: number;
+  runner: number;
+  offset: number;
+}
+
 export class Spawner {
   private readonly pending: number[] = []; // [cx, cz, cx, cz, ...]
   private readonly lastSpawnAt = new Map<string, number>();
   private readonly pt = { x: 0, z: 0 };
   private waveTimer: number = CONFIG.spawner.firstWaveAt;
   private activeWave: ActiveWave | null = null;
+  private genWave: GenWave | null = null;
   /** Boss 戰期間暫停所有刷怪：屍潮計時、正在湧出的那一波、地圖區塊刷怪都停 */
   spawnPaused = false;
   /** 屍潮間隔（預設 CONFIG.spawner.waveInterval；單人 Boss 模式改成跟 Boss 週期一樣） */
@@ -52,6 +66,43 @@ export class Spawner {
     return this.waveTimer <= CONFIG.spawner.waveWarning;
   }
   wavesSpawned = 0;
+  /** 發電機屍潮還有幾隻還沒湧出來 */
+  get genWavePending(): number {
+    return this.genWave ? this.genWave.remaining : 0;
+  }
+
+  /** 開始修發電機：在 (x, z) 周圍叫出一波屍潮（一般屍潮的 mul 倍），分批湧出 */
+  startGenWave(x: number, z: number, diff: DifficultyParams, mul: number): void {
+    const total = Math.max(1, Math.round(diff.wave * mul));
+    this.genWave = {
+      x,
+      z,
+      remaining: total,
+      tanksRemaining: Math.min(total, Math.floor(diff.tanks * mul)),
+      batchesLeft: Math.max(1, Math.min(CONFIG.spawner.waveBatches, total)),
+      timer: 0,
+      hpMul: diff.hpMul,
+      runner: diff.runner,
+      offset: Math.random() * Math.PI * 2,
+    };
+  }
+
+  private flushGenBatch(ps: readonly Player[]): void {
+    const w = this.genWave;
+    if (!w) return;
+    const n = Math.ceil(w.remaining / w.batchesLeft);
+    const tanks = Math.min(n, Math.ceil(w.tanksRemaining / w.batchesLeft));
+    w.remaining -= n;
+    w.tanksRemaining -= tanks;
+    w.batchesLeft--;
+    w.offset += 0.7;
+    if (n > 0) this.spawnWave(w.x, w.z, ps, n, tanks, w.hpMul, w.runner, w.offset, HORDE_GEN);
+    if (w.batchesLeft <= 0 || w.remaining <= 0) {
+      w.remaining = 0;
+      this.genWave = null;
+    } else w.timer = CONFIG.spawner.waveBatchInterval;
+  }
+
   /** 最近一波屍潮是否包含巨石巨屍（給 Game 播放巨獸咆哮） */
   lastWaveHadBehemoth = false;
 
@@ -87,6 +138,7 @@ export class Spawner {
     this.waveTimer = CONFIG.spawner.firstWaveAt;
     this.waveEvery = CONFIG.spawner.waveInterval;
     this.activeWave = null;
+    this.genWave = null;
     this.spawnPaused = false;
     this.wavesSpawned = 0;
     this.lastWaveHadBehemoth = false;
@@ -110,8 +162,14 @@ export class Spawner {
       // 不要停在警告時間內，否則屍潮警報會一直亮著；暫停期間進入的新區塊直接略過不刷（恢復後不會一口氣補刷）
       this.waveTimer = Math.max(this.waveTimer, CONFIG.spawner.waveWarning + 2);
       this.activeWave = null;
+      this.genWave = null; // Boss 戰開打：發電機屍潮還沒湧出的就不出了（已經出來的照樣要清光）
       this.pending.length = 0;
       return;
+    }
+    // 發電機屍潮
+    if (this.genWave) {
+      this.genWave.timer -= dt;
+      if (this.genWave.timer <= 0) this.flushGenBatch(ps);
     }
     // (C) 屍潮：先推進上一波尚未出完的批次
     if (this.activeWave) {
@@ -166,21 +224,24 @@ export class Spawner {
       const target = targets[(k + batchIdx) % targets.length];
       const n = Math.floor(each * (k + 1)) - Math.floor(each * k);
       const tanks = Math.min(n, Math.floor(eachTank * (k + 1)) - Math.floor(eachTank * k));
-      if (n > 0) this.spawnWave(target, ps, n, tanks, w.hpMul, w.runner, batchOffset);
+      if (n > 0) this.spawnWave(target.x, target.z, ps, n, tanks, w.hpMul, w.runner, batchOffset);
     }
 
     if (w.batchesLeft <= 0 || w.remaining <= 0) this.activeWave = null;
     else w.timer = CONFIG.spawner.waveBatchInterval;
   }
 
+  /** 在 (cx, cz) 周圍圍一圈刷 n 隻追擊殭屍（tag = horde 標記） */
   private spawnWave(
-    p: Player,
+    cx: number,
+    cz: number,
     ps: readonly Player[],
     n: number,
     tanks: number,
     hpMul: number,
     runnerChance: number,
     offset: number,
+    tag = 1,
   ): void {
     const s = CONFIG.spawner;
     const min2 = s.minPlayerDist * s.minPlayerDist;
@@ -202,8 +263,8 @@ export class Spawner {
       for (let j = 0; j < 4 && !ok; j++) {
         const a = offset + k * step + (j === 0 ? 0 : (Math.random() - 0.5) * step);
         for (let r = s.waveRadius; r <= s.waveRadius + 36; r += 1.5) {
-          x = p.x + Math.sin(a) * r;
-          z = p.z + Math.cos(a) * r;
+          x = cx + Math.sin(a) * r;
+          z = cz + Math.cos(a) * r;
           if (this.nearest2(x, z, ps) < min2) continue; // 避開所有隊友畫面
           if (this.chunks.isBlocked(x, z, rad + 0.2)) continue;
           if (this.flow && !this.flow.isReachable(x, z)) continue; // 被建築圍住的死角
@@ -217,7 +278,7 @@ export class Spawner {
         this.stats.skippedFull++;
         return;
       }
-      this.enemies.spawn(x, z, CHASE, hpMul, kind, true);
+      this.enemies.spawn(x, z, CHASE, hpMul, kind, tag);
       this.stats.waveSpawned++;
       if (kind === TANK) this.stats.tanksSpawned++;
     }

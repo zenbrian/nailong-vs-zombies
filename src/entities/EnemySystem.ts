@@ -16,6 +16,8 @@ import {
   type ZombieModelSet,
 } from './ZombieModels';
 
+/** horde 標記：修發電機叫出來的屍潮 */
+export const HORDE_GEN = 2;
 export const WANDER = 0;
 export const CHASE = 1;
 
@@ -128,8 +130,17 @@ export class EnemySystem {
   readonly state: Uint8Array;
   /** 種類（NORMAL / RUNNER / TANK / BEHEMOTH） */
   readonly kind: Uint8Array;
-  /** 屍潮殭屍（1）：一直知道奶蛙在哪、永不放棄追擊，直到被打死；也不會被遠距回收或滿額清除 */
+  /**
+   * 屍潮殭屍（非 0）：一直知道奶蛙在哪、永不放棄追擊，直到被打死；也不會被遠距回收或滿額清除。
+   * 1 = 一般屍潮，HORDE_GEN = 修發電機叫出來的那一波（要清光才算修好）
+   */
   readonly horde: Uint8Array;
+  /** 場上還活著的發電機屍潮殭屍數 */
+  countGenHorde(): number {
+    let n = 0;
+    for (let i = 0; i < this.count; i++) if (this.horde[i] === HORDE_GEN && this.hp[i] > 0) n++;
+    return n;
+  }
   /** 碰撞半徑（坦克、巨石巨屍比較大） */
   readonly rad: Float32Array;
   readonly yaw: Float32Array;
@@ -498,7 +509,7 @@ export class EnemySystem {
     return e.radius * s;
   }
 
-  spawn(x: number, z: number, state: number, hpMul: number, kind: number = NORMAL, horde = false): boolean {
+  spawn(x: number, z: number, state: number, hpMul: number, kind: number = NORMAL, horde: boolean | number = false): boolean {
     if (this.count >= this.max) return false;
     // 巨石巨屍硬性上限（任何來源都一樣），超過就不生，避免畫不出來的隱形巨石巨屍
     if (kind === BEHEMOTH && this.countByKind(BEHEMOTH) >= CONFIG.behemoth.hardMax) return false;
@@ -513,7 +524,7 @@ export class EnemySystem {
     this.maxHp[i] = maxHp;
     this.state[i] = state;
     this.kind[i] = kind;
-    this.horde[i] = horde ? 1 : 0;
+    this.horde[i] = horde === true ? 1 : horde ? horde : 0;
     this.rad[i] = CONFIG.enemy.radius * kd.scale;
     this.yaw[i] = Math.random() * Math.PI * 2;
     this.wanderTimer[i] = 0;
