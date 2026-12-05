@@ -5,7 +5,7 @@ export type StickSide = 'left' | 'right';
 
 /**
  * 浮動搖桿：在自己負責的半邊螢幕任意位置按下就出現。
- * - 左搖桿（移動）：輕推 = 走路；推到底並維持同方向一小段時間 = 奔跑
+ * - 左搖桿（移動）：輕推 = 走路；推到底（runEnter 以上）立刻奔跑
  *   （奔跑後轉向不會中斷，退回 runExit 以下才恢復走路，避免在臨界點來回切換）
  * - 右搖桿（瞄準）：推過門檻就朝那個方向射擊，放開就停火
  * 每支搖桿只追蹤一根手指，兩支可以同時操作；滑鼠事件不處理。
@@ -20,10 +20,6 @@ export class Joystick {
   private dirY = 0;
   private magnitude = 0;
   private runZone = false;
-  /** 推到底開始蓄力的時間（-1 = 沒在蓄力）與當時的方向 */
-  private holdStart = -1;
-  private holdDirX = 0;
-  private holdDirY = 0;
 
   constructor(
     private readonly layer: HTMLElement,
@@ -59,11 +55,6 @@ export class Joystick {
     // 螢幕右 = 世界 +x；螢幕下 = 世界 +z（鏡頭朝 -z 看）
     out.x = this.dirX;
     out.z = this.dirY;
-    // 推到底、同方向維持夠久 → 開始奔跑（手指沒動時也要繼續計時，所以在這裡判斷）
-    if (!this.runZone && this.holdStart >= 0 && performance.now() - this.holdStart >= CONFIG.joystick.runHoldTime * 1000) {
-      this.runZone = true;
-      this.holdStart = -1;
-    }
     out.run = this.runZone;
     return true;
   }
@@ -112,7 +103,6 @@ export class Joystick {
     this.originY = e.clientY;
     this.magnitude = 0;
     this.runZone = false;
-    this.holdStart = -1;
     this.base.style.left = `${this.originX}px`;
     this.base.style.top = `${this.originY}px`;
     this.knob.style.transform = 'translate(-50%, -50%)';
@@ -140,20 +130,12 @@ export class Joystick {
     this.knob.style.transform = `translate(calc(-50% + ${kx}px), calc(-50% + ${ky}px))`;
   };
 
-  /** 左搖桿：推到底並維持同方向才開始奔跑；退回 runExit 以下恢復走路 */
+  /** 左搖桿：推到 runEnter 以上立刻奔跑；退回 runExit 以下恢復走路 */
   private updateRun(runEnter: number, runExit: number): void {
     if (this.runZone) {
       if (this.magnitude < runExit) this.runZone = false;
     } else if (this.magnitude >= runEnter) {
-      // 推到底：開始蓄力；方向偏掉太多就從現在的方向重新計時
-      const cosHold = Math.cos((CONFIG.joystick.runHoldAngle * Math.PI) / 180);
-      if (this.holdStart < 0 || this.dirX * this.holdDirX + this.dirY * this.holdDirY < cosHold) {
-        this.holdStart = performance.now();
-        this.holdDirX = this.dirX;
-        this.holdDirY = this.dirY;
-      }
-    } else {
-      this.holdStart = -1;
+      this.runZone = true;
     }
   }
 
@@ -166,7 +148,6 @@ export class Joystick {
     this.pointerId = null;
     this.magnitude = 0;
     this.runZone = false;
-    this.holdStart = -1;
     this.base.classList.remove('visible', 'run', 'exhausted', 'firing');
   }
 }
