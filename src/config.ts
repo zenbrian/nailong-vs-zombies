@@ -61,10 +61,8 @@ export const CONFIG = {
   joystick: {
     radiusPx: 60, // 外圈半徑（推到這裡 = 1.0）
     deadZone: 0.15,
-    runEnter: 0.85, // 推到這裡以上才算「推到底」
+    runEnter: 0.85, // 推到這裡以上就立刻奔跑（原本要維持 0.45 秒，手機上走路→奔跑會有延遲）
     runExit: 0.7, // 奔跑中退回這裡以下才恢復走路
-    runHoldTime: 0.45, // 推到底並維持同方向這麼久（秒）才開始奔跑，避免一推就跑
-    runHoldAngle: 20, // 蓄力時「同方向」的容許偏差（度）；轉超過就重新計時
     aimFireThreshold: 0.3, // 右搖桿推過這裡才開火（太小容易誤射）
   },
 
