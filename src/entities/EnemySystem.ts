@@ -10,7 +10,9 @@ import {
   BEHEMOTH_THROW_BASE,
   BEHEMOTH_WALK_BASE,
   BEHEMOTH_WINDUP_BASE,
+  BOSS_CLIP,
   ZOMBIE_CHASE_BASE,
+  ZOMBIE_CLIP_FRAMES,
   ZOMBIE_WANDER_BASE,
   type ZombieLodAsset,
   type ZombieModelSet,
@@ -49,6 +51,17 @@ export interface BossControl {
   takenMul(i: number): number;
   /** 接觸傷害倍率（出場順序、狂暴） */
   contactMul(i: number): number;
+  /**
+   * 動作（畫面用）：clip = BOSS_CLIP 的段，u = 單次動作的進度 0..1（循環段 u < 0 = 交給走路相位），
+   * lift = 離地高度（跳躍）。回傳 false = 照走路／跑步
+   */
+  anim(i: number, out: BossAnim): boolean;
+}
+
+export interface BossAnim {
+  clip: number;
+  u: number;
+  lift: number;
 }
 
 /** 巨石巨屍拋石狀態機 */
@@ -225,6 +238,11 @@ export class EnemySystem {
 
   private readonly variantBatches: VariantBatch[] | null = null;
   private readonly behemothBatch: LodBatch | null = null;
+  /** Boss 專屬模型批次（kind - BOSS_DOZER 索引；沒有模型的是 null） */
+  private readonly bossBatches: (LodBatch | null)[] = [];
+  private readonly bossAnim: BossAnim = { clip: 0, u: 0, lift: 0 };
+  /** 這一幀已經畫進 Boss 專屬批次的（第 1 輪跳過） */
+  private readonly bossDrawn = new Uint8Array(CONFIG.enemy.max);
   private readonly boxMesh: THREE.InstancedMesh | null = null;
   /** 除錯統計：這一幀各層級畫了幾隻（有描邊 / 近處無描邊 / 遠處） */
   readonly lodStats = { outlined: 0, near: 0, far: 0 };
@@ -290,6 +308,9 @@ export class EnemySystem {
         const cap = CONFIG.behemoth.hardMax;
         this.behemothBatch = createLodBatch(scene, models.behemoth, cap);
       }
+      for (const a of models.bosses) {
+        this.bossBatches.push(a ? createLodBatch(scene, a, CONFIG.boss.models.maxPerKind) : null);
+      }
     } else {
       const geo = new THREE.BoxGeometry(e.size, e.size, e.size);
       geo.translate(0, e.size / 2, 0); // 原點在腳底，律動以腳為支點
@@ -316,6 +337,11 @@ export class EnemySystem {
     if (this.behemothBatch) {
       this.behemothBatch.count = this.behemothBatch.outlined = this.behemothBatch.body.count = 0;
       if (this.behemothBatch.outline) this.behemothBatch.outline.count = 0;
+    }
+    for (const b of this.bossBatches) {
+      if (!b) continue;
+      b.count = b.outlined = b.body.count = 0;
+      if (b.outline) b.outline.count = 0;
     }
     if (this.boxMesh) this.boxMesh.count = 0;
   }
@@ -1021,6 +1047,46 @@ export class EnemySystem {
     }
   }
 
+  /** 把一隻 Boss 寫進專屬批次：動作段與進度由 BossSystem 決定（多人隊友端沒有就照走路／跑步） */
+  private writeBossInstance(i: number, b: LodBatch, rx: number, rz: number, scale: number, frameDt: number): void {
+    const kind = this.kind[i];
+    const an = this.bossAnim;
+    an.clip = -1;
+    an.u = 0;
+    an.lift = 0;
+    const has = this.bossCtl !== null && this.bossCtl.anim(i, an);
+    const sp = Math.hypot(this.vx[i], this.vz[i]);
+    let clip = an.clip;
+    if (!has || clip < 0) {
+      // 走路：瘋狗一直用跑的；其他的跑得比平常快很多時（悲憤加速）才換跑步
+      const walkSp = CONFIG.enemy.speed * CONFIG.enemy.kinds[kind].speedMul;
+      clip = kind === BOSS_DOG || sp > walkSp * 1.6 ? BOSS_CLIP.run : BOSS_CLIP.walk;
+    }
+    let u = an.u;
+    if (clip === BOSS_CLIP.walk || clip === BOSS_CLIP.run || clip === BOSS_CLIP.stun) {
+      // 循環段：相位跟實際移動速度連動（站著不動時慢慢晃）
+      const stride = CONFIG.enemy.strideLength * scale * (clip === BOSS_CLIP.run ? 1.15 : 0.85);
+      const dPhase = clip === BOSS_CLIP.stun ? frameDt * 0.9 : sp > 0.05 ? (sp * frameDt) / stride : frameDt * 0.14;
+      let ph = this.gaitPhase[i] + dPhase;
+      if (ph >= 1) ph -= Math.floor(ph);
+      this.gaitPhase[i] = ph;
+      u = ph;
+    } else {
+      u = Math.max(0, Math.min(1, u)) * (ZOMBIE_CLIP_FRAMES - 1) / ZOMBIE_CLIP_FRAMES;
+    }
+    const d = this.dummy;
+    d.position.set(rx, an.lift, rz);
+    d.rotation.set(0, this.yaw[i], 0);
+    d.scale.setScalar(scale);
+    d.updateMatrix();
+    const slot = b.count++;
+    b.body.setMatrixAt(slot, d.matrix);
+    const o = slot * 3;
+    b.animData[o] = clip * ZOMBIE_CLIP_FRAMES;
+    b.animData[o + 1] = u;
+    b.animData[o + 2] = (this.glow[i] ? 4 : 0) + (this.slowT[i] > 0 ? 2 : 0) + (this.flash[i] > 0 ? 1 : 0);
+  }
+
   /**
    * refX / refZ：細節層級的參考點（奶蛙的位置；鏡頭跟著奶蛙，所以等同離鏡頭的遠近）。
    *
@@ -1045,6 +1111,8 @@ export class EnemySystem {
       if (this.behemothBatch) {
         this.behemothBatch.count = this.behemothBatch.outlined = 0;
       }
+      for (const b of this.bossBatches) if (b) b.count = b.outlined = 0;
+      if (this.bossBatches.length) this.bossDrawn.fill(0, 0, this.count);
       const stats = this.lodStats;
       stats.outlined = stats.near = stats.far = 0;
 
@@ -1098,6 +1166,17 @@ export class EnemySystem {
             continue;
           }
 
+          // Boss 專屬模型（只在第 0 輪寫入，永遠近處精細＋描邊）；批次滿了才退回放大的普通殭屍
+          const bossB = isBossKind(kind) ? this.bossBatches[kind - BOSS_DOZER] : null;
+          if (bossB && (pass === 0 ? bossB.count < bossB.body.instanceMatrix.count : this.bossDrawn[i] === 1)) {
+            if (pass !== 0) continue;
+            this.bossDrawn[i] = 1;
+            this.writeBossInstance(i, bossB, rx, rz, scale, frameDt);
+            if (bossB.outline) stats.outlined++;
+            else stats.near++;
+            continue;
+          }
+
           const dx = rx - refX;
           const dz = rz - refZ;
           const d2 = dx * dx + dz * dz;
@@ -1136,6 +1215,7 @@ export class EnemySystem {
         if (pass === 0) {
           for (const v of batches) v.near.outlined = v.near.count;
           if (this.behemothBatch) this.behemothBatch.outlined = this.behemothBatch.count;
+          for (const b of this.bossBatches) if (b) b.outlined = b.count;
         }
       }
 
@@ -1157,6 +1237,7 @@ export class EnemySystem {
         upload(v.far);
       }
       upload(this.behemothBatch);
+      for (const b of this.bossBatches) upload(b);
       return;
     }
 

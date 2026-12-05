@@ -551,6 +551,13 @@ export const CONFIG = {
   boss: {
     enabled: true,
     count: 3, // 打倒幾隻算通關
+    // Boss 專屬模型（Hunyuan3D 產生、tools/rig-zombie.mjs 綁骨架）：推土巨屍、屍母、鐵棺、瘋狗
+    models: {
+      urls: ['models/boss_dozer.glb', 'models/boss_mother.glb', 'models/boss_iron.glb', 'models/boss_dog.glb'] as readonly string[],
+      maxPerKind: 4, // 每種同時最多畫幾隻（超過的退回放大的普通殭屍）
+      outlineWidth: 0.03, // 畫面上的描邊粗細（世界單位）
+      leapHeight: 2.2, // 跳躍時離地最高多高（世界單位）
+    },
     interval: 210, // Boss 時鐘：每隔幾秒出一隻（只有場上沒有 Boss 時才計時）
     warnTime: 60, // 出場前幾秒廣播並開始縮圈
     countdownFrom: 10, // 最後幾秒中央大字倒數

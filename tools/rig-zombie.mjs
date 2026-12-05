@@ -4,6 +4,8 @@
  *   node tools/rig-zombie.mjs <來源.glb> <輸出.glb> [目標三角形數]
  *   或一次批次處理三隻：
  *   node tools/rig-zombie.mjs --all
+ *   四隻 Boss（推土巨屍、屍母、鐵棺、瘋狗；6000 三角形、只有近處版本）：
+ *   node tools/rig-zombie.mjs --bosses   （之後再跑 node tools/shrink-glb-textures.mjs 把貼圖縮到 1024）
  *
  * 步驟：
  *   1. 在原始高面數模型上量出跨下、腋下、肩線、手尖、膝蓋、腳踝與腳尖位置
@@ -29,6 +31,9 @@ const BATCH = [
   ['3d_models/zombie_2_normal_hoodie.glb', 'public/models/zombie_2.glb'],
   ['3d_models/zombie_3_normal_jacket.glb', 'public/models/zombie_3.glb'],
 ];
+
+const BOSS_BATCH = ['dozer', 'mother', 'iron', 'dog'].map((n) => [`3d_models/boss_${n}.glb`, `public/models/boss_${n}.glb`]);
+const BOSS_TRIS = 6000;
 
 const mean = (arr) => arr.reduce((a, b) => a + b, 0) / Math.max(1, arr.length);
 
@@ -366,7 +371,9 @@ async function rigZombie(src, out, targetTris = DEFAULT_TARGET_TRIS, maxError = 
   }, null, 1));
 }
 
-if (process.argv[2] === '--all' || !process.argv[2]) {
+if (process.argv[2] === '--bosses') {
+  for (const [src, out] of BOSS_BATCH) await rigZombie(src, out, BOSS_TRIS, NEAR_ERROR);
+} else if (process.argv[2] === '--all' || !process.argv[2]) {
   for (const [src, out] of BATCH) {
     // 同一份原始模型輸出兩個版本：骨頭位置在原始模型上量，所以兩個版本的骨架完全相同
     await rigZombie(src, out, Number(process.argv[3]) || DEFAULT_TARGET_TRIS, NEAR_ERROR);
