@@ -469,13 +469,13 @@ export const CONFIG = {
       { name: '巨石巨屍', speedMul: 0.56, hpMul: 22, damageMul: 2.8, scale: 1.85, knockbackMul: 0.04, xp: 25 },
       // 4～7：Boss（由 BossDirector／BossSystem 生成；血量再乘上 boss.slotHpMul）。經驗改成「保底升一級」（見 Game）
       // 推土巨屍：慢、硬、撞人很痛；衝撞撞牆會暈
-      { name: '推土巨屍', speedMul: 0.72, hpMul: 130, damageMul: 3, scale: 2.7, knockbackMul: 0, xp: 0 },
+      { name: '推土巨屍', speedMul: 0.72, hpMul: 130, damageMul: 2, scale: 2.7, knockbackMul: 0, xp: 0 },
       // 屍母：保持距離、產卵、吐酸液
-      { name: '屍母', speedMul: 0.62, hpMul: 105, damageMul: 2.2, scale: 2.4, knockbackMul: 0, xp: 0 },
-      // 雙生屍・大哥「鐵棺」：又大又慢、很硬（單隻 Boss 血量的 75%）
-      { name: '鐵棺', speedMul: 0.58, hpMul: 95, damageMul: 3, scale: 2.9, knockbackMul: 0, xp: 0 },
+      { name: '屍母', speedMul: 0.62, hpMul: 105, damageMul: 1.5, scale: 2.4, knockbackMul: 0, xp: 0 },
+      // 雙生屍・大哥「鐵棺」：又大又慢、很硬（鐵棺＋瘋狗合計比推土巨屍少一點）
+      { name: '鐵棺', speedMul: 0.58, hpMul: 75, damageMul: 2, scale: 2.9, knockbackMul: 0, xp: 0 },
       // 雙生屍・小弟「瘋狗」：小、快、血少（單隻 Boss 血量的 45%）
-      { name: '瘋狗', speedMul: 1.2, hpMul: 55, damageMul: 2, scale: 1.75, knockbackMul: 0.05, xp: 0 },
+      { name: '瘋狗', speedMul: 1.2, hpMul: 45, damageMul: 1.3, scale: 1.75, knockbackMul: 0.05, xp: 0 },
       // 8：屍母的蛋（不會動、不會咬人；沒打破就孵出一群快速殭屍）
       { name: '屍蛋', speedMul: 0, hpMul: 5, damageMul: 0, scale: 1.1, knockbackMul: 0, xp: 1 },
     ] as readonly {
@@ -558,7 +558,7 @@ export const CONFIG = {
     // 三隻 Boss 每局都會出現，出場順序隨機
     // 依出場順序（第 1／2／3 隻）的倍率；血量另外會乘上當下難度的 hpMul（已隨時間成長），所以這裡不用拉太開
     slotHpMul: [1, 1.25, 1.6] as readonly number[],
-    slotDamageMul: [1, 1.25, 1.5] as readonly number[],
+    slotDamageMul: [1, 1.15, 1.3] as readonly number[],
     slotCdMul: [1, 0.9, 0.8] as readonly number[], // 招式冷卻
     // 第 3 隻（推土巨屍、屍母）：血量低於一半進入狂暴；雙生屍改成悲憤加倍
     enrageAt: 0.5,
@@ -576,7 +576,7 @@ export const CONFIG = {
       chargeSpeed: 17,
       chargeLen: 34, // 最多衝多遠（比整個場地還長：沒撞到人就會撞上空氣牆）
       chargeWidth: 2.8,
-      chargeDamage: 26,
+      chargeDamage: 20,
       wallStun: 2, // 撞牆暈眩秒數
       stunTakenMul: 1.5, // 暈眩時受到的傷害倍率
       recover: 0.6,
@@ -586,7 +586,7 @@ export const CONFIG = {
       stompRadius: 13, // 震波最遠擴散到
       stompSpeed: 10, // 震波擴散速度（每秒）
       stompWidth: 1.4, // 震波環的厚度
-      stompDamage: 18,
+      stompDamage: 14,
     },
     /** 屍母：保持距離、產卵（沒打破就孵化）、吐酸液（落地留下持續傷害區） */
     mother: {
@@ -607,9 +607,9 @@ export const CONFIG = {
       acidWindup: 0.4,
       acidFlight: 1.0, // 酸液飛行時間（地上紅圈預警）
       acidRadius: 2.4,
-      acidImpact: 10, // 直接被砸到的傷害
+      acidImpact: 8, // 直接被砸到的傷害
       acidPool: 6, // 酸液池持續秒數
-      acidDps: 12,
+      acidDps: 8,
       acidTick: 0.5,
     },
     /** 雙生屍：兩隻一起登場，都打倒才算贏；兩隻之間有光束、先倒一隻另一隻會悲憤 */
@@ -619,30 +619,30 @@ export const CONFIG = {
       smashCd: 4.5,
       smashRange: 6,
       smashHalfAngle: 0.75, // 扇形半角（弧度）
-      smashWindup: 1.0,
-      smashDamage: 28,
+      smashWindup: 1.2,
+      smashDamage: 20,
       guardFrac: 0.35, // 鐵棺站在「瘋狗 → 玩家」連線上的位置（擋子彈）
       leapFirst: 3,
       leapCd: 6,
       leapMinDist: 4,
       leapRange: 15,
-      leapWindup: 0.8,
+      leapWindup: 1.0,
       leapTime: 0.45,
       leapRadius: 2.4,
-      leapDamage: 22,
+      leapDamage: 16,
       orbitRadius: 5.5,
-      dashCd: 3.2,
+      dashCd: 4.5,
       dashSpeed: 14,
       dashTime: 0.45,
       beamWidth: 0.35,
-      beamDamage: 7,
-      beamTick: 0.4,
+      beamDamage: 4,
+      beamTick: 0.5,
       recover: 0.5,
       // 悲憤：先倒一隻，另一隻回血、變快，並學會對方的招式（排第 3 隻時加倍）
-      griefHeal: 0.25,
-      griefSpeedMul: 1.3,
-      griefHeal3: 0.4,
-      griefSpeedMul3: 1.5,
+      griefHeal: 0.15,
+      griefSpeedMul: 1.2,
+      griefHeal3: 0.25,
+      griefSpeedMul3: 1.35,
     },
     stunMul: 0.2, // 定身時間倍率（避免被控到死）
     waveAt: 75, // 每個 Boss 週期第幾秒來屍潮（之後每 interval 秒一波，離 Boss 登場 135 秒、離廣播 75 秒）
