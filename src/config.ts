@@ -711,7 +711,7 @@ export const CONFIG = {
         timeScale: 0.68, // 難度時間流速倍率（越小成長越慢；原 0.82）
         timeOffset: 0, // 難度時間偏移（秒）
         hpMul: 0.65, // 殭屍血量倍率（原 0.8）
-        countMul: 0.65, // 殭屍數量倍率（區塊刷怪、屍潮；原 0.8）
+        countMul: 0.8, // 殭屍數量倍率（區塊刷怪、屍潮；數量不隨難度下修）
         speedMul: 0.9, // 殭屍移動速度倍率（原 0.94）
         damageMul: 0.6, // 敵人傷害倍率（碰撞＋巨石＋Boss 招式；原 0.8）
         behemothThrowCd: 7.5, // 巨石巨屍拋石冷卻（秒；原 6）
@@ -723,7 +723,7 @@ export const CONFIG = {
         timeScale: 0.82,
         timeOffset: 0,
         hpMul: 0.8,
-        countMul: 0.8,
+        countMul: 1.15,
         speedMul: 0.94,
         damageMul: 0.8,
         behemothThrowCd: 6.0,
@@ -735,7 +735,7 @@ export const CONFIG = {
         timeScale: 1.25,
         timeOffset: 0,
         hpMul: 1.1,
-        countMul: 1.15,
+        countMul: 1.3,
         speedMul: 1.02,
         damageMul: 1.2,
         behemothThrowCd: 4.5,
