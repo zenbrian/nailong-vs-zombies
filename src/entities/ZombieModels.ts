@@ -18,6 +18,8 @@ export interface ZombieLodAsset {
   bodyMaterial: THREE.MeshToonMaterial;
   outlineMaterial: THREE.MeshBasicMaterial | null;
   animAttr: THREE.InstancedBufferAttribute;
+  /** Boss 專用：上一段動作（交叉淡出用）＝ (上一段起始列, 上一段進度, 上一段權重) */
+  blendAttr?: THREE.InstancedBufferAttribute;
 }
 
 export interface ZombieVariantAsset {
@@ -201,6 +203,39 @@ void computeZombieSkinRows(out vec4 r0, out vec4 r1, out vec4 r2) {
   r0 = texelFetch(uBoneTex, ivec2(c0,     row), 0) * w0 + texelFetch(uBoneTex, ivec2(c1,     row), 0) * w1;
   r1 = texelFetch(uBoneTex, ivec2(c0 + 1, row), 0) * w0 + texelFetch(uBoneTex, ivec2(c1 + 1, row), 0) * w1;
   r2 = texelFetch(uBoneTex, ivec2(c0 + 2, row), 0) * w0 + texelFetch(uBoneTex, ivec2(c1 + 2, row), 0) * w1;
+}
+`;
+
+/**
+ * Boss 版：同時取樣「目前這段」與「上一段」兩列再按權重混合，
+ * 換動作時（走路 → 吐酸液 → 走路…）不會一幀跳過去（看起來像抽動）。
+ */
+const BOSS_SKIN_PARS = /* glsl */ `
+${GPU_SKIN_PARS}
+attribute vec3 aBossBlend;
+
+void bossRowsAt(int row, out vec4 r0, out vec4 r1, out vec4 r2) {
+  int c0 = int(skinIndex.x + 0.5) * 3;
+  int c1 = int(skinIndex.y + 0.5) * 3;
+  float wSum = skinWeight.x + skinWeight.y;
+  float w0 = wSum > 1e-5 ? (skinWeight.x / wSum) : 1.0;
+  float w1 = 1.0 - w0;
+  r0 = texelFetch(uBoneTex, ivec2(c0,     row), 0) * w0 + texelFetch(uBoneTex, ivec2(c1,     row), 0) * w1;
+  r1 = texelFetch(uBoneTex, ivec2(c0 + 1, row), 0) * w0 + texelFetch(uBoneTex, ivec2(c1 + 1, row), 0) * w1;
+  r2 = texelFetch(uBoneTex, ivec2(c0 + 2, row), 0) * w0 + texelFetch(uBoneTex, ivec2(c1 + 2, row), 0) * w1;
+}
+
+void computeBossSkinRows(out vec4 r0, out vec4 r1, out vec4 r2) {
+  int rowA = int(aZombieAnim.x + 0.5) + (int(floor(fract(aZombieAnim.y) * ${ZOMBIE_CLIP_FRAMES.toFixed(1)})) % ${ZOMBIE_CLIP_FRAMES});
+  bossRowsAt(rowA, r0, r1, r2);
+  if (aBossBlend.z > 0.001) {
+    int rowB = int(aBossBlend.x + 0.5) + (int(floor(fract(aBossBlend.y) * ${ZOMBIE_CLIP_FRAMES.toFixed(1)})) % ${ZOMBIE_CLIP_FRAMES});
+    vec4 b0, b1, b2;
+    bossRowsAt(rowB, b0, b1, b2);
+    r0 = mix(r0, b0, aBossBlend.z);
+    r1 = mix(r1, b1, aBossBlend.z);
+    r2 = mix(r2, b2, aBossBlend.z);
+  }
 }
 `;
 
@@ -993,18 +1028,21 @@ async function loadBossModel(index: number, enableOutline: boolean): Promise<Zom
   const animAttr = new THREE.InstancedBufferAttribute(new Float32Array(bm.maxPerKind * 3), 3);
   animAttr.setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('aZombieAnim', animAttr);
+  const blendAttr = new THREE.InstancedBufferAttribute(new Float32Array(bm.maxPerKind * 3), 3);
+  blendAttr.setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('aBossBlend', blendAttr);
 
   const oldMat = mesh.material as THREE.MeshStandardMaterial;
   const bodyMaterial = new THREE.MeshToonMaterial({ map: oldMat.map, gradientMap: toonGradient() });
   oldMat.dispose();
-  bodyMaterial.customProgramCacheKey = () => `boss-instanced-toon-v1-${index}`;
+  bodyMaterial.customProgramCacheKey = () => `boss-instanced-toon-v2-${index}`;
   bodyMaterial.onBeforeCompile = (shader) => {
     shader.uniforms.uBoneTex = { value: boneTex };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${GPU_SKIN_PARS}\nvarying float vZombieFlash;`)
+      .replace('#include <common>', `#include <common>\n${BOSS_SKIN_PARS}\nvarying float vZombieFlash;`)
       .replace(
         '#include <beginnormal_vertex>',
-        `vec4 zR0, zR1, zR2;\n  computeZombieSkinRows(zR0, zR1, zR2);\n  vec3 objectNormal = normalize( vec3( dot( zR0.xyz, normal ), dot( zR1.xyz, normal ), dot( zR2.xyz, normal ) ) );\n  vZombieFlash = aZombieAnim.z;`,
+        `vec4 zR0, zR1, zR2;\n  computeBossSkinRows(zR0, zR1, zR2);\n  vec3 objectNormal = normalize( vec3( dot( zR0.xyz, normal ), dot( zR1.xyz, normal ), dot( zR2.xyz, normal ) ) );\n  vZombieFlash = aZombieAnim.z;`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -1030,14 +1068,14 @@ async function loadBossModel(index: number, enableOutline: boolean): Promise<Zom
     const width = (bm.outlineWidth / kindScale).toFixed(5);
     const push = (e.outlineDepthPush / kindScale).toFixed(4);
     outlineMaterial = new THREE.MeshBasicMaterial({ color: CONFIG.pickup.outlineColor, side: THREE.BackSide });
-    outlineMaterial.customProgramCacheKey = () => `boss-instanced-outline-v1-${index}`;
+    outlineMaterial.customProgramCacheKey = () => `boss-instanced-outline-v2-${index}`;
     outlineMaterial.onBeforeCompile = (shader) => {
       shader.uniforms.uBoneTex = { value: boneTex };
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\n${GPU_SKIN_PARS}`)
+        .replace('#include <common>', `#include <common>\n${BOSS_SKIN_PARS}`)
         .replace(
           '#include <begin_vertex>',
-          `vec4 zR0, zR1, zR2;\n  computeZombieSkinRows(zR0, zR1, zR2);\n  vec4 zPos4 = vec4( position, 1.0 );\n  vec3 zNrm = normalize( vec3( dot( zR0.xyz, normal ), dot( zR1.xyz, normal ), dot( zR2.xyz, normal ) ) );\n  vec3 transformed = vec3( dot( zR0, zPos4 ), dot( zR1, zPos4 ), dot( zR2, zPos4 ) ) + zNrm * ${width};`,
+          `vec4 zR0, zR1, zR2;\n  computeBossSkinRows(zR0, zR1, zR2);\n  vec4 zPos4 = vec4( position, 1.0 );\n  vec3 zNrm = normalize( vec3( dot( zR0.xyz, normal ), dot( zR1.xyz, normal ), dot( zR2.xyz, normal ) ) );\n  vec3 transformed = vec3( dot( zR0, zPos4 ), dot( zR1, zPos4 ), dot( zR2, zPos4 ) ) + zNrm * ${width};`,
         )
         .replace(
           '#include <project_vertex>',
@@ -1045,7 +1083,7 @@ async function loadBossModel(index: number, enableOutline: boolean): Promise<Zom
         );
     };
   }
-  return { geometry, bodyMaterial, outlineMaterial, animAttr };
+  return { geometry, bodyMaterial, outlineMaterial, animAttr, blendAttr };
 }
 
 /**
