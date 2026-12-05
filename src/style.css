@@ -3063,6 +3063,16 @@ body::after {
   color: #fff;
   font-size: 18px;
 }
+#gen-status .gs-away {
+  display: none;
+}
+/* 沒人守在圈內：進度暫停，字變紅並提示回去 */
+#gen-status.away {
+  color: #ff6b6b;
+}
+#gen-status.away .gs-away {
+  display: inline;
+}
 @media (max-height: 480px) {
   #gen-status {
     top: calc(var(--safe-t) + 74px);

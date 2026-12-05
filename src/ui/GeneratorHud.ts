@@ -1,7 +1,7 @@
 /**
  * 發電機的畫面提示：
  * - 發電機不在畫面裡時，畫面邊緣出現指向它的 ⚡ 箭頭＋距離
- * - 修理中：上方顯示「修理發電機：剩 N 隻」
+ * - 修理中：上方顯示「守住發電機：N 秒」；沒人在圈內時變紅、提示回到圈內
  */
 export class GeneratorHud {
   private readonly arrow: HTMLElement;
@@ -12,12 +12,13 @@ export class GeneratorHud {
   private statusShown = false;
   private lastDist = -1;
   private lastLeft = -1;
+  private lastHold = true;
 
   constructor(root: HTMLElement) {
     root.insertAdjacentHTML(
       'beforeend',
       `<div id="gen-arrow"><div class="ga-tip"></div><span class="ga-icon">⚡</span><span class="ga-dist"></span></div>
-      <div id="gen-status">⚡ 修理發電機：剩 <b>0</b> 隻</div>`,
+      <div id="gen-status">⚡ 守住發電機：<b>0</b> 秒<span class="gs-away">　回到圈內！</span></div>`,
     );
     this.arrow = root.querySelector<HTMLElement>('#gen-arrow')!;
     this.tip = this.arrow.querySelector<HTMLElement>('.ga-tip')!;
@@ -53,8 +54,8 @@ export class GeneratorHud {
     }
   }
 
-  /** 修理中剩幾隻；left < 0 隱藏 */
-  setStatus(left: number): void {
+  /** 修理中還要守幾秒；left < 0 隱藏。hold = 有沒有人在圈內（沒有就變紅、提示回去） */
+  setStatus(left: number, hold = true): void {
     const show = left >= 0;
     if (show !== this.statusShown) {
       this.statusShown = show;
@@ -63,6 +64,10 @@ export class GeneratorHud {
     if (show && left !== this.lastLeft) {
       this.lastLeft = left;
       this.status.querySelector('b')!.textContent = String(left);
+    }
+    if (show && hold !== this.lastHold) {
+      this.lastHold = hold;
+      this.status.classList.toggle('away', !hold);
     }
   }
 
