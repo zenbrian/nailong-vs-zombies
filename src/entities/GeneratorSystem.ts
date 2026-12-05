@@ -14,8 +14,10 @@ interface Gen {
   x: number;
   z: number;
   state: number;
-  /** 修理開始後經過幾秒 */
+  /** 修理進度（秒；有人在圈內才會累積） */
   t: number;
+  /** 這一步有沒有人守在圈內（沒有 = 進度暫停） */
+  hold: boolean;
   group: THREE.Group;
   bolt: THREE.Mesh;
   ring: THREE.Mesh;
@@ -26,7 +28,7 @@ interface Gen {
 }
 
 export interface GeneratorHooks {
-  /** 開始修：Game 叫出屍潮、播廣播 */
+  /** 開始修：Game 開始持續叫殭屍、播廣播 */
   start(x: number, z: number): void;
   /** 修好：Game 給升級、播特效 */
   repaired(x: number, z: number): void;
@@ -36,8 +38,8 @@ export interface GeneratorHooks {
 
 /**
  * 發電機：像補品一樣，新載入的區塊有機率出現一台壞掉的發電機（暗色、冒火花、頭上有 ⚡）。
- * 走進地上的圓圈就開始修 → Game 在周圍叫出一波屍潮（horde = HORDE_GEN）→ 這波全部打死就修好 → 升一級。
- * 一次只能修一台；Boss 預警／Boss 戰期間不會生成，也不能開始修。
+ * 走進地上的圓圈就開始修 → 有人站在圈內時進度往前走、離開就暫停（不倒退），同時 Game 在周圍分批叫殭屍（horde = HORDE_GEN）
+ * → 守滿 holdTime 秒就修好 → 升一級。一次只能修一台；Boss 戰期間不會生成、不能開始修，進度也不會走。
  */
 export class GeneratorSystem {
   private readonly gens: Gen[] = [];
@@ -110,7 +112,7 @@ export class GeneratorSystem {
   }
 
   /** 正在修的那台（沒有就 null） */
-  get repairing(): { x: number; z: number } | null {
+  get repairing(): { readonly x: number; readonly z: number; readonly t: number; readonly hold: boolean } | null {
     for (const g of this.gens) if (g.state === REPAIR) return g;
     return null;
   }
@@ -143,12 +145,11 @@ export class GeneratorSystem {
   }
 
   /**
-   * 每步（單人／房主）：處理新區塊的生成、移除太遠的、判斷有沒有人走進圓圈開始修、修理中的屍潮清光了沒。
-   * ps = 線上的玩家（任何一個還站著的人走進圓圈都會開始修）；
-   * canSpawn = 現在能不能生成／開始修（Boss 預警與 Boss 戰期間不行）；
-   * waveLeft = 發電機屍潮還剩幾隻（還沒湧出＋場上活著的）
+   * 每步（單人／房主）：處理新區塊的生成、移除太遠的、判斷有沒有人走進圓圈開始修、修理進度。
+   * ps = 線上的玩家（任何一個還站著的人在圈內都算）；
+   * canSpawn = 現在能不能生成／開始修／累積進度（Boss 戰期間不行）
    */
-  update(dt: number, time: number, ps: readonly Player[], canSpawn: boolean, waveLeft: number, hooks: GeneratorHooks): void {
+  update(dt: number, time: number, ps: readonly Player[], canSpawn: boolean, hooks: GeneratorHooks): void {
     const C = CONFIG.generator;
     // 1. 新區塊擲骰子
     if (canSpawn && C.enabled) this.processChunks(time, ps);
@@ -165,21 +166,27 @@ export class GeneratorSystem {
       }
       if (g.state === BROKEN) {
         // 3. 有人走進圓圈：開始修（一次只能修一台）
-        const inRing = ps.some((q) => q.targetable && (q.x - g.x) ** 2 + (q.z - g.z) ** 2 <= R2);
-        if (canSpawn && inRing && !this.repairing) {
+        if (canSpawn && this.inRing(g, ps, R2) && !this.repairing) {
           g.state = REPAIR;
           g.t = 0;
+          g.hold = true;
           hooks.start(g.x, g.z);
         }
       } else if (g.state === REPAIR) {
-        g.t += dt;
-        // 4. 這波清光：修好
-        if (g.t >= C.minRepairTime && waveLeft <= 0) {
+        // 4. 有人守在圈內才累積進度；守滿就修好
+        g.hold = canSpawn && this.inRing(g, ps, R2);
+        if (g.hold) g.t += dt;
+        if (g.t >= C.holdTime) {
           g.state = DONE;
+          g.hold = false;
           hooks.repaired(g.x, g.z);
         }
       }
     }
+  }
+
+  private inRing(g: Gen, ps: readonly Player[], R2: number): boolean {
+    return ps.some((q) => q.targetable && (q.x - g.x) ** 2 + (q.z - g.z) ** 2 <= R2);
   }
 
   /** 玩家不能穿過發電機本體 */
@@ -207,22 +214,25 @@ export class GeneratorSystem {
     }
   }
 
-  /** 房主 → 隊友：場上的發電機 [x, z, state, ...] */
+  /** 房主 → 隊友：場上的發電機 [x, z, state, 進度秒, 有沒有人守, ...] */
   netView(): number[] {
     const out: number[] = [];
-    for (const g of this.gens) out.push(Math.round(g.x * 10) / 10, Math.round(g.z * 10) / 10, g.state);
+    for (const g of this.gens) {
+      out.push(Math.round(g.x * 10) / 10, Math.round(g.z * 10) / 10, g.state, Math.round(g.t * 10) / 10, g.hold ? 1 : 0);
+    }
     return out;
   }
 
   /** 隊友：照房主的清單增減發電機（位置相同的視為同一台） */
   applyNet(v: unknown): void {
     if (!Array.isArray(v)) return;
-    const list: { x: number; z: number; s: number }[] = [];
-    for (let k = 0; k + 2 < v.length && list.length < 16; k += 3) {
+    const list: { x: number; z: number; s: number; t: number; h: boolean }[] = [];
+    for (let k = 0; k + 4 < v.length && list.length < 16; k += 5) {
       const x = Number(v[k]);
       const z = Number(v[k + 1]);
       const s = Number(v[k + 2]) | 0;
-      if (Number.isFinite(x) && Number.isFinite(z) && s >= BROKEN && s <= DONE) list.push({ x, z, s });
+      const t = Math.max(0, Math.min(CONFIG.generator.holdTime, Number(v[k + 3]) || 0));
+      if (Number.isFinite(x) && Number.isFinite(z) && s >= BROKEN && s <= DONE) list.push({ x, z, s, t, h: v[k + 4] === 1 });
     }
     for (let k = this.gens.length - 1; k >= 0; k--) {
       const g = this.gens[k];
@@ -233,11 +243,16 @@ export class GeneratorSystem {
         continue;
       }
       g.state = list[m].s;
+      g.t = list[m].t;
+      g.hold = list[m].h;
       list.splice(m, 1);
     }
     for (const q of list) {
       this.add(q.x, q.z);
-      this.gens[this.gens.length - 1].state = q.s;
+      const g = this.gens[this.gens.length - 1];
+      g.state = q.s;
+      g.t = q.t;
+      g.hold = q.h;
     }
   }
 
@@ -310,7 +325,7 @@ export class GeneratorSystem {
     group.position.set(x, 0, z);
     group.rotation.y = Math.random() * Math.PI * 2;
     this.scene.add(group);
-    this.gens.push({ x, z, state: BROKEN, t: 0, group, bolt, ring, halo, lamp, sparkT: 0.5 });
+    this.gens.push({ x, z, state: BROKEN, t: 0, hold: false, group, bolt, ring, halo, lamp, sparkT: 0.5 });
   }
 
   render(timeSec: number): void {
@@ -326,6 +341,7 @@ export class GeneratorSystem {
         ringMat.color.setHex(0xffd23f);
         ringMat.opacity = 0.45 + Math.sin(timeSec * 4) * 0.2;
         haloMat.opacity = 0;
+        g.halo.scale.setScalar(1);
         // 紅燈一閃一閃
         g.lamp.material = Math.sin(timeSec * 9) > 0 ? this.mats.lampOff : this.mats.lampDark;
       } else if (g.state === REPAIR) {
@@ -333,15 +349,19 @@ export class GeneratorSystem {
         g.bolt.rotation.y = timeSec * 6;
         g.bolt.position.y = 3.3;
         g.ring.visible = true;
-        ringMat.color.setHex(0xff8a3a);
-        ringMat.opacity = 0.55 + Math.sin(timeSec * 10) * 0.3;
-        haloMat.color.setHex(0xff8a3a);
-        haloMat.opacity = 0.08 + Math.sin(timeSec * 10) * 0.05;
+        // 地上的光圈從中間往外長，長滿 = 修好；沒人守時圈變紅、光圈變暗
+        const frac = Math.min(1, g.t / CONFIG.generator.holdTime);
+        g.halo.scale.setScalar(Math.max(0.04, frac) / 0.9);
+        ringMat.color.setHex(g.hold ? 0xff8a3a : 0xff3b3b);
+        ringMat.opacity = g.hold ? 0.55 + Math.sin(timeSec * 10) * 0.3 : 0.35 + Math.sin(timeSec * 5) * 0.25;
+        haloMat.color.setHex(0xffb347);
+        haloMat.opacity = g.hold ? 0.22 + Math.sin(timeSec * 10) * 0.05 : 0.1;
         g.lamp.material = Math.sin(timeSec * 18) > 0 ? this.mats.lampOff : this.mats.lampOn;
       } else {
         g.bolt.visible = false;
         g.ring.visible = false;
         body.material = this.mats.bodyOn;
+        g.halo.scale.setScalar(1);
         haloMat.color.setHex(0xffd23f);
         haloMat.opacity = 0.16 + Math.sin(timeSec * 2) * 0.04;
         g.lamp.material = this.mats.lampOn;

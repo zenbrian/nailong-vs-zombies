@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import type { ChunkManager } from '../world/ChunkManager';
 import type { FlowField } from '../world/FlowField';
-import { ACID_GREEN, BossTelegraph, type Decal, type DecalShape, SHOCK_ORANGE, STUN_YELLOW } from './BossTelegraph';
+import { ACID_GREEN, BossTelegraph, type Decal, type DecalShape, STUN_YELLOW } from './BossTelegraph';
 import {
   BOSS_DOG,
   BOSS_DOZER,
@@ -111,15 +111,6 @@ interface NetShot {
   mesh: THREE.Mesh;
 }
 
-interface Shockwave {
-  x: number;
-  z: number;
-  r: number;
-  /** 已經被這圈震波打到的玩家 */
-  hit: Set<Player>;
-  dmg: number;
-  decal: Decal;
-}
 
 interface AcidShot {
   sx: number;
@@ -162,7 +153,6 @@ export class BossSystem implements BossControl {
   private en: EnemySystem | null = null;
 
   private readonly tele: BossTelegraph;
-  private readonly waves: Shockwave[] = [];
   private readonly shots: AcidShot[] = [];
   private readonly pools: AcidPool[] = [];
   private readonly eggs: Egg[] = [];
@@ -343,7 +333,6 @@ export class BossSystem implements BossControl {
     this.tele.releaseAll();
     for (const s of this.shots) s.mesh.visible = false;
     this.shots.length = 0;
-    this.waves.length = 0;
     this.pools.length = 0;
     this.eggs.length = 0;
     this.eggMesh.count = 0;
@@ -488,7 +477,6 @@ export class BossSystem implements BossControl {
       en.glow[i] = u.enraged || u.grief ? 1 : 0;
     }
 
-    this.stepWaves(dt);
     this.stepAcid(dt, en, fx);
     this.stepEggs(dt, en, chunks, hpMul, fx);
     this.stepBeam(dt, en);
@@ -598,8 +586,11 @@ export class BossSystem implements BossControl {
           u.move = 'stomp';
           u.timer = u.dur = D.stompWindup;
           u.vx = u.vz = 0;
-          u.tele = this.tele.take('circle');
-          u.tele.r = en.rad[i] + 1.5;
+          // 方向在開始預警時就定下來（不追著玩家轉），往旁邊閃就躲得掉
+          this.face(u, en, i, Math.atan2(dx, dz));
+          u.tele = this.tele.take('cone');
+          u.tele.r = D.stompRadius;
+          u.tele.half = D.stompHalfAngle;
         } else {
           this.seek(u, en, i, p.x, p.z, this.speedOf(u, en), flow);
         }
@@ -614,7 +605,7 @@ export class BossSystem implements BossControl {
           u.tele.a = u.a;
           u.tele.fill = 1 - u.timer / u.dur;
         }
-        if (u.move === 'charge') en.yaw[i] = u.a;
+        en.yaw[i] = u.a;
         if (u.timer > 0) break;
         u.tele = this.tele.release(u.tele);
         if (u.move === 'charge') {
@@ -626,13 +617,16 @@ export class BossSystem implements BossControl {
           u.lastZ = en.z[i];
           fx.roar();
         } else {
-          // 踏地：放出往外擴散的震波
-          const decal = this.tele.take('ring', SHOCK_ORANGE);
-          decal.x = en.x[i];
-          decal.z = en.z[i];
-          decal.r = en.rad[i];
-          this.waves.push({ x: en.x[i], z: en.z[i], r: en.rad[i], hit: new Set(), dmg: this.dmg(u, D.stompDamage, en), decal });
-          fx.impact(en.x[i], en.z[i], en.rad[i] + 1, 0.45);
+          // 踏地：扇形內的玩家扣血（貼在身上的不管角度都算）
+          const bx = en.x[i];
+          const bz = en.z[i];
+          const close = en.rad[i] + pr + 0.3;
+          this.hitAll(this.dmg(u, D.stompDamage, en), (q) => {
+            const qd = Math.hypot(q.x - bx, q.z - bz);
+            const ang = Math.abs(angleDiff(Math.atan2(q.x - bx, q.z - bz), u.a));
+            return qd <= D.stompRadius + pr && (ang <= D.stompHalfAngle || qd < close);
+          });
+          fx.impact(bx + Math.sin(u.a) * D.stompRadius * 0.5, bz + Math.cos(u.a) * D.stompRadius * 0.5, 3.2, 0.5);
           u.cdB = D.stompCd * u.cdMul;
           u.state = RECOVER;
           u.timer = D.recover;
@@ -1159,28 +1153,6 @@ export class BossSystem implements BossControl {
     for (const q of this.ps) {
       const d = segDist(q.x, q.z, en.x[ia], en.z[ia], en.x[ib], en.z[ib]);
       this.tickHazard(this.beamTicks, q, d < T.beamWidth + CONFIG.player.radius, dt, T.beamTick, dmg, 0.1);
-    }
-  }
-
-  private stepWaves(dt: number): void {
-    const D = CONFIG.boss.dozer;
-    const pr = CONFIG.player.radius;
-    for (let k = this.waves.length - 1; k >= 0; k--) {
-      const w = this.waves[k];
-      w.r += D.stompSpeed * dt;
-      for (const q of this.ps) {
-        if (w.hit.has(q) || q.downed) continue;
-        if (Math.abs(Math.hypot(q.x - w.x, q.z - w.z) - w.r) < D.stompWidth / 2 + pr) {
-          w.hit.add(q);
-          q.takeDamage(w.dmg);
-        }
-      }
-      w.decal.r = w.r;
-      w.decal.opacity = 0.85 * Math.min(1, (D.stompRadius - w.r) / 3 + 0.2);
-      if (w.r >= D.stompRadius) {
-        this.tele.release(w.decal);
-        this.waves.splice(k, 1);
-      }
     }
   }
 

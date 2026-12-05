@@ -26,13 +26,15 @@ interface ActiveWave {
   batchIndex: number;
 }
 
-/** 修發電機叫出來的屍潮：以發電機為中心圍一圈，分批湧出 */
+/** 修發電機時叫出來的殭屍：以發電機為中心圍一圈，有人守在圈內時每隔一段時間湧出一小批，直到修好 */
 interface GenWave {
   x: number;
   z: number;
-  remaining: number;
-  tanksRemaining: number;
-  batchesLeft: number;
+  /** 每批幾隻（小數累積到下一批） */
+  perBatch: number;
+  tanksPerBatch: number;
+  acc: number;
+  tankAcc: number;
   timer: number;
   hpMul: number;
   runner: number;
@@ -66,41 +68,63 @@ export class Spawner {
     return this.waveTimer <= CONFIG.spawner.waveWarning;
   }
   wavesSpawned = 0;
-  /** 發電機屍潮還有幾隻還沒湧出來 */
-  get genWavePending(): number {
-    return this.genWave ? this.genWave.remaining : 0;
-  }
+  /** 發電機有沒有人守（Game 每步設定；沒人守時不湧出） */
+  genHold = false;
 
-  /** 開始修發電機：在 (x, z) 周圍叫出一波屍潮（一般屍潮的 mul 倍），分批湧出 */
+  /** 開始修發電機：守的這段時間在 (x, z) 周圍總共湧出一般屍潮 mul 倍的殭屍，分成很多小批 */
   startGenWave(x: number, z: number, diff: DifficultyParams, mul: number): void {
-    const total = Math.max(1, Math.round(diff.wave * mul));
+    const C = CONFIG.generator;
+    const batches = Math.max(1, Math.ceil(C.holdTime / C.batchEvery));
     this.genWave = {
       x,
       z,
-      remaining: total,
-      tanksRemaining: Math.min(total, Math.floor(diff.tanks * mul)),
-      batchesLeft: Math.max(1, Math.min(CONFIG.spawner.waveBatches, total)),
+      perBatch: (diff.wave * mul) / batches,
+      tanksPerBatch: Math.floor(diff.tanks * mul) / batches,
+      acc: 0,
+      tankAcc: 0,
       timer: 0,
       hpMul: diff.hpMul,
       runner: diff.runner,
       offset: Math.random() * Math.PI * 2,
     };
+    this.genHold = true;
+  }
+
+  /** 發電機修好：不再湧出（已經出來的照樣追到死） */
+  stopGenWave(): void {
+    this.genWave = null;
+    this.genHold = false;
   }
 
   private flushGenBatch(ps: readonly Player[]): void {
     const w = this.genWave;
     if (!w) return;
-    const n = Math.ceil(w.remaining / w.batchesLeft);
-    const tanks = Math.min(n, Math.ceil(w.tanksRemaining / w.batchesLeft));
-    w.remaining -= n;
-    w.tanksRemaining -= tanks;
-    w.batchesLeft--;
+    w.acc += w.perBatch;
+    w.tankAcc += w.tanksPerBatch;
+    const n = Math.max(1, Math.floor(w.acc));
+    const tanks = Math.min(n, Math.floor(w.tankAcc));
+    w.acc = Math.max(0, w.acc - n);
+    w.tankAcc -= tanks;
     w.offset += 0.7;
-    if (n > 0) this.spawnWave(w.x, w.z, ps, n, tanks, w.hpMul, w.runner, w.offset, HORDE_GEN);
-    if (w.batchesLeft <= 0 || w.remaining <= 0) {
-      w.remaining = 0;
-      this.genWave = null;
-    } else w.timer = CONFIG.spawner.waveBatchInterval;
+    this.spawnWave(w.x, w.z, ps, n, tanks, w.hpMul, w.runner, w.offset, HORDE_GEN);
+    w.timer = CONFIG.generator.batchEvery;
+  }
+
+  /**
+   * 縮圈期間：在每個還站著的玩家四周圍一圈刷殭屍（只有一般／跑者，不刷坦克與投石巨屍），
+   * 總數（一般屍潮的 mul 倍）平均分給站著的玩家
+   */
+  spawnShrinkRing(ps: readonly Player[], diff: DifficultyParams, mul: number): void {
+    if (this.spawnPaused) return;
+    const standing = ps.filter((p) => !p.downed);
+    const targets = standing.length > 0 ? standing : ps;
+    const total = Math.max(targets.length, Math.round(diff.wave * mul));
+    const each = total / targets.length;
+    const offset = Math.random() * Math.PI * 2;
+    for (let k = 0; k < targets.length; k++) {
+      const n = Math.floor(each * (k + 1)) - Math.floor(each * k);
+      if (n > 0) this.spawnWave(targets[k].x, targets[k].z, ps, n, 0, diff.hpMul, diff.runner, offset);
+    }
   }
 
   /** 最近一波屍潮是否包含巨石巨屍（給 Game 播放巨獸咆哮） */
@@ -139,6 +163,7 @@ export class Spawner {
     this.waveEvery = CONFIG.spawner.waveInterval;
     this.activeWave = null;
     this.genWave = null;
+    this.genHold = false;
     this.spawnPaused = false;
     this.wavesSpawned = 0;
     this.lastWaveHadBehemoth = false;
@@ -162,12 +187,11 @@ export class Spawner {
       // 不要停在警告時間內，否則屍潮警報會一直亮著；暫停期間進入的新區塊直接略過不刷（恢復後不會一口氣補刷）
       this.waveTimer = Math.max(this.waveTimer, CONFIG.spawner.waveWarning + 2);
       this.activeWave = null;
-      this.genWave = null; // Boss 戰開打：發電機屍潮還沒湧出的就不出了（已經出來的照樣要清光）
-      this.pending.length = 0;
+      this.pending.length = 0; // 發電機的殭屍也先停（Boss 戰後還沒修好的話，回圈內繼續）
       return;
     }
-    // 發電機屍潮
-    if (this.genWave) {
+    // 發電機：有人守在圈內才湧出
+    if (this.genWave && this.genHold) {
       this.genWave.timer -= dt;
       if (this.genWave.timer <= 0) this.flushGenBatch(ps);
     }

@@ -160,13 +160,14 @@ export class Game {
       if (this.mode === 'host') this.session?.send({ t: 'gen', e: 'start' });
     },
     repaired: (x, z) => {
+      this.spawner.stopGenWave();
       this.genDoneFx(x, z);
       if (this.mode === 'host') this.session?.send({ t: 'gen', e: 'done', x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 });
     },
     spark: (x, z) => this.particles.sparkle(x, 2.0, z, 0xffb347),
   };
   private genStartFx(): void {
-    this.bossHud.announce('發電機修理中！', '清光來襲的殭屍就能修好', 2.6);
+    this.bossHud.announce('發電機修理中！', `守在圈內 ${CONFIG.generator.holdTime} 秒就能修好`, 2.6);
     this.audio.waveWarning();
   }
   /** 修好：每個人都升一級 */
@@ -177,8 +178,8 @@ export class Game {
     this.bossHud.announce('發電機修好了！', '獲得一次升級', 2.2, 'good');
     this.local.progression.grantLevel();
   }
-  /** 隊友端：房主送來的發電機屍潮剩幾隻 */
-  private netGenLeft = 0;
+  /** 縮圈期間：距離下一批四面八方的殭屍還有幾秒 */
+  private shrinkTimer = 0;
   /** 房主：Boss／發電機畫面多久送一次 */
   private bossNetTimer = 0;
   /** 多人：Boss 血量的人數倍率（已除掉 hpMul） */
@@ -629,16 +630,24 @@ export class Game {
       if (mp) this.session?.send({ t: 'wave', e: 'spawn', bh: this.spawner.lastWaveHadBehemoth });
     }
     this.updateBgmIntensity(dt, this.spawner.waveIncoming);
+    // 縮圈期間：一開始就先來一批，之後每隔幾秒四面八方再來一批
+    if (bossOn && this.boss.phase === 'warn') {
+      this.shrinkTimer -= dt;
+      if (this.shrinkTimer <= 0) {
+        this.shrinkTimer = CONFIG.boss.shrinkEvery;
+        this.spawner.spawnShrinkRing(live, this.diff, CONFIG.boss.shrinkMul);
+      }
+    } else this.shrinkTimer = 0;
     // 發電機：縮圈期間照常生成與修理，Boss 登場（縮到底）後才停
-    const genLeft = this.spawner.genWavePending + en.countGenHorde();
-    this.generators.update(dt, this.time, live, this.boss.phase === 'idle' || this.boss.phase === 'warn', genLeft, this.genHooks);
+    this.generators.update(dt, this.time, live, this.boss.phase === 'idle' || this.boss.phase === 'warn', this.genHooks);
+    this.spawner.genHold = this.generators.repairing?.hold ?? false;
     this.generators.tickFx(dt, p.x, p.z, this.genHooks);
     // 房主：每秒 10 次把 Boss／毒圈／發電機的畫面送給隊友
     if (mp) {
       this.bossNetTimer -= dt;
       if (this.bossNetTimer <= 0) {
         this.bossNetTimer = 0.1;
-        this.session?.send({ t: 'bv', b: this.boss.netView(), g: this.generators.netView(), gl: genLeft });
+        this.session?.send({ t: 'bv', b: this.boss.netView(), g: this.generators.netView() });
       }
     }
 
@@ -1374,13 +1383,13 @@ export class Game {
     this.bossHud.setZoneGuide(true, px + Math.cos(ang) * R, py + Math.sin(ang) * R, ang, Math.max(0, dist), this.boss.outside);
   }
 
-  /** 發電機提示：畫面外的發電機 → 邊緣箭頭；修理中 → 上方剩幾隻 */
+  /** 發電機提示：畫面外的發電機 → 邊緣箭頭；修理中 → 上方剩幾秒（沒人守就提示回圈內） */
   private updateGenHud(): void {
     const p = this.local.player;
     const on = this.state === 'playing' || this.state === 'paused' || this.state === 'levelup';
     const rep = on ? this.generators.repairing : null;
-    const left = this.mode === 'client' ? this.netGenLeft : this.spawner.genWavePending + this.enemies.countGenHorde();
-    this.genHud.setStatus(rep ? left : -1);
+    if (rep) this.genHud.setStatus(Math.ceil(Math.max(0, CONFIG.generator.holdTime - rep.t)), rep.hold);
+    else this.genHud.setStatus(-1);
     if (on && !p.downed && this.generators.nearestBroken(p.viewX, p.viewZ, this.genPt)) {
       const t = this.genPt;
       this.rig.toScreen(t.x, 1, t.z, this.screenPt);
@@ -1559,7 +1568,7 @@ export class Game {
     // 單人 Boss 模式：屍潮固定排在每個 Boss 週期中段，跟 Boss 錯開
     // （Boss 戰時兩個時鐘都停，所以一直對得上：75 秒屍潮 → 150 秒廣播 → 210 秒 Boss）
     if (this.mode !== 'client' && CONFIG.boss.enabled) this.spawner.setWaveSchedule(CONFIG.boss.waveAt, CONFIG.boss.interval);
-    this.netGenLeft = 0;
+    this.shrinkTimer = 0;
     this.bossNetTimer = 0;
     this.bossTeamMul = 1;
     if (freshMap) {
@@ -2329,7 +2338,6 @@ export class Game {
         case 'bv':
           this.boss.applyNet(msg.b, this.enemies);
           this.generators.applyNet(msg.g);
-          this.netGenLeft = Math.max(0, Number(msg.gl) | 0);
           break;
         case 'boss': {
           // 房主的 Boss 事件：照名字呼叫本機的演出（只接受 bossFx 裡有的名字）
