@@ -15,6 +15,9 @@ const CANDY_BANK_KEY = STORAGE_PREFIX + 'candyBank';
 const SELECTED_CHAR_KEY = STORAGE_PREFIX + 'selectedChar';
 const UNLOCKED_CHARS_KEY = STORAGE_PREFIX + 'unlockedChars';
 const SELECTED_DIFF_KEY = STORAGE_PREFIX + 'selectedDifficulty';
+/** 通關次數與最快通關時間（各難度分開：clears_easy、bestClear_easy…） */
+const CLEARS_KEY = STORAGE_PREFIX + 'clears';
+const BEST_CLEAR_KEY = STORAGE_PREFIX + 'bestClear';
 
 const DEFAULT_CHAR = 'naiwa';
 const DEFAULT_DIFF: DifficultyId = 'easy';
@@ -22,6 +25,10 @@ const DEFAULT_DIFF: DifficultyId = 'easy';
 export interface DifficultyRecord {
   bestTime: number;
   bestKills: number;
+  /** 通關次數（打倒全部 Boss） */
+  clears: number;
+  /** 最快通關時間（秒；沒通關過是 0） */
+  bestClear: number;
 }
 
 export interface SaveSnapshot {
@@ -93,23 +100,55 @@ function readUnlocked(): string[] {
   }
 }
 
-function readRecords(): Record<DifficultyId, DifficultyRecord> {
+function readRecord(diff: DifficultyId): DifficultyRecord {
   return {
-    easy: { bestTime: readNum(bestTimeKey('easy')), bestKills: Math.floor(readNum(bestKillsKey('easy'))) },
-    normal: { bestTime: readNum(bestTimeKey('normal')), bestKills: Math.floor(readNum(bestKillsKey('normal'))) },
-    hard: { bestTime: readNum(bestTimeKey('hard')), bestKills: Math.floor(readNum(bestKillsKey('hard'))) },
+    bestTime: readNum(bestTimeKey(diff)),
+    bestKills: Math.floor(readNum(bestKillsKey(diff))),
+    clears: Math.floor(readNum(`${CLEARS_KEY}_${diff}`)),
+    bestClear: readNum(`${BEST_CLEAR_KEY}_${diff}`),
   };
+}
+
+function readRecords(): Record<DifficultyId, DifficultyRecord> {
+  return { easy: readRecord('easy'), normal: readRecord('normal'), hard: readRecord('hard') };
+}
+
+/** 解鎖這個難度要先通關哪個難度（沒有前置就是 null） */
+export function unlockPrerequisite(diff: DifficultyId): DifficultyId | null {
+  return diff === 'normal' ? 'easy' : diff === 'hard' ? 'normal' : null;
 }
 
 /**
  * 檢查難度是否已解鎖：
- * CONFIG.difficulty.hardUnlockRequired = false 時全部解鎖；
- * 若日後打開，則需在「普通」存活滿 CONFIG.difficulty.hardUnlockNormalSec 秒才解鎖「困難」。
+ * - CONFIG.boss.unlockByClear：通關簡單解鎖普通、通關普通解鎖困難。
+ *   已經玩過的難度（有存活紀錄）一律視為已解鎖，老玩家不會被鎖住。
+ * - 否則沿用舊規則：hardUnlockRequired = false 時全部解鎖。
  */
 export function isDifficultyUnlocked(diff: DifficultyId, records: Record<DifficultyId, DifficultyRecord>): boolean {
+  if (CONFIG.boss.enabled && CONFIG.boss.unlockByClear) {
+    const pre = unlockPrerequisite(diff);
+    if (!pre) return true;
+    return records[diff].bestTime > 0 || records[diff].clears > 0 || records[pre].clears > 0;
+  }
   if (diff !== 'hard') return true;
   if (!CONFIG.difficulty.hardUnlockRequired) return true;
   return records.normal.bestTime >= CONFIG.difficulty.hardUnlockNormalSec;
+}
+
+/**
+ * 通關：通關次數 +1、更新最快通關時間。回傳這次是不是剛解鎖了下一個難度（給結算畫面顯示）。
+ * 要在 recordRunResult 之前呼叫（結算畫面用 recordRunResult 回傳的最新存檔）。
+ */
+export function recordClear(diff: DifficultyId, timeSec: number): { unlocked: DifficultyId | null; isBestClear: boolean } {
+  const before = readRecords();
+  const rec = before[diff];
+  writeStr(`${CLEARS_KEY}_${diff}`, String(rec.clears + 1));
+  const isBestClear = rec.bestClear <= 0 || timeSec < rec.bestClear;
+  if (isBestClear) writeStr(`${BEST_CLEAR_KEY}_${diff}`, String(timeSec));
+  const next = (['easy', 'normal', 'hard'] as DifficultyId[]).find((d) => unlockPrerequisite(d) === diff) ?? null;
+  const after = readRecords();
+  const unlocked = next && !isDifficultyUnlocked(next, before) && isDifficultyUnlocked(next, after) ? next : null;
+  return { unlocked, isBestClear };
 }
 
 export function loadSave(): SaveSnapshot {
@@ -165,7 +204,7 @@ export function recordRunResult(
 
   const nextRecords: Record<DifficultyId, DifficultyRecord> = {
     ...cur.records,
-    [difficulty]: { bestTime, bestKills },
+    [difficulty]: { ...rec, bestTime, bestKills },
   };
   const selectedRec = nextRecords[cur.selectedDifficulty];
 

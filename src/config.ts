@@ -458,7 +458,7 @@ export const CONFIG = {
     outlineDist: 16, // 離奶蛙這個距離內畫描邊；目前與 lodFarDist 相同 = 近處模型一律有描邊（調小可省效能：後排改成不描邊）。原 11，16:9 畫面兩側看得到約 15.6，改 16 讓畫面內一律有描邊
     animFrameLerp: false, // 動畫格與格之間內插：開了更滑順，但殭屍的頂點運算加倍
     lodFarDist: 16, // 離奶蛙超過這個距離，改用低面數、無描邊的遠處模型。原 11 時畫面兩側看得到遠處模型（貼圖模糊、沒描邊），改 16 = 只在畫面外使用
-    // 殭屍種類（索引 = 種類編號：0 一般、1 快速、2 坦克、3 巨石巨屍）；數值都是乘在上面的基礎值上
+    // 殭屍種類（索引 = 種類編號：0 一般、1 快速、2 坦克、3 巨石巨屍、4 Boss）；數值都是乘在上面的基礎值上
     kinds: [
       { name: '一般', speedMul: 1, hpMul: 1, damageMul: 1, scale: 1, knockbackMul: 1, xp: 1 },
       // 快速型：比奶蛙走路快很多、但奔跑甩得掉（簡單 4.3、困難 4.5，奶蛙奔跑 5.0）；血少；身上偏紅。原 1.4 太快
@@ -467,6 +467,17 @@ export const CONFIG = {
       { name: '坦克', speedMul: 0.72, hpMul: 10, damageMul: 2, scale: 1.4, knockbackMul: 0.15, xp: 10 },
       // 巨石巨屍：2:00 起屍潮登場，血量比巨人更高、能高拋巨石越障並留下持續地形傷害區（反死路龜點）
       { name: '巨石巨屍', speedMul: 0.56, hpMul: 22, damageMul: 2.8, scale: 1.85, knockbackMul: 0.04, xp: 25 },
+      // 4～7：Boss（由 BossDirector／BossSystem 生成；血量再乘上 boss.slotHpMul）。經驗改成「保底升一級」（見 Game）
+      // 推土巨屍：慢、硬、撞人很痛；衝撞撞牆會暈
+      { name: '推土巨屍', speedMul: 0.72, hpMul: 130, damageMul: 2, scale: 2.7, knockbackMul: 0, xp: 0 },
+      // 屍母：保持距離、產卵、吐酸液
+      { name: '屍母', speedMul: 0.62, hpMul: 105, damageMul: 1.5, scale: 2.4, knockbackMul: 0, xp: 0 },
+      // 雙生屍・大哥「鐵棺」：又大又慢、很硬（鐵棺＋瘋狗合計比推土巨屍少一點）
+      { name: '鐵棺', speedMul: 0.58, hpMul: 75, damageMul: 2, scale: 2.9, knockbackMul: 0, xp: 0 },
+      // 雙生屍・小弟「瘋狗」：小、快、血少（單隻 Boss 血量的 45%）
+      { name: '瘋狗', speedMul: 1.2, hpMul: 45, damageMul: 1.3, scale: 1.75, knockbackMul: 0.05, xp: 0 },
+      // 8：屍母的蛋（不會動、不會咬人；沒打破就孵出一群快速殭屍）
+      { name: '屍蛋', speedMul: 0, hpMul: 5, damageMul: 0, scale: 1.1, knockbackMul: 0, xp: 1 },
     ] as readonly {
       name: string;
       speedMul: number;
@@ -516,6 +527,141 @@ export const CONFIG = {
     maxHazards: 8, // 最多同時保留幾塊地形傷害區
     // 擊殺獎勵
     candyDrops: 3,
+  },
+
+  /**
+   * 發電機（目前只有單人）：像補品一樣，新區塊有機率出現一台壞掉的發電機。
+   * 走進圓圈開始修理 → 周圍湧出一波屍潮 → 這波清光就修好 → 直接升一級（平常的三選一）。
+   */
+  generator: {
+    enabled: true,
+    chunkChance: 0.15, // 每個新載入的區塊有機率出現一台（原 0.05 太少見）
+    firstAt: 30, // 開局幾秒後才會開始出現
+    maxBroken: 2, // 場上同時最多幾台還沒修好的
+    minGap: 60, // 兩台之間至少隔幾秒才會再生成
+    minPlayerDist: 14, // 生成點離玩家至少多遠
+    minApart: 24, // 兩台發電機之間至少多遠
+    despawnDist: 70, // 離玩家超過這個距離（而且沒在修）就移除
+    ringRadius: 4, // 走進這個範圍就開始修
+    bodyRadius: 1.3, // 本體碰撞半徑（玩家走不進去）
+    waveMul: 0.6, // 叫出來的屍潮是一般屍潮的幾倍
+    minRepairTime: 2, // 最少修幾秒（避免一隻都沒刷出來時瞬間修好）
+  },
+
+  /** Boss 與通關（規劃見 docs/PLAN-bosses.md）。目前只在單人模式啟用，Boss 先用放大的一般殭屍代替 */
+  boss: {
+    enabled: true,
+    count: 3, // 打倒幾隻算通關
+    interval: 210, // Boss 時鐘：每隔幾秒出一隻（只有場上沒有 Boss 時才計時）
+    warnTime: 60, // 出場前幾秒廣播並開始縮圈
+    countdownFrom: 10, // 最後幾秒中央大字倒數
+    // 三隻 Boss 每局都會出現，出場順序隨機
+    // 依出場順序（第 1／2／3 隻）的倍率；血量另外會乘上當下難度的 hpMul（已隨時間成長），所以這裡不用拉太開
+    slotHpMul: [1, 1.25, 1.6] as readonly number[],
+    slotDamageMul: [1, 1.15, 1.3] as readonly number[],
+    slotCdMul: [1, 0.9, 0.8] as readonly number[], // 招式冷卻
+    // 第 3 隻（推土巨屍、屍母）：血量低於一半進入狂暴；雙生屍改成悲憤加倍
+    enrageAt: 0.5,
+    enrageSpeedMul: 1.3,
+    enrageDamageMul: 1.2,
+    enrageCdMul: 0.7,
+    /** 推土巨屍：衝撞（撞牆／建築暈眩、暈眩時受傷加重）＋踏地震波 */
+    dozer: {
+      name: '推土巨屍',
+      chargeFirst: 3, // 登場後幾秒第一次衝撞
+      chargeCd: 7,
+      chargeWindup: 1.0, // 地上紅色長條預警
+      chargeWindup2: 0.6, // 狂暴時第二次衝撞的預警
+      chargeMinDist: 4,
+      chargeSpeed: 17,
+      chargeLen: 34, // 最多衝多遠（比整個場地還長：沒撞到人就會撞上空氣牆）
+      chargeWidth: 2.8,
+      chargeDamage: 20,
+      wallStun: 2, // 撞牆暈眩秒數
+      stunTakenMul: 1.5, // 暈眩時受到的傷害倍率
+      recover: 0.6,
+      stompCd: 8,
+      stompRange: 8, // 玩家在這個距離內才會踏地
+      stompWindup: 0.8,
+      stompRadius: 13, // 震波最遠擴散到
+      stompSpeed: 10, // 震波擴散速度（每秒）
+      stompWidth: 1.4, // 震波環的厚度
+      stompDamage: 14,
+    },
+    /** 屍母：保持距離、產卵（沒打破就孵化）、吐酸液（落地留下持續傷害區） */
+    mother: {
+      name: '屍母',
+      preferDist: 10,
+      retreatDist: 7,
+      eggFirst: 4,
+      eggCd: 13,
+      eggMin: 3,
+      eggMax: 5,
+      eggSpread: 3.4, // 蛋放在身邊多遠
+      eggHatch: 5, // 幾秒內沒打破就孵化
+      eggRunners: 3, // 一顆蛋孵出幾隻快速殭屍
+      layTime: 0.8, // 產卵時停下來的時間
+      acidFirst: 2,
+      acidCd: 3.6,
+      acidRange: 24,
+      acidWindup: 0.4,
+      acidFlight: 1.0, // 酸液飛行時間（地上紅圈預警）
+      acidRadius: 2.4,
+      acidImpact: 8, // 直接被砸到的傷害
+      acidPool: 6, // 酸液池持續秒數
+      acidDps: 8,
+      acidTick: 0.5,
+    },
+    /** 雙生屍：兩隻一起登場，都打倒才算贏；兩隻之間有光束、先倒一隻另一隻會悲憤 */
+    twins: {
+      name: '雙生屍',
+      spawnGap: 4, // 兩隻並排出現的間距
+      smashCd: 4.5,
+      smashRange: 6,
+      smashHalfAngle: 0.75, // 扇形半角（弧度）
+      smashWindup: 1.2,
+      smashDamage: 20,
+      guardFrac: 0.35, // 鐵棺站在「瘋狗 → 玩家」連線上的位置（擋子彈）
+      leapFirst: 3,
+      leapCd: 6,
+      leapMinDist: 4,
+      leapRange: 15,
+      leapWindup: 1.0,
+      leapTime: 0.45,
+      leapRadius: 2.4,
+      leapDamage: 16,
+      orbitRadius: 5.5,
+      dashCd: 4.5,
+      dashSpeed: 14,
+      dashTime: 0.45,
+      beamWidth: 0.35,
+      beamDamage: 4,
+      beamTick: 0.5,
+      recover: 0.5,
+      // 悲憤：先倒一隻，另一隻回血、變快，並學會對方的招式（排第 3 隻時加倍）
+      griefHeal: 0.15,
+      griefSpeedMul: 1.2,
+      griefHeal3: 0.25,
+      griefSpeedMul3: 1.35,
+    },
+    stunMul: 0.2, // 定身時間倍率（避免被控到死）
+    waveAt: 75, // 每個 Boss 週期第幾秒來屍潮（之後每 interval 秒一波，離 Boss 登場 135 秒、離廣播 75 秒）
+    // Boss 戰期間完全不刷殭屍（屍潮、地圖刷怪都停；見 Spawner.spawnPaused）
+    // 獎勵
+    rewardCandies: 5, // 每打倒一隻掉幾顆奶糖
+    clearCandies: 30, // 通關額外奶糖（再乘難度倍率）
+    unlockByClear: true, // 通關簡單解鎖普通、通關普通解鎖困難（已經玩過的難度一律視為已解鎖）
+    // 毒圈：廣播時圈住所有玩家，warnTime 內縮到最終半徑，Boss 登場後變成「只進不出」的空氣牆
+    arena: {
+      startPad: 8, // 起始圓 = 包住所有玩家的最小圓 + 這麼多
+      startMin: 30,
+      startMax: 60,
+      finalRadius: [16, 18, 20, 22] as readonly number[], // 依人數（索引 = 人數 - 1）
+      centerSearch: 8, // 最終圓心在起始圓心附近這個範圍內，挑建築最少的位置
+      outsideDps: 10, // 圈外每秒扣血
+      outsideTick: 0.5, // 圈外扣血間隔（秒）
+      bossSpawnFrac: 0.55, // Boss 出現在最終圓內、離圓心「半徑 × 這個比例」的位置（在玩家對面）
+    },
   },
 
   spawner: {
@@ -725,6 +871,7 @@ export const CONFIG = {
       wave: [1, 1.35, 1.7, 2.0],
       hpMul: [1, 1.1, 1.2, 1.3],
       behemothHp: [1, 1.4, 1.8, 2.2],
+      bossHp: [1, 1.6, 2.2, 2.8], // Boss 血量（已含 hpMul，Game 會除掉避免重複疊乘）
       pickupChance: [1, 1.4, 1.7, 2.0], // 每個新區塊的愛心／閃電生成機率倍率（單人維持 1）
     },
     assistXpRatio: 0.45, // 多人非尾刀且未倒地的隊友拿到的助攻經驗比例（坦克／巨石巨屍全隊 100% 共享）

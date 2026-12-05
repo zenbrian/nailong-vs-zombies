@@ -16,6 +16,8 @@ import {
   type ZombieModelSet,
 } from './ZombieModels';
 
+/** horde 標記：修發電機叫出來的屍潮 */
+export const HORDE_GEN = 2;
 export const WANDER = 0;
 export const CHASE = 1;
 
@@ -24,6 +26,27 @@ export const NORMAL = 0;
 export const RUNNER = 1;
 export const TANK = 2;
 export const BEHEMOTH = 3;
+/** Boss（由 BossDirector／BossSystem 生成） */
+export const BOSS_DOZER = 4;
+export const BOSS_MOTHER = 5;
+export const BOSS_IRON = 6;
+export const BOSS_DOG = 7;
+/** 屍母的蛋：不會動、不會咬人，沒打破就孵化 */
+export const EGG = 8;
+
+export function isBossKind(k: number): boolean {
+  return k >= BOSS_DOZER && k <= BOSS_DOG;
+}
+
+/** Boss 的移動與倍率由 BossSystem 決定（i = 這一步的陣列位置） */
+export interface BossControl {
+  /** 想走的速度（世界單位／秒）；回傳 false = 照一般殭屍的方式追人 */
+  move(i: number, out: { x: number; z: number }): boolean;
+  /** 受到傷害的倍率（暈眩時加重） */
+  takenMul(i: number): number;
+  /** 接觸傷害倍率（出場順序、狂暴） */
+  contactMul(i: number): number;
+}
 
 /** 巨石巨屍拋石狀態機 */
 export const BH_CHASE = 0;
@@ -107,8 +130,17 @@ export class EnemySystem {
   readonly state: Uint8Array;
   /** 種類（NORMAL / RUNNER / TANK / BEHEMOTH） */
   readonly kind: Uint8Array;
-  /** 屍潮殭屍（1）：一直知道奶蛙在哪、永不放棄追擊，直到被打死；也不會被遠距回收或滿額清除 */
+  /**
+   * 屍潮殭屍（非 0）：一直知道奶蛙在哪、永不放棄追擊，直到被打死；也不會被遠距回收或滿額清除。
+   * 1 = 一般屍潮，HORDE_GEN = 修發電機叫出來的那一波（要清光才算修好）
+   */
   readonly horde: Uint8Array;
+  /** 場上還活著的發電機屍潮殭屍數 */
+  countGenHorde(): number {
+    let n = 0;
+    for (let i = 0; i < this.count; i++) if (this.horde[i] === HORDE_GEN && this.hp[i] > 0) n++;
+    return n;
+  }
   /** 碰撞半徑（坦克、巨石巨屍比較大） */
   readonly rad: Float32Array;
   readonly yaw: Float32Array;
@@ -140,6 +172,8 @@ export class EnemySystem {
   readonly lastVolley: Uint32Array;
   /** 這一發已經打中這隻幾顆 */
   readonly volleyHits: Uint8Array;
+  /** Boss 狂暴／悲憤：身體發紅光（由 BossSystem 設定） */
+  readonly glow: Uint8Array;
   /** 巨石巨屍拋石狀態機（僅 kind === BEHEMOTH 使用） */
   readonly bState: Uint8Array;
   readonly bTimer: Float32Array;
@@ -179,6 +213,9 @@ export class EnemySystem {
     damageMul: 1,
     behemothThrowCd: CONFIG.behemoth.throwCooldown as number,
   };
+  /** Boss 的移動與倍率（單人模式 Boss 戰時由 BossSystem 接上） */
+  bossCtl: BossControl | null = null;
+  private readonly bossVel = { x: 0, z: 0 };
 
   /** 這一步是否略過互推與建築碰撞（遠處殭屍輪流算，見 CONFIG.enemy.farSimDist） */
   private readonly skipStep: Uint8Array;
@@ -234,6 +271,7 @@ export class EnemySystem {
     this.touchCd = new Float32Array(n);
     this.lastVolley = new Uint32Array(n);
     this.volleyHits = new Uint8Array(n);
+    this.glow = new Uint8Array(n);
     this.bState = new Uint8Array(n);
     this.bTimer = new Float32Array(n);
     this.bCd = new Float32Array(n);
@@ -298,7 +336,7 @@ export class EnemySystem {
   }
 
   /** 取得第 i 隻殭屍在本幀插值後的世界座標（供頭頂血條與手中巨石對位） */
-  /** 網路同步用：第 i 隻的狀態旗標（bit0 追擊、1 變慢、2 閃白、3 屍潮、4 冰奶、5 潮濕、6 麻痺） */
+  /** 網路同步用：第 i 隻的狀態旗標（bit0 追擊、1 變慢、2 閃白、3 屍潮、4 冰奶、5 潮濕、6 麻痺、7 Boss 發紅光） */
   netFlags(i: number): number {
     return (
       (this.state[i] === CHASE ? 1 : 0) |
@@ -307,7 +345,8 @@ export class EnemySystem {
       (this.horde[i] ? 8 : 0) |
       (this.chillT[i] > 0 ? 16 : 0) |
       (this.wetT[i] > 0 ? 32 : 0) |
-      (this.stunT[i] > 0 ? 64 : 0)
+      (this.stunT[i] > 0 ? 64 : 0) |
+      (this.glow[i] ? 128 : 0)
     );
   }
 
@@ -417,6 +456,7 @@ export class EnemySystem {
       this.chillT[j] = f & 16 ? 1 : 0;
       this.wetT[j] = f & 32 ? 1 : 0;
       this.stunT[j] = f & 64 ? 1 : 0;
+      this.glow[j] = f & 128 ? 1 : 0;
       this.maxHp[j] = 255;
       this.hp[j] = hps[j];
       this.variant[j] = this.variantBatches ? variantOf(id, this.variantBatches.length) : 0;
@@ -471,7 +511,7 @@ export class EnemySystem {
     return e.radius * s;
   }
 
-  spawn(x: number, z: number, state: number, hpMul: number, kind: number = NORMAL, horde = false): boolean {
+  spawn(x: number, z: number, state: number, hpMul: number, kind: number = NORMAL, horde: boolean | number = false): boolean {
     if (this.count >= this.max) return false;
     // 巨石巨屍硬性上限（任何來源都一樣），超過就不生，避免畫不出來的隱形巨石巨屍
     if (kind === BEHEMOTH && this.countByKind(BEHEMOTH) >= CONFIG.behemoth.hardMax) return false;
@@ -486,7 +526,7 @@ export class EnemySystem {
     this.maxHp[i] = maxHp;
     this.state[i] = state;
     this.kind[i] = kind;
-    this.horde[i] = horde ? 1 : 0;
+    this.horde[i] = horde === true ? 1 : horde ? horde : 0;
     this.rad[i] = CONFIG.enemy.radius * kd.scale;
     this.yaw[i] = Math.random() * Math.PI * 2;
     this.wanderTimer[i] = 0;
@@ -507,6 +547,7 @@ export class EnemySystem {
     this.touchCd[i] = 0;
     this.lastVolley[i] = 0;
     this.volleyHits[i] = 0;
+    this.glow[i] = 0;
     this.bState[i] = BH_CHASE;
     this.bTimer[i] = 0;
     this.bCd[i] = kind === BEHEMOTH ? CONFIG.behemoth.firstThrowDelay : 0;
@@ -553,6 +594,7 @@ export class EnemySystem {
     this.touchCd[i] = this.touchCd[l];
     this.lastVolley[i] = this.lastVolley[l];
     this.volleyHits[i] = this.volleyHits[l];
+    this.glow[i] = this.glow[l];
     this.bState[i] = this.bState[l];
     this.bTimer[i] = this.bTimer[l];
     this.bCd[i] = this.bCd[l];
@@ -584,7 +626,8 @@ export class EnemySystem {
       this.netSink.stun(this.id[i], time);
       return;
     }
-    const t = this.kind[i] === BEHEMOTH ? time * 0.45 : this.kind[i] === TANK ? time * 0.7 : time;
+    const k = this.kind[i];
+    const t = isBossKind(k) ? time * CONFIG.boss.stunMul : k === BEHEMOTH ? time * 0.45 : k === TANK ? time * 0.7 : time;
     if (t > this.stunT[i]) this.stunT[i] = t;
   }
 
@@ -598,8 +641,11 @@ export class EnemySystem {
       return;
     }
     this.lastHitBy[i] = this.attacker;
+    const boss = isBossKind(this.kind[i]);
+    if (this.bossCtl && boss) damage *= this.bossCtl.takenMul(i);
     this.hp[i] -= damage;
-    this.flash[i] = e.flashTime;
+    // Boss 一直被打中時不要整隻一直是白的（看不出染色與狂暴紅光）：最多每 0.35 秒閃一下
+    if (!boss || this.flash[i] <= -0.25) this.flash[i] = e.flashTime;
     const kb = knockback * e.kinds[this.kind[i]].knockbackMul;
     this.x[i] += dirX * kb;
     this.z[i] += dirZ * kb;
@@ -678,7 +724,12 @@ export class EnemySystem {
         this.vx[i] = 0;
         this.vz[i] = 0;
       } else if (this.state[i] === CHASE) {
-        if (this.kind[i] === BEHEMOTH) {
+        if (this.bossCtl && isBossKind(this.kind[i]) && this.bossCtl.move(i, this.bossVel)) {
+          // Boss：速度由 BossSystem 決定，這裡只套用變慢與定身
+          const m = this.stunT[i] > 0 ? 0 : this.slowT[i] > 0 ? this.slowMul[i] : 1;
+          this.vx[i] = this.bossVel.x * m;
+          this.vz[i] = this.bossVel.z * m;
+        } else if (this.kind[i] === BEHEMOTH) {
           const bh = CONFIG.behemoth;
           const bs = this.bState[i];
           if (bs === BH_WINDUP) {
@@ -775,7 +826,8 @@ export class EnemySystem {
       // 遠處殭屍沒輪到的步：照常移動，但略過互推與建築碰撞
       const lazy = farN > 1 && d2 > farSim2 && (this.id[i] + step) % farN !== 0;
       this.skipStep[i] = lazy ? 1 : 0;
-      if (lazy) {
+      // 蛋：不會被推動（別的殭屍會被蛋推開）
+      if (lazy || this.kind[i] === EGG) {
         this.sx[i] = 0;
         this.sz[i] = 0;
         continue;
@@ -790,6 +842,8 @@ export class EnemySystem {
       let sz = 0;
       let vx = this.vx[i];
       let vz = this.vz[i];
+      // Boss 不會被一般殭屍擋住去路（衝撞、跳躍要衝得出去）
+      const boss = isBossKind(this.kind[i]);
       const k = hash.query(this.x[i], this.z[i], r2, this.neighbors);
       let used = 0;
       for (let m = 0; m < k && used < e.maxNeighbors; m++) {
@@ -812,7 +866,7 @@ export class EnemySystem {
         sx += nx * overlap;
         sz += nz * overlap;
         const into = -(vx * nx + vz * nz); // 速度朝同伴的分量
-        if (into > 0) {
+        if (into > 0 && !boss) {
           vx += nx * into;
           vz += nz * into;
         }
@@ -885,7 +939,11 @@ export class EnemySystem {
           }
           this.attacker = attacker0;
         }
-        if (!rammed) p.takeDamage(e.contactDamage * e.kinds[this.kind[i]].damageMul * this.difficulty.damageMul);
+        const kindMul = e.kinds[this.kind[i]].damageMul;
+        if (!rammed && kindMul > 0) {
+          const bossMul = this.bossCtl && isBossKind(this.kind[i]) ? this.bossCtl.contactMul(i) : 1;
+          p.takeDamage(e.contactDamage * kindMul * this.difficulty.damageMul * bossMul);
+        }
         const ox2 = this.x[i] - p.x;
         const oz2 = this.z[i] - p.z;
         const od2b = ox2 * ox2 + oz2 * oz2;
@@ -912,7 +970,7 @@ export class EnemySystem {
       } else if (sp2 > 0.01) {
         this.yaw[i] = dampAngle(this.yaw[i], Math.atan2(this.vx[i], this.vz[i]), 8, dt);
       }
-      if (this.flash[i] > 0) this.flash[i] -= dt;
+      if (this.flash[i] > -0.3) this.flash[i] -= dt; // 負的部分 = Boss 閃白的冷卻
       if (this.orbCooldown[i] > 0) this.orbCooldown[i] -= dt;
       if (this.touchCd[i] > 0) this.touchCd[i] -= dt;
     }
@@ -1002,6 +1060,7 @@ export class EnemySystem {
           if (rig && !rig.isOnScreen(rx, rz, 0.28)) continue;
 
           const kind = this.kind[i];
+          if (kind === EGG) continue; // 蛋由 BossSystem 另外畫
           const scale = e.kinds[kind].scale;
 
           // 巨石巨屍使用獨立 3 段動作模型批次（僅在第 0 輪寫入，永遠近處精細＋描邊）
@@ -1072,8 +1131,10 @@ export class EnemySystem {
           const o = slot * 3;
           b.animData[o] = chase ? ZOMBIE_CHASE_BASE : ZOMBIE_WANDER_BASE;
           b.animData[o + 1] = ph;
-          // z = 變慢 × 8 + 種類 × 2 + 閃白（0/1）：著色器拆開來，依種類上色、變慢時偏冰藍、再疊閃白
-          b.animData[o + 2] = (this.slowT[i] > 0 ? 8 : 0) + kind * 2 + (this.flash[i] > 0 ? 1 : 0);
+          // z = 發紅光 × 32 + 變慢 × 16 + 種類 × 2 + 閃白（0/1）：著色器拆開來，依種類上色、變慢時偏冰藍、
+          // Boss 狂暴時發紅光、再疊閃白（種類最多到 7）
+          b.animData[o + 2] =
+            (this.glow[i] ? 32 : 0) + (this.slowT[i] > 0 ? 16 : 0) + kind * 2 + (this.flash[i] > 0 ? 1 : 0);
         }
         if (pass === 0) {
           for (const v of batches) v.near.outlined = v.near.count;

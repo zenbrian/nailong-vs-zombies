@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import { CHARACTERS, getCharacter, type CharacterDef } from '../systems/Characters';
 import { DIFFICULTY_IDS, getDifficultyMode, isDifficultyId, type DifficultyId } from '../systems/Difficulty';
-import { isDifficultyUnlocked, type SaveSnapshot } from '../systems/SaveData';
+import { isDifficultyUnlocked, unlockPrerequisite, type SaveSnapshot } from '../systems/SaveData';
 import {
   ICON_CANDY,
   ICON_LOCK,
@@ -263,13 +263,17 @@ export class TitleScreen {
       const unlocked = isDifficultyUnlocked(id, this.save.records);
       const active = id === this.diffId;
       const mulText = m.candyMul > 1 ? `🍬×${m.candyMul}` : '×1';
-      const tip = unlocked
-        ? `${m.label}模式 · 奶糖 ×${m.candyMul}`
-        : `普通模式存活滿 ${Math.floor(CONFIG.difficulty.hardUnlockNormalSec / 60)} 分鐘解鎖`;
+      const pre = unlockPrerequisite(id);
+      const lockTip =
+        CONFIG.boss.enabled && CONFIG.boss.unlockByClear && pre
+          ? `通關「${getDifficultyMode(pre).label}」解鎖`
+          : `普通模式存活滿 ${Math.floor(CONFIG.difficulty.hardUnlockNormalSec / 60)} 分鐘解鎖`;
+      const clears = this.save.records[id].clears;
+      const tip = unlocked ? `${m.label}模式 · 奶糖 ×${m.candyMul}${clears > 0 ? ` · 已通關 ${clears} 次` : ''}` : lockTip;
       return (
         `<button type="button" class="ts-diff-btn${active ? ' active' : ''}${unlocked ? '' : ' locked'}" ` +
         `data-diff="${id}" style="--diff-color:${m.color}" title="${tip}"${unlocked ? '' : ' disabled'}>` +
-        `<b>${unlocked ? m.label : `🔒${m.label}`}</b><span>${mulText}</span></button>`
+        `<b>${unlocked ? (clears > 0 ? `★${m.label}` : m.label) : `🔒${m.label}`}</b><span>${mulText}</span></button>`
       );
     }).join('');
 
