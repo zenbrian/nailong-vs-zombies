@@ -586,10 +586,10 @@ export const CONFIG = {
       recover: 0.6,
       stompCd: 8,
       stompRange: 8, // 玩家在這個距離內才會踏地
-      stompWindup: 0.8,
-      stompRadius: 13, // 震波最遠擴散到
-      stompSpeed: 10, // 震波擴散速度（每秒）
-      stompWidth: 1.4, // 震波環的厚度
+      // 踏地：朝玩家方向的扇形（原本是往外擴散的整圈震波，跑不掉也閃不掉），預警時往旁邊閃出扇形就躲得掉
+      stompWindup: 1.0, // 原 0.8
+      stompRadius: 9, // 扇形半徑
+      stompHalfAngle: 0.7, // 扇形半角（弧度，約 80° 寬）
       stompDamage: 14,
     },
     /** 屍母：保持距離、產卵（沒打破就孵化）、吐酸液（落地留下持續傷害區） */
