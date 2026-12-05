@@ -21,23 +21,19 @@ export interface DifficultyParams {
   tanks: number; // 每波屍潮的坦克數
 }
 
-/**
- * 依存活時間與難度模式查詢難度參數：
- * - 套用該難度的 timeScale / timeOffset 計算難度曲線時間（不影響巨石巨屍真實登場時間）
- * - 表內線性插值，表尾之後依每分鐘成長量外推，再乘上該難度的 hpMul / countMul
- */
-export function difficultyAt(t: number, out: DifficultyParams, modeId: DifficultyId = 'easy'): DifficultyParams {
+const rowTmp = createDifficulty();
+
+/** 難度表在曲線時間 effT 的原始值（表內線性插值，表尾之後依每分鐘成長量外推；不乘任何難度倍率） */
+function sampleTable(effT: number, out: DifficultyParams): DifficultyParams {
   const D = CONFIG.difficulty;
-  const mode = getDifficultyMode(modeId);
-  const effT = Math.max(0, t * mode.timeScale + mode.timeOffset);
   const table = D.table;
   const last = table[table.length - 1];
   if (effT >= last.t) {
     const m = (effT - last.t) / 60;
     const g = D.perMinute;
-    out.chunkMax = (last.chunkMax + g.chunkMax * m) * mode.countMul;
-    out.wave = (last.wave + g.wave * m) * mode.countMul;
-    out.hpMul = (last.hpMul + g.hpMul * m) * mode.hpMul;
+    out.chunkMax = last.chunkMax + g.chunkMax * m;
+    out.wave = last.wave + g.wave * m;
+    out.hpMul = last.hpMul + g.hpMul * m;
     out.runner = Math.min(D.runnerMax, last.runner + g.runner * m);
     out.tanks = Math.min(D.tanksMax, last.tanks + g.tanks * m);
     return out;
@@ -47,11 +43,31 @@ export function difficultyAt(t: number, out: DifficultyParams, modeId: Difficult
   const a = table[i];
   const b = table[i + 1];
   const k = (effT - a.t) / (b.t - a.t);
-  out.chunkMax = (a.chunkMax + (b.chunkMax - a.chunkMax) * k) * mode.countMul;
-  out.wave = (a.wave + (b.wave - a.wave) * k) * mode.countMul;
-  out.hpMul = (a.hpMul + (b.hpMul - a.hpMul) * k) * mode.hpMul;
+  out.chunkMax = a.chunkMax + (b.chunkMax - a.chunkMax) * k;
+  out.wave = a.wave + (b.wave - a.wave) * k;
+  out.hpMul = a.hpMul + (b.hpMul - a.hpMul) * k;
   out.runner = a.runner + (b.runner - a.runner) * k;
   out.tanks = a.tanks + (b.tanks - a.tanks) * k;
+  return out;
+}
+
+/**
+ * 依存活時間與難度模式查詢難度參數：
+ * - 數量（區塊刷怪上限、屍潮大小、坦克數）：三個難度統一照 CONFIG.difficulty.count（= 普通的曲線）
+ * - 殭屍數值（血量、跑者比例）：照該難度的 timeScale / timeOffset 計算曲線時間，再乘 hpMul、加 runnerAdd
+ */
+export function difficultyAt(t: number, out: DifficultyParams, modeId: DifficultyId = 'easy'): DifficultyParams {
+  const D = CONFIG.difficulty;
+  const mode = getDifficultyMode(modeId);
+  const C = D.count;
+  const cnt = sampleTable(Math.max(0, t * C.timeScale + C.timeOffset), rowTmp);
+  out.chunkMax = cnt.chunkMax * C.mul;
+  out.wave = cnt.wave * C.mul;
+  out.tanks = cnt.tanks;
+  const stat = sampleTable(Math.max(0, t * mode.timeScale + mode.timeOffset), rowTmp);
+  out.hpMul = stat.hpMul * mode.hpMul;
+  // 跑者出現之後才加 runnerAdd（開局一樣沒有跑者）
+  out.runner = stat.runner > 0 ? Math.min(D.runnerMax, stat.runner + mode.runnerAdd) : 0;
   return out;
 }
 
