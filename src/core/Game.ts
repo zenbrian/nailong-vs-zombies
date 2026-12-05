@@ -629,9 +629,9 @@ export class Game {
       if (mp) this.session?.send({ t: 'wave', e: 'spawn', bh: this.spawner.lastWaveHadBehemoth });
     }
     this.updateBgmIntensity(dt, this.spawner.waveIncoming);
-    // 發電機：Boss 預警與 Boss 戰期間不生成、也不能開始修
+    // 發電機：縮圈期間照常生成與修理，Boss 登場（縮到底）後才停
     const genLeft = this.spawner.genWavePending + en.countGenHorde();
-    this.generators.update(dt, this.time, live, this.boss.phase === 'idle', genLeft, this.genHooks);
+    this.generators.update(dt, this.time, live, this.boss.phase === 'idle' || this.boss.phase === 'warn', genLeft, this.genHooks);
     this.generators.tickFx(dt, p.x, p.z, this.genHooks);
     // 房主：每秒 10 次把 Boss／毒圈／發電機的畫面送給隊友
     if (mp) {
