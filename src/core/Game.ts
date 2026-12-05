@@ -4,7 +4,8 @@ import { Loop } from './Loop';
 import { PlayerSlot } from './PlayerSlot';
 import { ParticleSystem } from '../entities/ParticleSystem';
 import { ProjectileSystem } from '../entities/ProjectileSystem';
-import { BEHEMOTH, BH_WINDUP, BOSS, CHASE, EnemySystem, RUNNER, TANK, WANDER } from '../entities/EnemySystem';
+import { BEHEMOTH, BH_WINDUP, CHASE, EGG, EnemySystem, isBossKind, RUNNER, TANK, WANDER } from '../entities/EnemySystem';
+import { BOSS_TYPES, type BossBar } from '../entities/BossSystem';
 import { BoulderHazardSystem } from '../entities/BoulderHazardSystem';
 import { CANDY, ENERGY, HEAL, PickupSystem, type PickupType } from '../entities/PickupSystem';
 import { clonePlayerModel, loadPlayerModel, type PlayerModel } from '../entities/PlayerModel';
@@ -138,6 +139,11 @@ export class Game {
   /** 殭屍追擊尋路（繞過建築） */
   private readonly flow = new FlowField();
   private readonly spawner: Spawner;
+  /** 下方 Boss 血條（雙生屍兩條） */
+  private readonly bossBars: BossBar[] = [
+    { name: '', frac: 0, angry: false },
+    { name: '', frac: 0, angry: false },
+  ];
   /** Boss 與通關（目前只有單人模式） */
   private readonly boss: BossDirector;
   private readonly bossHud: BossHud;
@@ -316,11 +322,27 @@ export class Game {
         this.audio.waveSpawn();
         this.rig.addTrauma(0.55);
       },
-      enraged: () => {
-        this.bossHud.announce('Boss 狂暴了！', '', 2.4);
+      enraged: (name) => {
+        this.bossHud.announce(`${name} 狂暴了！`, '速度與攻擊提升', 2.4);
         this.audio.behemothRoar();
         this.rig.addTrauma(0.35);
       },
+      grief: (name) => {
+        this.bossHud.announce(`${name} 悲憤了！`, '回血、變快，還學會了對方的招式', 2.8);
+        this.audio.behemothRoar();
+        this.rig.addTrauma(0.4);
+      },
+      impact: (x, z, r, strength) => {
+        this.particles.boulderSmash(x, z, r);
+        this.rig.addTrauma(strength);
+        this.audio.boulderImpact();
+      },
+      roar: () => this.audio.behemothRoar(),
+      hatch: (x, z) => {
+        this.particles.death(x, z);
+        this.audio.zombieDeath(false);
+      },
+      stunned: () => this.bossHud.announce('撞牆暈眩！', '現在打牠傷害加重', 1.6, 'good'),
       defeated: (slot, cleared) => {
         if (cleared) {
           this.bossHud.announce('全部 Boss 擊倒！', '通關！', 2.4, 'good');
@@ -508,6 +530,8 @@ export class Game {
       else this.flow.update(dt, p.x, p.z, this.chunks);
     }
     en.attacker = this.mySlot;
+    // Boss 招式（決定 Boss 這一步想怎麼走、預警與招式傷害）
+    if (bossOn) this.boss.preStep(dt, p, en, this.chunks, useFlow ? this.flow : undefined, this.diff, this.bossHooks);
     en.update(dt, this.players, this.hash, this.chunks, useFlow ? this.flow : undefined);
     en.attacker = this.mySlot;
     this.boulders.update(dt, p, this.particles, {
@@ -551,7 +575,7 @@ export class Game {
         const kind = en.kind[i];
         const isTank = kind === TANK;
         const isBehemoth = kind === BEHEMOTH;
-        const isBoss = kind === BOSS;
+        const isBoss = isBossKind(kind);
         const isHeavy = isTank || isBehemoth || isBoss;
         // 擊殺與經驗算給最後打中的人（單人模式永遠是自己）
         const by = en.lastHitBy[i];
@@ -573,11 +597,14 @@ export class Game {
         }
         if (mp) this.killBatch.push(Math.round(en.x[i] * 10) / 10, Math.round(en.z[i] * 10) / 10, kind, by);
         this.particles.death(en.x[i], en.z[i]);
-        if (isBoss) {
+        if (kind === EGG) {
+          // 屍母的蛋：打破或孵化都只有碎掉的效果，不掉補給
+        } else if (isBoss) {
           this.particles.boulderSmash(en.x[i], en.z[i], 2.4);
-          this.boss.onBossKilled(this.bossHooks);
-          // 最後一隻打完就直接通關，奶糖直接入袋；其他的掉在地上＋保底升一級
-          if (this.boss.cleared) {
+          // 雙生屍要兩隻都倒才算打倒；最後一隻打完就直接通關，奶糖直接入袋；其他的掉在地上＋保底升一級
+          if (!this.boss.onBossUnitKilled(en.id[i], en, this.bossHooks)) {
+            // 只倒了一隻（另一隻悲憤）
+          } else if (this.boss.cleared) {
             this.local.candies += CONFIG.boss.rewardCandies;
           } else {
             this.pickups.spawnCandies(CONFIG.boss.rewardCandies, en.x[i], en.z[i], 1.4);
@@ -1414,8 +1441,6 @@ export class Game {
     this.boulders.damageMul = mode.damageMul;
     this.hud.setDifficulty(this.difficultyId);
     this.enemies.reset();
-    this.enemies.boss.speedMul = 1;
-    this.enemies.boss.damageMul = 1;
     this.boulders.reset();
     this.boss.reset();
     this.bossHud.reset();
@@ -2449,13 +2474,12 @@ export class Game {
     }
     this.hud.updateBossBars(this.bossBarBuf, bossBarN);
     // Boss：毒圈動畫、下方血條
-    this.boss.render(performance.now() / 1000);
-    let bossFrac = -1;
+    this.boss.render(a, performance.now() / 1000);
+    let bars = 0;
     if (this.mode === 'sp' && (this.state === 'playing' || this.state === 'paused' || this.state === 'levelup')) {
-      const bi = this.boss.bossIndex(this.enemies);
-      if (bi >= 0) bossFrac = this.enemies.hp[bi] / Math.max(1, this.enemies.maxHp[bi]);
+      bars = this.boss.bars(this.bossBars);
     }
-    this.bossHud.setBar(this.boss.name, bossFrac, this.boss.enraged);
+    this.bossHud.setBars(this.bossBars, bars);
     this.updateZoneGuide();
     this.debug.update(frameDt, this.renderer, () => {
       const c = this.chunks;
@@ -2470,7 +2494,7 @@ export class Game {
         `culled ${s.culled}  despawned ${s.despawned}  full-skip ${s.skippedFull}\n` +
         `bullets ${this.projectiles.count}  xp ${this.local.progression.xp.toFixed(1)}/${this.local.progression.xpToNext()} (×${p.stats.xpMul.toFixed(2)})\n` +
         `pickups heart ${this.pickups.countOf(HEAL)}  bolt ${this.pickups.countOf(ENERGY)}  candy ${this.pickups.countOf(CANDY)}  (run ${this.local.candies})\n` +
-        `boss ${this.boss.phase} ${this.boss.defeatedCount}/${CONFIG.boss.count}  next ${this.boss.secondsToBoss.toFixed(0)}s  (O 跳過 / U 砍血)\n` +
+        `boss ${this.boss.phase} ${this.boss.defeatedCount}/${CONFIG.boss.count} ${this.boss.name}  next ${this.boss.secondsToBoss.toFixed(0)}s  (O 跳過 / U 砍血 / J 換 Boss)\n` +
         `chunkMax ${this.diff.chunkMax.toFixed(1)}  wave ${Math.round(this.diff.wave)}  hp× ${this.diff.hpMul.toFixed(2)}  runner ${Math.round(this.diff.runner * 100)}%  tanks ${Math.floor(this.diff.tanks)}  behemoth ${en.countByKind(BEHEMOTH)}\n` +
         `chunk (${c.currentCx}, ${c.currentCz})  road ${c.currentRoadLabel}  seed ${c.seed.toString(16).padStart(8, '0')}  active ${c.activeCount}  pooled ${c.pooledCount}\n` +
         `gold ${fx.ownedGold.join(',') || '-'}  adrenaline ${fx.timers.adrenaline.toFixed(1)}s  berserk ${fx.timers.berserk.toFixed(1)}s  shot ${this.local.milkShot.stats.damage.toFixed(1)}dmg / ${this.local.milkShot.stats.interval.toFixed(3)}s${fx.force ? `  next: ${fx.force}` : ''}\n` +
@@ -2519,12 +2543,12 @@ export class Game {
       if (e.code === 'KeyH') this.debugSpawnBehemoth();
       // Boss：O = 跳過等待（平時 → 廣播 → 倒數 → 登場）；U = Boss 血量先砍到一半以下（測狂暴），再按一次剩 1 滴
       if (e.code === 'KeyO') this.boss.debugSkip();
-      if (e.code === 'KeyU') {
-        const bi = this.boss.bossIndex(this.enemies);
-        if (bi >= 0) {
-          const half = Math.floor(this.enemies.maxHp[bi] * 0.49);
-          this.enemies.hp[bi] = this.enemies.hp[bi] > half ? half : 1;
-        }
+      if (e.code === 'KeyU') this.boss.debugCut(this.enemies);
+      // J = 換下一隻 Boss 的種類（推土巨屍 → 屍母 → 雙生屍）
+      if (e.code === 'KeyJ' && this.boss.phase !== 'fight') {
+        const types = BOSS_TYPES;
+        const cur = types.indexOf(this.boss.typeAt(this.boss.defeatedCount));
+        this.boss.debugSetNext(types[(cur + 1) % types.length]);
       }
       if (e.code === 'KeyP') {
         // 在奶蛙前方放一顆愛心、一顆閃電、一撮奶糖

@@ -7,8 +7,7 @@ export class BossHud {
   private readonly countEl: HTMLElement;
   private readonly introEl: HTMLElement;
   private readonly barEl: HTMLElement;
-  private readonly barName: HTMLElement;
-  private readonly barFill: HTMLElement;
+  private readonly rows: { el: HTMLElement; name: HTMLElement; fill: HTMLElement; shown: boolean; label: string; frac: number; angry: boolean }[];
   private readonly zoneArrow: HTMLElement;
   private readonly zoneTip: HTMLElement;
   private readonly zoneDist: HTMLElement;
@@ -20,8 +19,6 @@ export class BossHud {
   private bannerTimer = 0;
   private introTimer = 0;
   private barShown = false;
-  private lastFrac = -1;
-  private lastEnraged = false;
 
   constructor(root: HTMLElement) {
     root.insertAdjacentHTML(
@@ -29,7 +26,7 @@ export class BossHud {
       `<div id="boss-banner"><div class="bb-title"></div><div class="bb-sub"></div></div>
       <div id="boss-countdown" class="px-title"></div>
       <div id="boss-intro"><div class="bi-kicker"></div><div class="bi-name"></div></div>
-      <div id="boss-bar"><div class="bbar-name"></div><div class="bbar-track"><div class="bbar-fill"></div></div></div>
+      <div id="boss-bar">${'<div class="bbar-row"><div class="bbar-name"></div><div class="bbar-track"><div class="bbar-fill"></div></div></div>'.repeat(2)}</div>
       <div id="zone-arrow"><div class="za-tip"></div><span class="za-dist"></span></div>
       <div id="zone-warning">⚠ 在毒圈外！快回到圈內</div>`,
     );
@@ -37,8 +34,15 @@ export class BossHud {
     this.countEl = root.querySelector<HTMLElement>('#boss-countdown')!;
     this.introEl = root.querySelector<HTMLElement>('#boss-intro')!;
     this.barEl = root.querySelector<HTMLElement>('#boss-bar')!;
-    this.barName = this.barEl.querySelector<HTMLElement>('.bbar-name')!;
-    this.barFill = this.barEl.querySelector<HTMLElement>('.bbar-fill')!;
+    this.rows = [...this.barEl.querySelectorAll<HTMLElement>('.bbar-row')].map((el) => ({
+      el,
+      name: el.querySelector<HTMLElement>('.bbar-name')!,
+      fill: el.querySelector<HTMLElement>('.bbar-fill')!,
+      shown: false,
+      label: '',
+      frac: -1,
+      angry: false,
+    }));
     this.zoneArrow = root.querySelector<HTMLElement>('#zone-arrow')!;
     this.zoneTip = this.zoneArrow.querySelector<HTMLElement>('.za-tip')!;
     this.zoneDist = this.zoneArrow.querySelector<HTMLElement>('.za-dist')!;
@@ -106,24 +110,36 @@ export class BossHud {
     this.introTimer = window.setTimeout(() => this.introEl.classList.remove('visible'), 2600);
   }
 
-  /** 下方血條；frac < 0 代表隱藏 */
-  setBar(name: string, frac: number, enraged: boolean): void {
-    const show = frac >= 0;
+  /** 下方血條（n = 0 隱藏；雙生屍上下疊兩條）；angry = 狂暴／悲憤，血條變紅 */
+  setBars(bars: readonly { name: string; frac: number; angry: boolean }[], n: number): void {
+    const show = n > 0;
     if (show !== this.barShown) {
       this.barShown = show;
       this.barEl.classList.toggle('visible', show);
-      if (show) this.barName.textContent = name;
     }
-    if (!show) return;
-    const f = Math.round(Math.max(0, Math.min(1, frac)) * 1000) / 1000;
-    if (f !== this.lastFrac) {
-      this.lastFrac = f;
-      this.barFill.style.transform = `scaleX(${f})`;
-    }
-    if (enraged !== this.lastEnraged) {
-      this.lastEnraged = enraged;
-      this.barEl.classList.toggle('enraged', enraged);
-      this.barName.textContent = enraged ? `${name}　狂暴` : name;
+    for (let k = 0; k < this.rows.length; k++) {
+      const row = this.rows[k];
+      const on = k < n;
+      if (on !== row.shown) {
+        row.shown = on;
+        row.el.style.display = on ? '' : 'none';
+      }
+      if (!on) continue;
+      const b = bars[k];
+      const label = b.angry ? `${b.name}　🔥` : b.name;
+      if (label !== row.label) {
+        row.label = label;
+        row.name.textContent = label;
+      }
+      const f = Math.round(Math.max(0, Math.min(1, b.frac)) * 1000) / 1000;
+      if (f !== row.frac) {
+        row.frac = f;
+        row.fill.style.transform = `scaleX(${f})`;
+      }
+      if (b.angry !== row.angry) {
+        row.angry = b.angry;
+        row.el.classList.toggle('enraged', b.angry);
+      }
     }
   }
 
@@ -136,9 +152,15 @@ export class BossHud {
     this.countEl.classList.remove('pop');
     this.countEl.textContent = '';
     this.barShown = false;
-    this.lastFrac = -1;
-    this.lastEnraged = false;
-    this.barEl.classList.remove('visible', 'enraged');
+    this.barEl.classList.remove('visible');
+    for (const r of this.rows) {
+      r.shown = false;
+      r.label = '';
+      r.frac = -1;
+      r.angry = false;
+      r.el.style.display = 'none';
+      r.el.classList.remove('enraged');
+    }
     this.setZoneGuide(false);
     this.setZoneWarning(false);
   }

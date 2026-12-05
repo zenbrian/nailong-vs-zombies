@@ -1,13 +1,15 @@
 import type * as THREE from 'three';
 import { CONFIG } from '../config';
 import { BossArena } from '../entities/BossArena';
-import { BOSS, CHASE, type EnemySystem } from '../entities/EnemySystem';
+import { type BossBar, type BossFx, BossSystem, BOSS_TYPES, type BossType } from '../entities/BossSystem';
+import { type EnemySystem, isBossKind } from '../entities/EnemySystem';
 import type { Player } from '../entities/Player';
 import type { ChunkManager } from '../world/ChunkManager';
+import type { FlowField } from '../world/FlowField';
 import type { DifficultyParams } from './Difficulty';
 
-/** Boss 流程的事件（Game 用來播音效、顯示 HUD） */
-export interface BossHooks {
+/** Boss 流程的事件（Game 用來播音效、顯示 HUD）；招式演出（BossFx）也一起由 Game 實作 */
+export interface BossHooks extends BossFx {
   /** 出場前 warnTime 秒：廣播＋毒圈出現 */
   announce(): void;
   /** 出場前 30 秒 */
@@ -16,8 +18,6 @@ export interface BossHooks {
   countdown(n: number): void;
   /** Boss 登場（slot = 第幾隻，從 0 開始） */
   spawned(name: string, slot: number): void;
-  /** 第 3 隻血量低於一半 */
-  enraged(): void;
   /** 打倒一隻（slot = 第幾隻；全部打完時 cleared = true） */
   defeated(slot: number, cleared: boolean): void;
 }
@@ -35,9 +35,10 @@ export class BossDirector {
   private clock = 0;
   /** 已經打倒幾隻 */
   defeatedCount = 0;
-  private bossId = -1;
-  enraged = false;
-  readonly name = CONFIG.boss.name;
+  /** 這一局的出場順序（三隻都會出現，順序隨機） */
+  private order: BossType[] = [...BOSS_TYPES];
+  /** 招式與 AI */
+  readonly sys: BossSystem;
   private lastCountdown = 0;
   private halfwayFired = false;
   private hurtTimer = 0;
@@ -62,14 +63,58 @@ export class BossDirector {
 
   constructor(scene: THREE.Scene) {
     this.visual = new BossArena(scene);
+    this.sys = new BossSystem(scene);
+    this.shuffle();
+  }
+
+  private shuffle(): void {
+    const o = [...BOSS_TYPES];
+    for (let k = o.length - 1; k > 0; k--) {
+      const j = Math.floor(Math.random() * (k + 1));
+      [o[k], o[j]] = [o[j], o[k]];
+    }
+    this.order = o;
+  }
+
+  /** 第 slot 隻是哪一種 */
+  typeAt(slot: number): BossType {
+    return this.order[slot % this.order.length];
+  }
+
+  /** 目前（或下一隻）Boss 的名字 */
+  get name(): string {
+    return BossSystem.displayName(this.typeAt(this.slot));
+  }
+
+  /** Boss 正在狂暴／悲憤 */
+  get enraged(): boolean {
+    return this.sys.angry;
+  }
+
+  /** 下方血條（雙生屍兩條） */
+  bars(out: BossBar[]): number {
+    return this.phase === 'fight' ? this.sys.bars(out) : 0;
+  }
+
+  /** 除錯（U 鍵）：Boss 血量先砍到一半以下，再按一次剩 1 滴 */
+  debugCut(en: EnemySystem): void {
+    if (this.phase === 'fight') this.sys.debugCut(en);
+  }
+
+  /** 除錯：指定下一隻是哪一種 */
+  debugSetNext(type: BossType): void {
+    const s = this.slot;
+    const k = this.order.indexOf(type);
+    if (k < 0 || k === s) return;
+    [this.order[s], this.order[k]] = [this.order[k], this.order[s]];
   }
 
   reset(): void {
     this.phase = 'idle';
     this.clock = 0;
     this.defeatedCount = 0;
-    this.bossId = -1;
-    this.enraged = false;
+    this.sys.reset();
+    this.shuffle();
     this.lastCountdown = 0;
     this.halfwayFired = false;
     this.hurtTimer = 0;
@@ -118,12 +163,19 @@ export class BossDirector {
     return Math.min(this.defeatedCount, CONFIG.boss.count - 1);
   }
 
-  /** 場上 Boss 的索引（沒有就 -1） */
-  bossIndex(en: EnemySystem): number {
-    if (this.bossId < 0) return -1;
-    for (let i = 0; i < en.count; i++) if (en.id[i] === this.bossId && en.kind[i] === BOSS) return i;
-    return -1;
+  /**
+   * 殭屍移動之前呼叫：Boss 招式（決定想走的速度、預警、招式傷害、蛋、酸液、光束）
+   */
+  preStep(dt: number, p: Player, en: EnemySystem, chunks: ChunkManager, flow: FlowField | undefined, diff: DifficultyParams, hooks: BossHooks): void {
+    if (this.phase !== 'fight') return;
+    this.arenaInfo.cx = this.cx;
+    this.arenaInfo.cz = this.cz;
+    this.arenaInfo.r = this.r;
+    this.arenaInfo.wall = this.wall;
+    this.sys.preStep(dt, p, en, this.arenaInfo, chunks, flow, diff.hpMul, hooks);
   }
+
+  private readonly arenaInfo = { cx: 0, cz: 0, r: 0, wall: false };
 
   /** 玩家移動前呼叫：這一步開始時在不在圈內（空氣牆只擋「已經在裡面」的人） */
   isInside(x: number, z: number, margin: number): boolean {
@@ -192,19 +244,11 @@ export class BossDirector {
     }
 
     if (this.phase === 'fight') {
-      const i = this.bossIndex(en);
-      if (i < 0) {
+      if (this.sys.alive === 0) {
         // 不是被打死卻不見了（理論上不會發生）：當作打倒，不給獎勵
-        this.onBossKilled(hooks);
+        this.finishBoss(hooks);
       } else {
-        this.keepBossInside(en, i);
-        // 第 3 隻：血量低於一半進入狂暴
-        if (!this.enraged && this.defeatedCount === B.count - 1 && en.hp[i] <= en.maxHp[i] * B.enrageAt) {
-          this.enraged = true;
-          en.boss.speedMul = B.enrageSpeedMul;
-          en.boss.damageMul *= B.enrageDamageMul;
-          hooks.enraged();
-        }
+        this.keepBossInside(en);
       }
     }
 
@@ -228,18 +272,27 @@ export class BossDirector {
     this.visual.setTarget(this.c1x, this.c1z, this.phase === 'warn' ? this.r1 : 0);
   }
 
-  /** 每幀（畫面）：毒圈光牆動畫 */
-  render(timeSec: number): void {
+  /** 每幀（畫面）：毒圈光牆動畫、Boss 預警圖形、蛋、光束 */
+  render(alpha: number, timeSec: number): void {
     this.visual.update(timeSec);
+    this.sys.render(alpha, timeSec);
   }
 
-  /** Game 在殭屍死亡處理時發現 Boss 死了就呼叫 */
-  onBossKilled(hooks: BossHooks): void {
-    if (this.phase !== 'fight') return;
+  /**
+   * Game 在殭屍死亡處理時發現 Boss 本體死了就呼叫（還沒從陣列移除）。
+   * 回傳 true = 這隻 Boss 全部倒下（雙生屍要兩隻都倒）。
+   */
+  onBossUnitKilled(id: number, en: EnemySystem, hooks: BossHooks): boolean {
+    if (this.phase !== 'fight') return false;
+    if (this.sys.unitKilled(id, en) > 0) return false;
+    this.finishBoss(hooks);
+    return true;
+  }
+
+  private finishBoss(hooks: BossHooks): void {
     const slot = this.defeatedCount;
     this.defeatedCount++;
-    this.bossId = -1;
-    this.enraged = false;
+    this.sys.clear();
     this.wall = false;
     this.r = 0;
     this.outside = false;
@@ -327,59 +380,70 @@ export class BossDirector {
 
   private spawnBoss(local: Player, en: EnemySystem, chunks: ChunkManager, diff: DifficultyParams, hooks: BossHooks): void {
     const B = CONFIG.boss;
+    const type = this.typeAt(this.slot);
     this.arenaT = B.warnTime;
     this.updateArena();
     this.wall = true;
+    // 場上殭屍滿了：把最遠的幾隻一般殭屍收掉（標成死亡、不算擊殺），下一步再生
+    const need = BossSystem.slotsNeeded(type);
+    if (en.count + need > en.max) {
+      let freed = 0;
+      for (let k = 0; k < need; k++) {
+        let far = -1;
+        let farD = -1;
+        for (let i = 0; i < en.count; i++) {
+          if (en.horde[i] || en.hp[i] <= 0 || isBossKind(en.kind[i])) continue;
+          const d = (en.x[i] - this.cx) ** 2 + (en.z[i] - this.cz) ** 2;
+          if (d > farD) {
+            farD = d;
+            far = i;
+          }
+        }
+        if (far < 0) break;
+        en.hp[far] = 0;
+        en.lastHitBy[far] = 255;
+        freed++;
+      }
+      return;
+    }
     // 在圈內、玩家的對面出現
     let base = Math.atan2(this.cx - local.x, this.cz - local.z);
     if (Math.hypot(this.cx - local.x, this.cz - local.z) < 1) base = Math.random() * Math.PI * 2;
     const dist = this.r * B.arena.bossSpawnFrac;
-    const rad = CONFIG.enemy.radius * CONFIG.enemy.kinds[BOSS].scale;
+    const rad = CONFIG.enemy.radius * 2.9 + (type === 'twins' ? B.twins.spawnGap / 2 : 0);
     let x = this.cx + Math.sin(base) * dist;
     let z = this.cz + Math.cos(base) * dist;
     for (let k = 0; k < 16; k++) {
       const a = base + (k % 2 === 0 ? 1 : -1) * Math.ceil(k / 2) * 0.4;
       const tx = this.cx + Math.sin(a) * dist;
       const tz = this.cz + Math.cos(a) * dist;
-      if (!chunks.isBlocked(tx, tz, rad + 0.2)) {
+      if (!chunks.isBlocked(tx, tz, rad * 0.6)) {
         x = tx;
         z = tz;
         break;
       }
     }
-    // 場上殭屍滿了就清掉最遠的一隻一般殭屍騰位置
-    if (en.count >= en.max) {
-      let far = -1;
-      let farD = -1;
-      for (let i = 0; i < en.count; i++) {
-        if (en.horde[i]) continue;
-        const d = (en.x[i] - x) ** 2 + (en.z[i] - z) ** 2;
-        if (d > farD) {
-          farD = d;
-          far = i;
-        }
-      }
-      if (far >= 0) en.remove(far);
-    }
+    // 雙生屍沿著「垂直於玩家方向」並排
+    const px = Math.cos(base);
+    const pz = -Math.sin(base);
     const slot = this.slot;
-    en.boss.speedMul = 1;
-    en.boss.damageMul = B.slotDamageMul[slot] ?? 1;
-    if (!en.spawn(x, z, CHASE, diff.hpMul * (B.slotHpMul[slot] ?? 1), BOSS, true)) return; // 下一步再試
-    this.bossId = en.id[en.count - 1];
-    this.enraged = false;
+    if (!this.sys.spawn(type, slot, x, z, px, pz, en, diff.hpMul)) return; // 下一步再試
     this.phase = 'fight';
-    hooks.spawned(this.name, slot);
+    hooks.spawned(BossSystem.displayName(type), slot);
   }
 
-  private keepBossInside(en: EnemySystem, i: number): void {
-    const lim = this.r - en.rad[i];
-    const dx = en.x[i] - this.cx;
-    const dz = en.z[i] - this.cz;
-    const d2 = dx * dx + dz * dz;
-    if (d2 <= lim * lim || d2 < 1e-6) return;
-    const k = lim / Math.sqrt(d2);
-    en.x[i] = this.cx + dx * k;
-    en.z[i] = this.cz + dz * k;
+  private keepBossInside(en: EnemySystem): void {
+    for (let i = 0; i < en.count; i++) {
+      if (!isBossKind(en.kind[i])) continue;
+      const lim = this.r - en.rad[i];
+      const dx = en.x[i] - this.cx;
+      const dz = en.z[i] - this.cz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 <= lim * lim || d2 < 1e-6) continue;
+      const k = lim / Math.sqrt(d2);
+      en.x[i] = this.cx + dx * k;
+      en.z[i] = this.cz + dz * k;
+    }
   }
 }
 

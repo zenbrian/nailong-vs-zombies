@@ -234,7 +234,7 @@ async function loadLod(
   });
   oldMat.dispose();
 
-  bodyMaterial.customProgramCacheKey = () => 'zombie-instanced-toon-v5';
+  bodyMaterial.customProgramCacheKey = () => 'zombie-instanced-toon-v6';
   bodyMaterial.onBeforeCompile = (shader) => {
     shader.uniforms.uBoneTex = { value: boneTex };
     shader.vertexShader = shader.vertexShader
@@ -254,15 +254,22 @@ async function loadLod(
         '#include <opaque_fragment>',
         // vZombieFlash = 種類 × 2 + 閃白：快速型偏紅、坦克偏暗沉，再疊上受擊閃白
         // ＋ 變慢 × 8（冰奶、奶漬）：偏冰藍
-        // （變慢改成 × 16：種類 4 以上的 Boss 才不會跟變慢位元撞在一起；Boss 偏紫）
-        `float zSlow = step( 15.5, vZombieFlash );\n` +
-          `  float zV = vZombieFlash - zSlow * 16.0;\n` +
+        // （變慢改成 × 16：種類 4 以上的 Boss 才不會跟變慢位元撞在一起）
+        // ＋ 發紅光 × 32（Boss 狂暴／悲憤）；Boss 染色：推土巨屍鏽橘、屍母毒綠、鐵棺鋼藍、瘋狗血紅
+        `float zGlow = step( 31.5, vZombieFlash );\n` +
+          `  float zV0 = vZombieFlash - zGlow * 32.0;\n` +
+          `  float zSlow = step( 15.5, zV0 );\n` +
+          `  float zV = zV0 - zSlow * 16.0;\n` +
           `  float zKind = floor( zV * 0.5 + 0.01 );\n` +
           `  float zFlash = clamp( zV - zKind * 2.0, 0.0, 1.0 );\n` +
           `  if ( zKind > 0.5 && zKind < 1.5 ) outgoingLight *= vec3( 1.45, 0.72, 0.62 );\n` +
-          `  else if ( zKind > 3.5 ) outgoingLight *= vec3( 1.2, 0.62, 1.45 );\n` +
+          `  else if ( zKind > 6.5 ) outgoingLight *= vec3( 1.6, 0.5, 0.45 );\n` +
+          `  else if ( zKind > 5.5 ) outgoingLight *= vec3( 0.72, 0.85, 1.3 );\n` +
+          `  else if ( zKind > 4.5 ) outgoingLight *= vec3( 0.95, 1.4, 0.62 );\n` +
+          `  else if ( zKind > 3.5 ) outgoingLight *= vec3( 1.5, 0.95, 0.5 );\n` +
           `  else if ( zKind > 1.5 ) outgoingLight *= vec3( 0.62, 0.7, 0.66 );\n` +
           `  outgoingLight = mix( outgoingLight, outgoingLight * vec3( 0.55, 0.85, 1.35 ) + vec3( 0.04, 0.1, 0.2 ), zSlow * 0.8 );\n` +
+          `  outgoingLight = mix( outgoingLight, outgoingLight * vec3( 1.5, 0.45, 0.35 ) + vec3( 0.28, 0.02, 0.0 ), zGlow * 0.75 );\n` +
           `  outgoingLight = mix( outgoingLight, vec3( 1.0 ), zFlash );\n  #include <opaque_fragment>`,
       );
   };

@@ -2860,10 +2860,13 @@ body::after {
   transform-origin: left center;
   transition: transform 0.12s linear;
 }
-#boss-bar.enraged .bbar-name {
+#boss-bar .bbar-row + .bbar-row {
+  margin-top: 8px;
+}
+#boss-bar .bbar-row.enraged .bbar-name {
   color: #ff8a8f;
 }
-#boss-bar.enraged .bbar-fill {
+#boss-bar .bbar-row.enraged .bbar-fill {
   background: linear-gradient(180deg, #ff4a2a, #a8160f);
   animation: boss-bar-rage 0.6s steps(2, start) infinite;
 }
