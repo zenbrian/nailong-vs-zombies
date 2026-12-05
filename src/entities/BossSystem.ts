@@ -3,7 +3,9 @@ import { CONFIG } from '../config';
 import type { ChunkManager } from '../world/ChunkManager';
 import type { FlowField } from '../world/FlowField';
 import { ACID_GREEN, BossTelegraph, type Decal, type DecalShape, STUN_YELLOW } from './BossTelegraph';
+import { BOSS_CLIP } from './ZombieModels';
 import {
+  type BossAnim,
   BOSS_DOG,
   BOSS_DOZER,
   BOSS_IRON,
@@ -95,6 +97,10 @@ interface Unit {
   /** 鎖定的玩家（多人：每隔一段時間輪替；雙生屍兩隻盡量鎖不同人） */
   target: Player | null;
   retarget: number;
+  /** 畫面動作：目前播的是哪個狀態／招式、這段總長幾秒（進入狀態時記下） */
+  animState: number;
+  animMove: Move;
+  animDur: number;
 }
 
 const SHAPES: readonly DecalShape[] = ['circle', 'lane', 'cone', 'ring'];
@@ -218,6 +224,48 @@ export class BossSystem implements BossControl {
     return this.unitAt(i)?.dmgMul ?? 1;
   }
 
+  anim(i: number, out: BossAnim): boolean {
+    const u = this.unitAt(i);
+    if (!u || u.dead) return false;
+    // A／B 招：推土巨屍＝踏地／衝撞、屍母＝酸液／產卵、鐵棺＝重砸／跳躍、瘋狗＝跳躍（含衝刺）／重砸
+    const isB =
+      u.kind === BOSS_DOZER ? u.move === 'charge'
+      : u.kind === BOSS_MOTHER ? u.move === 'lay'
+      : u.kind === BOSS_IRON ? u.move === 'leap'
+      : u.move === 'smash';
+    const prog = 1 - u.timer / Math.max(0.05, u.animState === u.state ? u.animDur : u.timer);
+    out.lift = 0;
+    switch (u.state) {
+      case WINDUP:
+        out.clip = isB ? BOSS_CLIP.windB : BOSS_CLIP.windA;
+        out.u = 1 - u.timer / Math.max(0.05, u.dur);
+        return true;
+      case ACT:
+        if (u.move === 'leap') {
+          const k = Math.max(0, Math.min(1, 1 - u.timer / Math.max(0.05, u.dur)));
+          out.clip = BOSS_CLIP.air;
+          out.u = k;
+          out.lift = Math.sin(Math.PI * k) * CONFIG.boss.models.leapHeight;
+          return true;
+        }
+        // 衝撞／衝刺：用跑步
+        out.clip = BOSS_CLIP.run;
+        out.u = -1;
+        return true;
+      case RECOVER:
+        out.clip = isB ? BOSS_CLIP.strikeB : BOSS_CLIP.strikeA;
+        out.u = prog;
+        return true;
+      case STUN:
+        out.clip = BOSS_CLIP.stun;
+        out.u = -1;
+        return true;
+      default:
+        out.clip = -1;
+        return false;
+    }
+  }
+
   // ── 生命週期 ──
 
   /** 還活著的 Boss 本體數 */
@@ -294,6 +342,9 @@ export class BossSystem implements BossControl {
         z: sz,
         target: null,
         retarget: 0,
+        animState: MOVE,
+        animMove: null,
+        animDur: 1,
       };
       if (kind === BOSS_DOZER) {
         u.cdA = B.dozer.chargeFirst;
@@ -474,6 +525,11 @@ export class BossSystem implements BossControl {
       if (u.kind === BOSS_DOZER) this.stepDozer(u, i, dt, p, en, arena, flow, fx);
       else if (u.kind === BOSS_MOTHER) this.stepMother(u, i, dt, p, en, arena, chunks, flow, hpMul);
       else this.stepTwin(u, i, dt, p, en, flow, fx);
+      if (u.state !== u.animState || u.move !== u.animMove) {
+        u.animState = u.state;
+        u.animMove = u.move;
+        u.animDur = Math.max(0.05, u.timer);
+      }
       en.glow[i] = u.enraged || u.grief ? 1 : 0;
     }
 

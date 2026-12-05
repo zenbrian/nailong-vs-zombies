@@ -28,7 +28,28 @@ export interface ZombieVariantAsset {
 export interface ZombieModelSet {
   variants: ZombieVariantAsset[];
   behemoth: ZombieLodAsset | null;
+  /** 四隻 Boss 專屬模型（依 kind - BOSS_DOZER 索引：推土巨屍、屍母、鐵棺、瘋狗）；載入失敗的是 null，退回放大的普通殭屍 */
+  bosses: (ZombieLodAsset | null)[];
 }
+
+/**
+ * Boss 動作段（每段 ZOMBIE_CLIP_FRAMES 格）：
+ * 走路／跑步／暈眩為循環；蓄力、出招、空中為單次進度（0..1）。
+ * A／B 招對應：推土巨屍＝踏地／衝撞、屍母＝酸液／產卵、鐵棺＝重砸／跳躍、瘋狗＝跳躍／重砸
+ */
+export const BOSS_CLIP = {
+  walk: 0,
+  run: 1,
+  windA: 2,
+  strikeA: 3,
+  windB: 4,
+  strikeB: 5,
+  stun: 6,
+  air: 7,
+} as const;
+const BOSS_CLIP_COUNT = 8;
+/** 循環播放的段（相位用 f/N，單次的用 f/(N-1) 讓末幀停在終點） */
+const BOSS_LOOP_CLIPS = new Set<number>([BOSS_CLIP.walk, BOSS_CLIP.run, BOSS_CLIP.stun]);
 
 /**
  * 把殭屍骨架擺成指定動作與相位（0..2π），用來把真實 13 根骨架動畫烘焙進 GPU 矩陣貼圖。
@@ -583,6 +604,450 @@ async function loadBehemothModel(enableOutline: boolean): Promise<ZombieLodAsset
   return { geometry, bodyMaterial, outlineMaterial, animAttr };
 }
 
+// ═════════ Boss 專屬模型與動作 ═════════
+
+/** 單一姿勢（模型原始單位；squat = 屁股下沉量，模型身高約 2） */
+interface BossPose {
+  armX: number;
+  armZ: number;
+  elbow: number;
+  /** 右手（不填 = 跟左手一樣） */
+  armXR?: number;
+  elbowR?: number;
+  spine: number;
+  head: number;
+  squat: number;
+  thighL: number;
+  thighR: number;
+  shinL: number;
+  shinR: number;
+  /** 抖動（蓄力時用力的顫抖） */
+  shake: number;
+}
+
+type PoseKey = [number, Partial<BossPose>];
+
+interface BossStyle {
+  neutral: BossPose;
+  walk: GaitParams;
+  run: GaitParams;
+  windA: PoseKey[];
+  strikeA: PoseKey[];
+  windB: PoseKey[];
+  strikeB: PoseKey[];
+  air: PoseKey[];
+}
+
+interface GaitParams {
+  leg: number;
+  knee: number;
+  armX: number;
+  swing: number;
+  out: number;
+  elbow: number;
+  lean: number;
+  twist: number;
+  sway: number;
+  bob: number;
+  head: number;
+}
+
+const POSE0: BossPose = {
+  armX: -0.15,
+  armZ: 0.12,
+  elbow: -0.3,
+  spine: 0.12,
+  head: -0.06,
+  squat: 0,
+  thighL: 0,
+  thighR: 0,
+  shinL: 0,
+  shinR: 0,
+  shake: 0,
+};
+
+const pose = (o: Partial<BossPose>): BossPose => ({ ...POSE0, ...o });
+
+/** 四隻 Boss 的動作設計（索引同 ZombieModelSet.bosses） */
+const BOSS_STYLES: BossStyle[] = (() => {
+  // 推土巨屍：踏地（A）＝抬右腳張臂 → 重踏；衝撞（B）＝壓低身子像蠻牛刨地 → 低頭猛衝
+  const dozerN = pose({});
+  const dozer: BossStyle = {
+    neutral: dozerN,
+    walk: { leg: 0.44, knee: 0.55, armX: -0.15, swing: 0.3, out: 0.12, elbow: -0.3, lean: 0.14, twist: 0.07, sway: 0.07, bob: 0.03, head: -0.06 },
+    run: { leg: 0.78, knee: 1.0, armX: 0.35, swing: 0.25, out: 0.22, elbow: -0.95, lean: 0.55, twist: 0.1, sway: 0.05, bob: 0.06, head: -0.42 },
+    windA: [
+      [0, {}],
+      [0.55, { thighR: -0.95, shinR: 0.95, armZ: 0.8, armX: -0.45, elbow: -0.5, spine: -0.1, head: -0.22 }],
+      [1, { thighR: -1.15, shinR: 1.0, armZ: 0.9, armX: -0.55, elbow: -0.55, spine: -0.14, head: -0.26, shake: 1 }],
+    ],
+    strikeA: [
+      [0, { thighR: -0.25, shinR: 0.25, squat: 0.075, spine: 0.48, armX: -0.25, armZ: 0.25, elbow: -0.2, head: 0.12 }],
+      [0.25, { thighR: -0.2, shinR: 0.2, squat: 0.07, spine: 0.45, armX: -0.2, armZ: 0.22, elbow: -0.2, head: 0.1 }],
+      [1, {}],
+    ],
+    windB: [
+      [0, {}],
+      [0.4, { squat: 0.06, spine: 0.55, head: -0.5, armX: 0.35, armZ: 0.25, elbow: -1.0, thighL: -0.3, shinL: 0.2 }],
+      [1, { squat: 0.07, spine: 0.6, head: -0.55, armX: 0.4, armZ: 0.28, elbow: -1.05, thighL: -0.35, shinL: 0.25, shake: 1 }],
+    ],
+    strikeB: [
+      [0, { spine: 0.5, squat: 0.05, armX: 0.2, armZ: 0.2, elbow: -0.8, head: -0.3 }],
+      [1, {}],
+    ],
+    air: [[0, {}], [1, {}]],
+  };
+
+  // 屍母：酸液（A）＝仰頭後拉 → 往前一吐；產卵（B）＝蹲低抱肚子用力
+  const motherN = pose({ armX: -0.25, armZ: 0.38, elbow: -0.35, spine: 0.04 });
+  const mother: BossStyle = {
+    neutral: motherN,
+    walk: { leg: 0.24, knee: 0.3, armX: -0.25, swing: 0.1, out: 0.38, elbow: -0.35, lean: 0.04, twist: 0.05, sway: 0.15, bob: 0.02, head: -0.02 },
+    run: { leg: 0.34, knee: 0.42, armX: -0.3, swing: 0.16, out: 0.42, elbow: -0.4, lean: 0.12, twist: 0.07, sway: 0.18, bob: 0.03, head: -0.08 },
+    windA: [
+      [0, {}],
+      [0.7, { spine: -0.35, head: -0.55, armZ: 0.75, armX: -0.5, elbow: -0.5, shake: 0.6 }],
+      [0.86, { spine: 0.45, head: 0.35, armZ: 0.5, armX: -0.95, elbow: -0.25 }],
+      [1, { spine: 0.42, head: 0.32, armZ: 0.48, armX: -0.9, elbow: -0.25 }],
+    ],
+    strikeA: [
+      [0, { spine: 0.42, head: 0.32, armZ: 0.48, armX: -0.9, elbow: -0.25 }],
+      [1, {}],
+    ],
+    windB: [
+      [0, {}],
+      [0.35, { squat: 0.09, spine: 0.4, head: 0.18, armX: -0.65, armZ: 0.12, elbow: -1.25 }],
+      [1, { squat: 0.1, spine: 0.45, head: 0.22, armX: -0.7, armZ: 0.12, elbow: -1.3, shake: 1.4 }],
+    ],
+    strikeB: [
+      [0, { squat: 0.1, spine: 0.45, head: 0.22, armX: -0.7, armZ: 0.12, elbow: -1.3 }],
+      [1, {}],
+    ],
+    air: [[0, {}], [1, {}]],
+  };
+
+  // 鐵棺：重砸（A）＝雙拳高舉過頭 → 往前砸地；跳躍（B）＝深蹲蓄力 → 空中舉拳 → 落地緩衝
+  const ironN = pose({ armX: -0.1, armZ: 0.1, elbow: -0.25, spine: 0.1 });
+  const iron: BossStyle = {
+    neutral: ironN,
+    walk: { leg: 0.36, knee: 0.45, armX: -0.1, swing: 0.18, out: 0.1, elbow: -0.25, lean: 0.1, twist: 0.06, sway: 0.07, bob: 0.035, head: -0.05 },
+    run: { leg: 0.6, knee: 0.8, armX: -0.2, swing: 0.35, out: 0.12, elbow: -0.45, lean: 0.3, twist: 0.08, sway: 0.06, bob: 0.05, head: -0.22 },
+    windA: [
+      [0, {}],
+      [0.6, { armX: -2.65, armZ: 0.12, elbow: -0.45, spine: -0.25, head: -0.25 }],
+      [1, { armX: -2.8, armZ: 0.1, elbow: -0.5, spine: -0.3, head: -0.28, shake: 1 }],
+    ],
+    strikeA: [
+      [0, { armX: -0.55, armZ: 0.05, elbow: -0.1, spine: 0.55, squat: 0.07, head: 0.2 }],
+      [0.25, { armX: -0.5, armZ: 0.05, elbow: -0.12, spine: 0.52, squat: 0.065, head: 0.18 }],
+      [1, {}],
+    ],
+    windB: [
+      [0, {}],
+      [0.6, { squat: 0.1, spine: 0.45, armX: 0.6, armZ: 0.2, elbow: -0.4, head: -0.4 }],
+      [1, { squat: 0.11, spine: 0.5, armX: 0.65, armZ: 0.22, elbow: -0.45, head: -0.42, shake: 0.8 }],
+    ],
+    strikeB: [
+      [0, { squat: 0.11, spine: 0.4, armX: -0.35, armZ: 0.5, elbow: -0.3, head: 0.05 }],
+      [1, {}],
+    ],
+    air: [
+      [0, { thighL: -0.6, thighR: -0.6, shinL: 0.9, shinR: 0.9, armX: -2.2, elbow: -0.4, spine: -0.1 }],
+      [0.5, { thighL: -0.7, thighR: -0.7, shinL: 1.1, shinR: 1.1, armX: -2.6, elbow: -0.5, spine: -0.2 }],
+      [1, { thighL: -0.2, thighR: -0.2, shinL: 0.3, shinR: 0.3, armX: -1.1, elbow: -0.2, spine: 0.3 }],
+    ],
+  };
+
+  // 瘋狗：駝背前傾的爪子姿勢；跳躍（A）＝伏低 → 撲出 → 落地；重砸（B，悲憤後學會）＝單手高舉爪擊
+  const dogN = pose({ armX: -0.8, armZ: 0.05, elbow: -0.35, spine: 0.25, head: -0.15 });
+  const dog: BossStyle = {
+    neutral: dogN,
+    walk: { leg: 0.6, knee: 0.8, armX: -0.9, swing: 0.2, out: -0.05, elbow: -0.3, lean: 0.26, twist: 0.14, sway: 0.08, bob: 0.06, head: -0.15 },
+    run: { leg: 0.88, knee: 1.15, armX: -0.45, swing: 0.6, out: 0.1, elbow: -0.95, lean: 0.5, twist: 0.18, sway: 0.06, bob: 0.09, head: -0.42 },
+    windA: [
+      [0, {}],
+      [0.5, { squat: 0.1, spine: 0.62, head: -0.6, armX: 0.5, armZ: 0.2, elbow: -0.6 }],
+      [1, { squat: 0.11, spine: 0.66, head: -0.62, armX: 0.55, armZ: 0.22, elbow: -0.65, shake: 1 }],
+    ],
+    strikeA: [
+      [0, { squat: 0.08, spine: 0.5, armX: -1.25, armZ: 0.2, elbow: -0.2, head: -0.35 }],
+      [1, {}],
+    ],
+    windB: [
+      [0, {}],
+      [0.6, { armXR: -2.6, elbowR: -0.5, armX: -0.6, spine: -0.15, head: -0.25 }],
+      [1, { armXR: -2.75, elbowR: -0.55, armX: -0.55, spine: -0.2, head: -0.28, shake: 1 }],
+    ],
+    strikeB: [
+      [0, { armXR: -0.35, elbowR: -0.1, armX: -0.7, spine: 0.55, squat: 0.05, head: 0.1 }],
+      [1, {}],
+    ],
+    air: [
+      [0, { armX: -1.7, armZ: 0.4, elbow: -0.3, thighL: -0.5, thighR: -0.2, shinL: 1.0, shinR: 1.1, spine: 0.3, head: -0.4 }],
+      [1, { armX: -1.5, armZ: 0.45, elbow: -0.5, thighL: -0.45, thighR: -0.35, shinL: 0.7, shinR: 0.6, spine: 0.4, head: -0.35 }],
+    ],
+  };
+  return [dozer, mother, iron, dog];
+})();
+
+const smooth01 = (x: number): number => {
+  const k = Math.max(0, Math.min(1, x));
+  return k * k * (3 - 2 * k);
+};
+
+function samplePose(neutral: BossPose, keys: PoseKey[], u: number): BossPose {
+  const full = (k: Partial<BossPose>): BossPose => ({ ...neutral, shake: 0, ...k });
+  if (u <= keys[0][0]) return full(keys[0][1]);
+  for (let k = 1; k < keys.length; k++) {
+    if (u <= keys[k][0]) {
+      const a = full(keys[k - 1][1]);
+      const b = full(keys[k][1]);
+      const t = smooth01((u - keys[k - 1][0]) / Math.max(1e-6, keys[k][0] - keys[k - 1][0]));
+      const out = { ...a };
+      for (const key of Object.keys(out) as (keyof BossPose)[]) {
+        const va = a[key] ?? (key === 'armXR' ? a.armX : key === 'elbowR' ? a.elbow : 0);
+        const vb = b[key] ?? (key === 'armXR' ? b.armX : key === 'elbowR' ? b.elbow : 0);
+        out[key] = va + (vb - va) * t;
+      }
+      // 只有其中一邊有 armXR／elbowR 時也要補進來
+      for (const key of ['armXR', 'elbowR'] as const) {
+        if (out[key] === undefined && b[key] !== undefined) {
+          const va = key === 'armXR' ? a.armX : a.elbow;
+          out[key] = va + (b[key]! - va) * t;
+        }
+      }
+      return out;
+    }
+  }
+  return full(keys[keys.length - 1][1]);
+}
+
+function poseBossBones(bones: Map<string, THREE.Bone>, hipsBaseY: number, style: BossStyle, clip: number, u: number): void {
+  const rot = (name: string, x: number, y = 0, z = 0): void => {
+    bones.get(name)?.rotation.set(x, y, z);
+  };
+  for (const b of bones.values()) b.rotation.set(0, 0, 0);
+  const hips = bones.get('hips');
+
+  if (clip === BOSS_CLIP.walk || clip === BOSS_CLIP.run) {
+    const g = clip === BOSS_CLIP.run ? style.run : style.walk;
+    const ph = u * Math.PI * 2;
+    const sn = Math.sin(ph);
+    const cs = Math.cos(ph);
+    rot('thigh_L', -sn * g.leg);
+    rot('thigh_R', sn * g.leg);
+    rot('shin_L', Math.max(0, sn) * g.knee);
+    rot('shin_R', Math.max(0, -sn) * g.knee);
+    rot('foot_L', -Math.max(0, sn) * g.knee * 0.4);
+    rot('foot_R', -Math.max(0, -sn) * g.knee * 0.4);
+    rot('upperArm_L', g.armX + sn * g.swing, 0, g.out);
+    rot('upperArm_R', g.armX - sn * g.swing, 0, -g.out);
+    rot('lowerArm_L', g.elbow - Math.max(0, -sn) * 0.15);
+    rot('lowerArm_R', g.elbow - Math.max(0, sn) * 0.15);
+    rot('hips', 0, sn * g.twist, cs * g.sway);
+    rot('spine', g.lean + Math.abs(cs) * 0.04, -sn * g.twist * 1.4, -cs * g.sway * 0.6);
+    rot('head', g.head + cs * 0.04, sn * g.twist * 0.8, -cs * g.sway * 0.3);
+    if (hips) hips.position.y = hipsBaseY + Math.abs(cs) * g.bob;
+    return;
+  }
+
+  let p: BossPose;
+  let twist = 0;
+  let roll = 0;
+  if (clip === BOSS_CLIP.stun) {
+    // 暈眩：頭昏腦脹地搖晃、雙手垂下
+    const ph = u * Math.PI * 2;
+    p = { ...style.neutral, armX: 0.05, armZ: 0.08, elbow: -0.12, spine: 0.32 + Math.sin(ph * 2) * 0.06, head: 0.32, squat: 0.04 };
+    twist = Math.sin(ph) * 0.14;
+    roll = Math.cos(ph) * 0.1;
+  } else {
+    const keys =
+      clip === BOSS_CLIP.windA ? style.windA
+      : clip === BOSS_CLIP.strikeA ? style.strikeA
+      : clip === BOSS_CLIP.windB ? style.windB
+      : clip === BOSS_CLIP.strikeB ? style.strikeB
+      : style.air;
+    p = samplePose(style.neutral, keys, u);
+  }
+  const sh = Math.sin(u * 97) * 0.035 * p.shake;
+  const sq = p.squat;
+  rot('upperArm_L', p.armX + sh, 0, p.armZ);
+  rot('upperArm_R', (p.armXR ?? p.armX) - sh, 0, -p.armZ);
+  rot('lowerArm_L', p.elbow);
+  rot('lowerArm_R', p.elbowR ?? p.elbow);
+  rot('hips', 0, twist, roll);
+  rot('spine', p.spine + sh * 0.5, -twist * 1.2, -roll * 0.8);
+  rot('head', p.head, twist * 0.6, roll * 1.6);
+  rot('thigh_L', p.thighL - sq * 5.5);
+  rot('thigh_R', p.thighR - sq * 5.5);
+  rot('shin_L', p.shinL + sq * 9.5);
+  rot('shin_R', p.shinR + sq * 9.5);
+  rot('foot_L', -sq * 4 - Math.max(0, p.shinL - 0.3) * 0.2);
+  rot('foot_R', -sq * 4 - Math.max(0, p.shinR - 0.3) * 0.2);
+  if (hips) hips.position.y = hipsBaseY - sq;
+}
+
+/** 烘焙 Boss 的 8 段 GPU 骨架矩陣貼圖 */
+function bakeBossBoneTexture(
+  scene: THREE.Object3D,
+  mesh: THREE.SkinnedMesh,
+  bones: Map<string, THREE.Bone>,
+  scale: number,
+  yMin: number,
+  style: BossStyle,
+): THREE.DataTexture {
+  const skeleton = mesh.skeleton;
+  const numBones = skeleton.bones.length;
+  const totalFrames = ZOMBIE_CLIP_FRAMES * BOSS_CLIP_COUNT;
+  const width = numBones * 3;
+  const data = new Uint16Array(width * totalFrames * 4);
+  const toHalf = THREE.DataUtils.toHalfFloat;
+  const normMat = new THREE.Matrix4().compose(
+    new THREE.Vector3(0, -yMin * scale, 0),
+    new THREE.Quaternion(),
+    new THREE.Vector3(scale, scale, scale),
+  );
+  const m = new THREE.Matrix4();
+  const hips = bones.get('hips');
+  const hipsBaseY = hips ? hips.position.y : 0;
+
+  for (let clip = 0; clip < BOSS_CLIP_COUNT; clip++) {
+    const loop = BOSS_LOOP_CLIPS.has(clip);
+    for (let f = 0; f < ZOMBIE_CLIP_FRAMES; f++) {
+      const u = loop ? f / ZOMBIE_CLIP_FRAMES : f / (ZOMBIE_CLIP_FRAMES - 1);
+      poseBossBones(bones, hipsBaseY, style, clip, u);
+      scene.updateMatrixWorld(true);
+      const row = clip * ZOMBIE_CLIP_FRAMES + f;
+      for (let b = 0; b < numBones; b++) {
+        m.copy(normMat)
+          .multiply(mesh.bindMatrixInverse)
+          .multiply(skeleton.bones[b].matrixWorld)
+          .multiply(skeleton.boneInverses[b])
+          .multiply(mesh.bindMatrix);
+        const e = m.elements;
+        const off = (row * width + b * 3) * 4;
+        data[off] = toHalf(e[0]);
+        data[off + 1] = toHalf(e[4]);
+        data[off + 2] = toHalf(e[8]);
+        data[off + 3] = toHalf(e[12]);
+        data[off + 4] = toHalf(e[1]);
+        data[off + 5] = toHalf(e[5]);
+        data[off + 6] = toHalf(e[9]);
+        data[off + 7] = toHalf(e[13]);
+        data[off + 8] = toHalf(e[2]);
+        data[off + 9] = toHalf(e[6]);
+        data[off + 10] = toHalf(e[10]);
+        data[off + 11] = toHalf(e[14]);
+      }
+    }
+  }
+  for (const b of skeleton.bones) b.rotation.set(0, 0, 0);
+  if (hips) hips.position.y = hipsBaseY;
+  scene.updateMatrixWorld(true);
+
+  const tex = new THREE.DataTexture(data, width, totalFrames, THREE.RGBAFormat, THREE.HalfFloatType);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * 載入一隻 Boss 的專屬模型：保留原貼圖配色（不再依種類染色），
+ * aZombieAnim.z = 發紅光 × 4 + 變慢 × 2 + 閃白
+ */
+async function loadBossModel(index: number, enableOutline: boolean): Promise<ZombieLodAsset | null> {
+  const e = CONFIG.enemy;
+  const bm = CONFIG.boss.models;
+  const url = bm.urls[index];
+  let gltf;
+  try {
+    gltf = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + url);
+  } catch (err) {
+    console.warn(`Boss 模型載入失敗：${url}`, err);
+    return null;
+  }
+  const scene = gltf.scene;
+  let skinned: THREE.SkinnedMesh | null = null;
+  scene.traverse((o) => {
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh && !skinned) skinned = o as THREE.SkinnedMesh;
+  });
+  if (!skinned) {
+    console.warn(`Boss 模型沒有骨架：${url}`);
+    return null;
+  }
+  const mesh: THREE.SkinnedMesh = skinned;
+  mesh.geometry.computeBoundingBox();
+  const bb = mesh.geometry.boundingBox!;
+  const scale = e.modelHeight / (bb.max.y - bb.min.y);
+
+  const bones = new Map<string, THREE.Bone>();
+  for (const b of mesh.skeleton.bones) bones.set(b.name, b);
+  const missing = REQUIRED_BONES.filter((nm) => !bones.has(nm));
+  if (missing.length) console.warn(`Boss 模型 ${url} 缺少骨頭：`, missing.join(', '));
+
+  const boneTex = bakeBossBoneTexture(scene, mesh, bones, scale, bb.min.y, BOSS_STYLES[index]);
+
+  const geometry = mesh.geometry.clone();
+  const animAttr = new THREE.InstancedBufferAttribute(new Float32Array(bm.maxPerKind * 3), 3);
+  animAttr.setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('aZombieAnim', animAttr);
+
+  const oldMat = mesh.material as THREE.MeshStandardMaterial;
+  const bodyMaterial = new THREE.MeshToonMaterial({ map: oldMat.map, gradientMap: toonGradient() });
+  oldMat.dispose();
+  bodyMaterial.customProgramCacheKey = () => `boss-instanced-toon-v1-${index}`;
+  bodyMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uBoneTex = { value: boneTex };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${GPU_SKIN_PARS}\nvarying float vZombieFlash;`)
+      .replace(
+        '#include <beginnormal_vertex>',
+        `vec4 zR0, zR1, zR2;\n  computeZombieSkinRows(zR0, zR1, zR2);\n  vec3 objectNormal = normalize( vec3( dot( zR0.xyz, normal ), dot( zR1.xyz, normal ), dot( zR2.xyz, normal ) ) );\n  vZombieFlash = aZombieAnim.z;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `vec4 zPos4 = vec4( position, 1.0 );\n  vec3 transformed = vec3( dot( zR0, zPos4 ), dot( zR1, zPos4 ), dot( zR2, zPos4 ) );`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying float vZombieFlash;`)
+      .replace(
+        '#include <opaque_fragment>',
+        `float zGlow = step( 3.5, vZombieFlash );\n` +
+          `  float zSlow = step( 1.5, vZombieFlash - zGlow * 4.0 );\n` +
+          `  float zFlash = clamp( vZombieFlash - zGlow * 4.0 - zSlow * 2.0, 0.0, 1.0 );\n` +
+          `  outgoingLight = mix( outgoingLight, outgoingLight * vec3( 0.55, 0.85, 1.35 ) + vec3( 0.04, 0.1, 0.2 ), zSlow * 0.8 );\n` +
+          `  outgoingLight = mix( outgoingLight, outgoingLight * vec3( 1.5, 0.45, 0.35 ) + vec3( 0.28, 0.02, 0.0 ), zGlow * 0.7 );\n` +
+          `  outgoingLight = mix( outgoingLight, vec3( 1.0 ), zFlash );\n  #include <opaque_fragment>`,
+      );
+  };
+
+  let outlineMaterial: THREE.MeshBasicMaterial | null = null;
+  if (enableOutline) {
+    // 描邊寬度是模型空間（實例再放大 kinds[].scale 倍），所以除回去，讓畫面上的粗細跟一般殭屍差不多
+    const kindScale = e.kinds[4 + index].scale;
+    const width = (bm.outlineWidth / kindScale).toFixed(5);
+    const push = (e.outlineDepthPush / kindScale).toFixed(4);
+    outlineMaterial = new THREE.MeshBasicMaterial({ color: CONFIG.pickup.outlineColor, side: THREE.BackSide });
+    outlineMaterial.customProgramCacheKey = () => `boss-instanced-outline-v1-${index}`;
+    outlineMaterial.onBeforeCompile = (shader) => {
+      shader.uniforms.uBoneTex = { value: boneTex };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\n${GPU_SKIN_PARS}`)
+        .replace(
+          '#include <begin_vertex>',
+          `vec4 zR0, zR1, zR2;\n  computeZombieSkinRows(zR0, zR1, zR2);\n  vec4 zPos4 = vec4( position, 1.0 );\n  vec3 zNrm = normalize( vec3( dot( zR0.xyz, normal ), dot( zR1.xyz, normal ), dot( zR2.xyz, normal ) ) );\n  vec3 transformed = vec3( dot( zR0, zPos4 ), dot( zR1, zPos4 ), dot( zR2, zPos4 ) ) + zNrm * ${width};`,
+        )
+        .replace(
+          '#include <project_vertex>',
+          `#include <project_vertex>\n  mvPosition.xyz += normalize( mvPosition.xyz ) * ${push};\n  gl_Position = projectionMatrix * mvPosition;`,
+        );
+    };
+  }
+  return { geometry, bodyMaterial, outlineMaterial, animAttr };
+}
+
 /**
  * 載入所有殭屍款式（近處＋遠處 LOD ＋ 巨石巨屍專屬模型）並烘焙輕量 3×4 HalfFloat GPU 骨架動畫。
  * 手機端（觸控裝置）是否畫殭屍描邊由 CONFIG.enemy.mobileOutline 決定；關掉可省下近處殭屍一半頂點成本。
@@ -591,14 +1056,15 @@ export async function loadZombieModels(): Promise<ZombieModelSet | null> {
   const max = CONFIG.enemy.max;
   const isMobile = window.matchMedia('(pointer: coarse)').matches;
   const enableOutline = !isMobile || CONFIG.enemy.mobileOutline;
-  const [loaded, behemoth] = await Promise.all([
+  const [loaded, behemoth, bosses] = await Promise.all([
     Promise.all(CONFIG.enemy.modelUrls.map((url) => loadOneVariant(url, max, enableOutline))),
     loadBehemothModel(enableOutline),
+    Promise.all(CONFIG.boss.models.urls.map((_, k) => loadBossModel(k, enableOutline))),
   ]);
   const variants = loaded.filter((v): v is ZombieVariantAsset => v !== null);
   if (variants.length === 0) {
     console.warn('全部殭屍模型載入失敗，退回綠色方塊');
     return null;
   }
-  return { variants, behemoth };
+  return { variants, behemoth, bosses };
 }

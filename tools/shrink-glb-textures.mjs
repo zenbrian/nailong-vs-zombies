@@ -21,6 +21,10 @@ const DEFAULT_JOBS = [
   ['public/models/zombie_1_far.glb', 256],
   ['public/models/zombie_2_far.glb', 256],
   ['public/models/zombie_3_far.glb', 256],
+  ['public/models/boss_dozer.glb', 1024],
+  ['public/models/boss_mother.glb', 1024],
+  ['public/models/boss_iron.glb', 1024],
+  ['public/models/boss_dog.glb', 1024],
 ];
 const JOBS = process.argv[2] ? [[process.argv[2], Number(process.argv[3] ?? 1024)]] : DEFAULT_JOBS;
 

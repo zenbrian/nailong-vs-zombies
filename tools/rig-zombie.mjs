@@ -4,6 +4,8 @@
  *   node tools/rig-zombie.mjs <來源.glb> <輸出.glb> [目標三角形數]
  *   或一次批次處理三隻：
  *   node tools/rig-zombie.mjs --all
+ *   四隻 Boss（推土巨屍、屍母、鐵棺、瘋狗；6000 三角形、只有近處版本）：
+ *   node tools/rig-zombie.mjs --bosses [mother]   （之後再跑 node tools/shrink-glb-textures.mjs 把貼圖縮到 1024）
  *
  * 步驟：
  *   1. 在原始高面數模型上量出跨下、腋下、肩線、手尖、膝蓋、腳踝與腳尖位置
@@ -30,9 +32,18 @@ const BATCH = [
   ['3d_models/zombie_3_normal_jacket.glb', 'public/models/zombie_3.glb'],
 ];
 
+const BOSS_BATCH = ['dozer', 'mother', 'iron', 'dog'].map((n) => [`3d_models/boss_${n}.glb`, `public/models/boss_${n}.glb`, { skirt: n === 'mother' }]);
+const BOSS_TRIS = 6000;
+
 const mean = (arr) => arr.reduce((a, b) => a + b, 0) / Math.max(1, arr.length);
 
-async function rigZombie(src, out, targetTris = DEFAULT_TARGET_TRIS, maxError = NEAR_ERROR) {
+/**
+ * opts.skirt：長裙／長大衣。AI 模型的裙子是實心的，偵測到的「跨下」其實是裙襬，
+ * 裙子若整片綁 hips、裙襬下緣又整片綁大腿，走路和蹲下時裙子會被扯成一大片。
+ * 開啟後：裙子區（跨下上方一段到裙襬）從 hips 漸進混入左右大腿，
+ * 跨下以下但離腿骨很遠的頂點（垂下的裙襬碎片）也當成裙子，不再整片跟著腿轉。
+ */
+async function rigZombie(src, out, targetTris = DEFAULT_TARGET_TRIS, maxError = NEAR_ERROR, opts = {}) {
   await MeshoptSimplifier.ready;
   const io = new NodeIO();
   const doc = await io.read(src);
@@ -75,6 +86,11 @@ async function rigZombie(src, out, targetTris = DEFAULT_TARGET_TRIS, maxError = 
   const legVertsL = inBand(yMin + H * 0.12, crotchY - H * 0.04, (i) => X(i) < 0);
   const legX = (mean(legVertsR.map(X)) + mean(legVertsL.map((i) => -X(i)))) / 2;
   const legZ = mean([...legVertsR, ...legVertsL].map(Z));
+  // 腿的粗細（腿部頂點到腿中心軸的平均距離）：用來分辨「腿」與「垂到腿旁邊的裙襬」
+  const legR = mean([
+    ...legVertsR.map((i) => Math.hypot(X(i) - legX, Z(i) - legZ)),
+    ...legVertsL.map((i) => Math.hypot(X(i) + legX, Z(i) - legZ)),
+  ]);
 
   const ankleVerts = inBand(yMin + H * 0.06, yMin + H * 0.12);
   const ankleZ = mean(ankleVerts.map(Z));
@@ -258,6 +274,17 @@ async function rigZombie(src, out, targetTris = DEFAULT_TARGET_TRIS, maxError = 
     return d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
   };
 
+  // 手掌最低點：手臂往下的空隙偵測會沿著外張的裙襬一路往下，誤把裙子兩側當成手臂（走路時裙子會跟著手臂抬起）
+  let handLowY = Infinity;
+  for (let i = 0; i < n; i++) {
+    if (Math.abs(pos[i * 3]) > handTip[0] * 0.8 && pos[i * 3 + 1] > crotchY) handLowY = Math.min(handLowY, pos[i * 3 + 1]);
+  }
+  // 裙子區：跨下上方 15% 身高開始混入大腿，到裙襬（跨下）下方 8% 身高時大腿佔 SKIRT_SHARE
+  const skirtTop = crotchY + H * 0.15;
+  const skirtBottom = crotchY - H * 0.08;
+  const skirtSplit = legX * 0.6; // 中線附近左右大腿各半，往兩側漸變
+  const SKIRT_SHARE = 0.6;
+
   const joints = new Uint16Array(n * 4);
   const weights = new Float32Array(n * 4);
   const primaryCount = Object.fromEntries(names.map((nm) => [nm, 0]));
@@ -268,7 +295,42 @@ async function rigZombie(src, out, targetTris = DEFAULT_TARGET_TRIS, maxError = 
     const ax = Math.abs(p[0]);
     let ws;
 
-    if (p[1] < crotchY) {
+    const torsoWeights = () => {
+      const cand = ['hips', 'spine'];
+      if (p[1] < crotchY + H * 0.05) cand.push(`thigh_${side}`);
+      if (p[1] > armpitY - H * 0.015 && ax > torsoEdgeX - H * 0.055) cand.push(`upperArm_${side}`);
+      return cand.map((nm) => [J[nm], 1 / (segDist2(p, B[nm].pos, B[nm].tail) + 1e-4) ** 2]);
+    };
+    // 裙子：軀幹權重（不混大腿）＋往下漸進分給左右大腿，最多 skirtShare
+    const skirtWeights = () => {
+      // spine 的支點在裙子上方，彎腰時綁到 spine 的裙子會往後甩，所以越往下越只跟 hips
+      const t0 = Math.max(0, Math.min(1, (skirtTop - p[1]) / (skirtTop - skirtBottom)));
+      const raw = ['hips', 'spine'].map((nm) => [J[nm], 1 / (segDist2(p, B[nm].pos, B[nm].tail) + 1e-4) ** 2]);
+      const rs = raw.reduce((a, w) => a + w[1], 0);
+      const toHips = Math.min(1, t0 * 3);
+      const base = [
+        [J.hips, (raw[0][1] / rs) * (1 - toHips) + toHips],
+        [J.spine, (raw[1][1] / rs) * (1 - toHips)],
+      ];
+      const bs = 1;
+      const share = SKIRT_SHARE * t0 * t0 * (3 - 2 * t0);
+      const k = Math.max(0, Math.min(1, (p[0] + skirtSplit) / (2 * skirtSplit)));
+      const sL = k * k * (3 - 2 * k);
+      return [
+        ...base.map(([j, w]) => [j, (w / bs) * (1 - share)]),
+        [J.thigh_L, share * sL],
+        [J.thigh_R, share * (1 - sL)],
+      ].filter((w) => w[1] > 1e-4);
+    };
+    const nearLeg = () => {
+      // 到同側腿骨（大腿＋小腿）的距離：比腿粗很多的是裙襬
+      const d = Math.min(segDist2(p, B[`thigh_${side}`].pos, B[`thigh_${side}`].tail), segDist2(p, B[`shin_${side}`].pos, B[`shin_${side}`].tail));
+      return Math.sqrt(d) < legR * 1.7;
+    };
+
+    if (opts.skirt && p[1] < skirtTop && p[1] > skirtBottom - H * 0.2 && (p[1] < handLowY - H * 0.02 || !isArm(p[0], p[1])) && (p[1] >= crotchY || !nearLeg())) {
+      ws = skirtWeights();
+    } else if (p[1] < crotchY) {
       // 腿部：靠近跨下處平滑混入 hips
       const cand = [`thigh_${side}`, `shin_${side}`, `foot_${side}`];
       if (p[1] > crotchY - H * 0.05) cand.push('hips');
@@ -295,10 +357,7 @@ async function rigZombie(src, out, targetTris = DEFAULT_TARGET_TRIS, maxError = 
         }
       } else {
         // 軀幹：hips / spine，跨下附近混入 thigh，肩膀邊緣混入 upperArm
-        const cand = ['hips', 'spine'];
-        if (p[1] < crotchY + H * 0.05) cand.push(`thigh_${side}`);
-        if (p[1] > armpitY - H * 0.015 && ax > torsoEdgeX - H * 0.055) cand.push(`upperArm_${side}`);
-        ws = cand.map((nm) => [J[nm], 1 / (segDist2(p, B[nm].pos, B[nm].tail) + 1e-4) ** 2]);
+        ws = torsoWeights();
       }
     }
 
@@ -366,7 +425,13 @@ async function rigZombie(src, out, targetTris = DEFAULT_TARGET_TRIS, maxError = 
   }, null, 1));
 }
 
-if (process.argv[2] === '--all' || !process.argv[2]) {
+if (process.argv[2] === '--bosses') {
+  const only = process.argv[3]; // 只重做某一隻：node tools/rig-zombie.mjs --bosses mother
+  for (const [src, out, opts] of BOSS_BATCH) {
+    if (only && !src.includes(`boss_${only}.`)) continue;
+    await rigZombie(src, out, BOSS_TRIS, NEAR_ERROR, opts);
+  }
+} else if (process.argv[2] === '--all' || !process.argv[2]) {
   for (const [src, out] of BATCH) {
     // 同一份原始模型輸出兩個版本：骨頭位置在原始模型上量，所以兩個版本的骨架完全相同
     await rigZombie(src, out, Number(process.argv[3]) || DEFAULT_TARGET_TRIS, NEAR_ERROR);
