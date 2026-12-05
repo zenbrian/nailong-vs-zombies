@@ -228,6 +228,8 @@ export class EnemySystem {
   readonly difficulty = {
     speedMul: 1,
     damageMul: 1,
+    /** Boss 的傷害倍率（跟一般殭屍分開，困難的殭屍變痛時 Boss 不跟著變痛） */
+    bossDamageMul: 1,
     behemothThrowCd: CONFIG.behemoth.throwCooldown as number,
   };
   /** Boss 的移動與倍率（單人模式 Boss 戰時由 BossSystem 接上） */
@@ -974,8 +976,10 @@ export class EnemySystem {
         }
         const kindMul = e.kinds[this.kind[i]].damageMul;
         if (!rammed && kindMul > 0) {
-          const bossMul = this.bossCtl && isBossKind(this.kind[i]) ? this.bossCtl.contactMul(i) : 1;
-          p.takeDamage(e.contactDamage * kindMul * this.difficulty.damageMul * bossMul);
+          const isBoss = isBossKind(this.kind[i]);
+          const bossMul = this.bossCtl && isBoss ? this.bossCtl.contactMul(i) : 1;
+          const diffMul = isBoss ? this.difficulty.bossDamageMul : this.difficulty.damageMul;
+          p.takeDamage(e.contactDamage * kindMul * diffMul * bossMul);
         }
         const ox2 = this.x[i] - p.x;
         const oz2 = this.z[i] - p.z;

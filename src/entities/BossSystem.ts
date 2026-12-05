@@ -593,7 +593,7 @@ export class BossSystem implements BossControl {
   }
 
   private dmg(u: Unit, base: number, en: EnemySystem): number {
-    return base * u.dmgMul * en.difficulty.damageMul;
+    return base * u.dmgMul * en.difficulty.bossDamageMul;
   }
 
   private speedOf(u: Unit, en: EnemySystem): number {
@@ -1014,7 +1014,7 @@ export class BossSystem implements BossControl {
       q.decal.opacity = 0.42 * Math.min(1, q.life / 0.8);
     }
     // 酸液池的傷害只吃出場順序倍率（Boss 死了池子也還在的話照算）
-    const mul = (CONFIG.boss.slotDamageMul[this.slot] ?? 1) * en.difficulty.damageMul;
+    const mul = (CONFIG.boss.slotDamageMul[this.slot] ?? 1) * en.difficulty.bossDamageMul;
     for (const pl of this.ps) {
       let inPool = false;
       for (const q of this.pools) if (Math.hypot(pl.x - q.x, pl.z - q.z) < M.acidRadius + pr * 0.4) inPool = true;
@@ -1212,7 +1212,7 @@ export class BossSystem implements BossControl {
     if (ia === undefined || ib === undefined) return;
     this.beamOn = true;
     const T = CONFIG.boss.twins;
-    const dmg = T.beamDamage * (CONFIG.boss.slotDamageMul[this.slot] ?? 1) * en.difficulty.damageMul;
+    const dmg = T.beamDamage * (CONFIG.boss.slotDamageMul[this.slot] ?? 1) * en.difficulty.bossDamageMul;
     for (const q of this.ps) {
       const d = segDist(q.x, q.z, en.x[ia], en.z[ia], en.x[ib], en.z[ib]);
       this.tickHazard(this.beamTicks, q, d < T.beamWidth + CONFIG.player.radius, dt, T.beamTick, dmg, 0.1);

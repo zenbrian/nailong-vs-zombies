@@ -709,23 +709,30 @@ export const CONFIG = {
     perMinute: { chunkMax: 1.6, wave: 8, hpMul: 2.5, runner: 0.02, tanks: 0.5 },
     runnerMax: 0.35, // 快速型佔比上限
     tanksMax: 8, // 每波坦克上限
+    // 殭屍數量（區塊刷怪上限、屍潮大小、每波坦克數）：三個難度統一照「普通」的曲線，難度只差在殭屍數值
+    count: {
+      timeScale: 0.82, // 數量曲線的時間流速（= 普通的 timeScale）
+      timeOffset: 0,
+      mul: 1.15, // 數量倍率（= 普通原本的 countMul）
+    },
     // 難度模式：集中管理所有難度倍率（日後調整只改這裡）
     // hardUnlockRequired = false 代表困難預設解鎖；改為 true 時需先在「普通」存活滿 hardUnlockNormalSec 秒
     hardUnlockRequired: false,
     hardUnlockNormalSec: 180,
     modes: {
-      // 2026-12 下修一檔：困難 = 原本的普通、普通 = 原本的簡單、簡單再更簡單
+      // 2026-12：數量三個難度統一（見 count），簡單殭屍變多 → 傷害與速度再降一點；困難殭屍變少 → 用速度、傷害、跑者補
       easy: {
         label: '簡單',
         color: '#52e59f',
         candyMul: 1, // 結算奶糖倍率（無條件捨去）
-        timeScale: 0.68, // 難度時間流速倍率（越小成長越慢；原 0.82）
+        timeScale: 0.68, // 殭屍血量／跑者比例的成長速度（越小成長越慢）
         timeOffset: 0, // 難度時間偏移（秒）
-        hpMul: 0.65, // 殭屍血量倍率（原 0.8）
-        countMul: 0.8, // 殭屍數量倍率（區塊刷怪、屍潮；數量不隨難度下修）
-        speedMul: 0.9, // 殭屍移動速度倍率（原 0.94）
-        damageMul: 0.6, // 敵人傷害倍率（碰撞＋巨石＋Boss 招式；原 0.8）
-        behemothThrowCd: 7.5, // 巨石巨屍拋石冷卻（秒；原 6）
+        hpMul: 0.65, // 殭屍血量倍率
+        runnerAdd: 0, // 跑者出現後，佔比再加多少
+        speedMul: 0.88, // 殭屍移動速度倍率（原 0.9）
+        damageMul: 0.5, // 殭屍傷害倍率（碰撞＋巨石；原 0.6）
+        bossDamageMul: 0.6, // Boss 傷害倍率（招式、酸液、光束、碰撞）
+        behemothThrowCd: 8, // 巨石巨屍拋石冷卻（秒；原 7.5）
       },
       normal: {
         label: '普通',
@@ -734,9 +741,10 @@ export const CONFIG = {
         timeScale: 0.82,
         timeOffset: 0,
         hpMul: 0.8,
-        countMul: 1.15,
+        runnerAdd: 0,
         speedMul: 0.94,
         damageMul: 0.8,
+        bossDamageMul: 0.8,
         behemothThrowCd: 6.0,
       },
       hard: {
@@ -746,10 +754,11 @@ export const CONFIG = {
         timeScale: 1.25,
         timeOffset: 0,
         hpMul: 1.1,
-        countMul: 1.3,
-        speedMul: 1.02,
-        damageMul: 1.2,
-        behemothThrowCd: 4.5,
+        runnerAdd: 0.1, // 跑者佔比 +10%
+        speedMul: 1.08, // 原 1.02
+        damageMul: 1.4, // 原 1.2
+        bossDamageMul: 1.2, // Boss 傷害維持原本的 1.2
+        behemothThrowCd: 4.0, // 原 4.5
       },
     },
   },

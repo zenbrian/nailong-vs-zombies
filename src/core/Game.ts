@@ -1553,6 +1553,7 @@ export class Game {
     const mode = getDifficultyMode(this.difficultyId);
     this.enemies.difficulty.speedMul = mode.speedMul;
     this.enemies.difficulty.damageMul = mode.damageMul;
+    this.enemies.difficulty.bossDamageMul = mode.bossDamageMul;
     this.enemies.difficulty.behemothThrowCd = mode.behemothThrowCd;
     this.boulders.damageMul = mode.damageMul;
     this.hud.setDifficulty(this.difficultyId);
