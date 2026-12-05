@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import { dampAngle } from '../core/math';
 import type { ChunkManager } from '../world/ChunkManager';
 import type { FlowField } from '../world/FlowField';
 import { ACID_GREEN, BossTelegraph, type Decal, type DecalShape, STUN_YELLOW } from './BossTelegraph';
@@ -851,6 +852,8 @@ export class BossSystem implements BossControl {
           this.face(u, en, i, Math.atan2(dx, dz));
         } else {
           const sp = this.speedOf(u, en);
+          const pvx = u.vx;
+          const pvz = u.vz;
           if (d < M.retreatDist) {
             // 太近：往後退（面向玩家）
             u.vx = (-dx / d) * sp;
@@ -873,7 +876,11 @@ export class BossSystem implements BossControl {
               u.vz += (cz / cd) * sp * 0.6;
             }
           }
-          if (d < M.preferDist + 2) en.yaw[i] = Math.atan2(dx, dz);
+          // 後退／橫移／逼近三種之間會在距離門檻上來回切換：速度平滑過去，不要一步就反向（看起來像抽動）
+          const k = 1 - Math.exp(-5 * dt);
+          u.vx = pvx + (u.vx - pvx) * k;
+          u.vz = pvz + (u.vz - pvz) * k;
+          if (d < M.preferDist + 2) en.yaw[i] = dampAngle(en.yaw[i], Math.atan2(dx, dz), 8, dt);
         }
         break;
       }

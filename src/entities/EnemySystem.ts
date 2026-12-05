@@ -70,6 +70,8 @@ export const BH_WINDUP = 1;
 export const BH_RECOVER = 2;
 
 const WHITE = new THREE.Color(0xffffff);
+/** Boss 換動作的交叉淡出秒數 */
+const BOSS_FADE = 0.2;
 
 /** 兩個角度的差（-π~π） */
 function dampDiff(a: number, b: number): number {
@@ -90,6 +92,9 @@ interface LodBatch {
   outline: THREE.InstancedMesh | null;
   animAttr: THREE.InstancedBufferAttribute;
   animData: Float32Array;
+  /** Boss 批次：上一段動作（交叉淡出） */
+  blendAttr: THREE.InstancedBufferAttribute | null;
+  blendData: Float32Array | null;
   count: number;
   outlined: number; // 前幾隻要畫描邊（近處批次用）
 }
@@ -118,6 +123,8 @@ function createLodBatch(scene: THREE.Scene, asset: ZombieLodAsset, max: number):
     outline,
     animAttr: asset.animAttr,
     animData: asset.animAttr.array as Float32Array,
+    blendAttr: asset.blendAttr ?? null,
+    blendData: asset.blendAttr ? (asset.blendAttr.array as Float32Array) : null,
     count: 0,
     outlined: 0,
   };
@@ -241,6 +248,8 @@ export class EnemySystem {
   /** Boss 專屬模型批次（kind - BOSS_DOZER 索引；沒有模型的是 null） */
   private readonly bossBatches: (LodBatch | null)[] = [];
   private readonly bossAnim: BossAnim = { clip: 0, u: 0, lift: 0 };
+  /** Boss 畫面狀態（依編號）：換動作時的交叉淡出、平滑轉身 */
+  private readonly bossLook = new Map<number, { clip: number; u: number; prevClip: number; prevU: number; fade: number; yaw: number }>();
   /** 這一幀已經畫進 Boss 專屬批次的（第 1 輪跳過） */
   private readonly bossDrawn = new Uint8Array(CONFIG.enemy.max);
   private readonly boxMesh: THREE.InstancedMesh | null = null;
@@ -338,6 +347,7 @@ export class EnemySystem {
       this.behemothBatch.count = this.behemothBatch.outlined = this.behemothBatch.body.count = 0;
       if (this.behemothBatch.outline) this.behemothBatch.outline.count = 0;
     }
+    this.bossLook.clear();
     for (const b of this.bossBatches) {
       if (!b) continue;
       b.count = b.outlined = b.body.count = 0;
@@ -1058,9 +1068,8 @@ export class EnemySystem {
     const sp = Math.hypot(this.vx[i], this.vz[i]);
     let clip = an.clip;
     if (!has || clip < 0) {
-      // 走路：瘋狗一直用跑的；其他的跑得比平常快很多時（悲憤加速）才換跑步
-      const walkSp = CONFIG.enemy.speed * CONFIG.enemy.kinds[kind].speedMul;
-      clip = kind === BOSS_DOG || sp > walkSp * 1.6 ? BOSS_CLIP.run : BOSS_CLIP.walk;
+      // 移動中：瘋狗一直用跑的，其他的用走的（步伐快慢跟著實際速度；不依速度切換走／跑，免得在門檻上來回閃）
+      clip = kind === BOSS_DOG ? BOSS_CLIP.run : BOSS_CLIP.walk;
     }
     let u = an.u;
     if (clip === BOSS_CLIP.walk || clip === BOSS_CLIP.run || clip === BOSS_CLIP.stun) {
@@ -1074,9 +1083,27 @@ export class EnemySystem {
     } else {
       u = Math.max(0, Math.min(1, u)) * (ZOMBIE_CLIP_FRAMES - 1) / ZOMBIE_CLIP_FRAMES;
     }
+    // 換動作：上一段凍結在最後的進度，接下來 BOSS_FADE 秒淡出；轉身也平滑跟上（邏輯上的朝向可能一幀就轉過去）
+    const id = this.id[i];
+    let look = this.bossLook.get(id);
+    if (!look) {
+      look = { clip, u, prevClip: clip, prevU: u, fade: 0, yaw: this.yaw[i] };
+      this.bossLook.set(id, look);
+    }
+    if (look.clip !== clip) {
+      look.prevClip = look.clip;
+      look.prevU = look.u;
+      look.fade = BOSS_FADE;
+    } else {
+      look.fade = Math.max(0, look.fade - frameDt);
+    }
+    look.clip = clip;
+    look.u = u;
+    look.yaw = dampAngle(look.yaw, this.yaw[i], 16, frameDt);
+    const fk = look.fade / BOSS_FADE;
     const d = this.dummy;
     d.position.set(rx, an.lift, rz);
-    d.rotation.set(0, this.yaw[i], 0);
+    d.rotation.set(0, look.yaw, 0);
     d.scale.setScalar(scale);
     d.updateMatrix();
     const slot = b.count++;
@@ -1085,6 +1112,11 @@ export class EnemySystem {
     b.animData[o] = clip * ZOMBIE_CLIP_FRAMES;
     b.animData[o + 1] = u;
     b.animData[o + 2] = (this.glow[i] ? 4 : 0) + (this.slowT[i] > 0 ? 2 : 0) + (this.flash[i] > 0 ? 1 : 0);
+    if (b.blendData) {
+      b.blendData[o] = look.prevClip * ZOMBIE_CLIP_FRAMES;
+      b.blendData[o + 1] = look.prevU;
+      b.blendData[o + 2] = fk * fk * (3 - 2 * fk);
+    }
   }
 
   /**
@@ -1231,6 +1263,11 @@ export class EnemySystem {
         b.animAttr.clearUpdateRanges();
         b.animAttr.addUpdateRange(0, b.count * 3);
         b.animAttr.needsUpdate = true;
+        if (b.blendAttr) {
+          b.blendAttr.clearUpdateRanges();
+          b.blendAttr.addUpdateRange(0, b.count * 3);
+          b.blendAttr.needsUpdate = true;
+        }
       };
       for (const v of batches) {
         upload(v.near);
