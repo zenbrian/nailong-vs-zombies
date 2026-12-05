@@ -678,8 +678,8 @@ const BOSS_STYLES: BossStyle[] = (() => {
     run: { leg: 0.78, knee: 1.0, armX: 0.35, swing: 0.25, out: 0.22, elbow: -0.95, lean: 0.55, twist: 0.1, sway: 0.05, bob: 0.06, head: -0.42 },
     windA: [
       [0, {}],
-      [0.55, { thighR: -0.95, shinR: 0.95, armZ: 0.8, armX: -0.45, elbow: -0.5, spine: -0.1, head: -0.22 }],
-      [1, { thighR: -1.15, shinR: 1.0, armZ: 0.9, armX: -0.55, elbow: -0.55, spine: -0.14, head: -0.26, shake: 1 }],
+      [0.55, { thighR: -1.25, shinR: 0.85, armZ: 0.8, armX: -0.45, elbow: -0.5, spine: -0.1, head: -0.22 }],
+      [1, { thighR: -1.45, shinR: 0.8, armZ: 0.9, armX: -0.55, elbow: -0.55, spine: -0.14, head: -0.26, shake: 1 }],
     ],
     strikeA: [
       [0, { thighR: -0.25, shinR: 0.25, squat: 0.075, spine: 0.48, armX: -0.25, armZ: 0.25, elbow: -0.2, head: 0.12 }],
