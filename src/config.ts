@@ -557,9 +557,9 @@ export const CONFIG = {
     countdownFrom: 10, // 最後幾秒中央大字倒數
     // 三隻 Boss 每局都會出現，出場順序隨機
     // 依出場順序（第 1／2／3 隻）的倍率；血量另外會乘上當下難度的 hpMul（已隨時間成長），所以這裡不用拉太開
-    slotHpMul: [1, 1.25, 1.6] as readonly number[],
-    slotDamageMul: [1, 1.15, 1.3] as readonly number[],
-    slotCdMul: [1, 0.9, 0.8] as readonly number[], // 招式冷卻
+    slotHpMul: [0.75, 1.3, 2] as readonly number[], // 第 1 隻比較弱、之後拉大（原 1 / 1.25 / 1.6）
+    slotDamageMul: [0.8, 1.15, 1.5] as readonly number[], // 原 1 / 1.15 / 1.3
+    slotCdMul: [1.15, 0.9, 0.75] as readonly number[], // 招式冷卻（越大越慢出招；原 1 / 0.9 / 0.8）
     // 第 3 隻（推土巨屍、屍母）：血量低於一半進入狂暴；雙生屍改成悲憤加倍
     enrageAt: 0.5,
     enrageSpeedMul: 1.3,
@@ -703,22 +703,35 @@ export const CONFIG = {
     hardUnlockRequired: false,
     hardUnlockNormalSec: 180,
     modes: {
+      // 2026-12 下修一檔：困難 = 原本的普通、普通 = 原本的簡單、簡單再更簡單
       easy: {
         label: '簡單',
         color: '#52e59f',
         candyMul: 1, // 結算奶糖倍率（無條件捨去）
-        timeScale: 0.82, // 難度時間流速倍率（比普通更平緩）
+        timeScale: 0.68, // 難度時間流速倍率（越小成長越慢；原 0.82）
         timeOffset: 0, // 難度時間偏移（秒）
-        hpMul: 0.8, // 殭屍血量倍率
-        countMul: 0.8, // 殭屍數量倍率（區塊刷怪、屍潮）
-        speedMul: 0.94, // 殭屍移動速度倍率
-        damageMul: 0.8, // 敵人傷害倍率（碰撞＋巨石砸地＋裂地持續傷）
-        behemothThrowCd: 6.0, // 巨石巨屍拋石冷卻（秒）
+        hpMul: 0.65, // 殭屍血量倍率（原 0.8）
+        countMul: 0.65, // 殭屍數量倍率（區塊刷怪、屍潮；原 0.8）
+        speedMul: 0.9, // 殭屍移動速度倍率（原 0.94）
+        damageMul: 0.6, // 敵人傷害倍率（碰撞＋巨石＋Boss 招式；原 0.8）
+        behemothThrowCd: 7.5, // 巨石巨屍拋石冷卻（秒；原 6）
       },
       normal: {
         label: '普通',
         color: '#ffa93a',
         candyMul: 1.25,
+        timeScale: 0.82,
+        timeOffset: 0,
+        hpMul: 0.8,
+        countMul: 0.8,
+        speedMul: 0.94,
+        damageMul: 0.8,
+        behemothThrowCd: 6.0,
+      },
+      hard: {
+        label: '困難',
+        color: '#ff4f6a',
+        candyMul: 1.5,
         timeScale: 1.25,
         timeOffset: 0,
         hpMul: 1.1,
@@ -726,18 +739,6 @@ export const CONFIG = {
         speedMul: 1.02,
         damageMul: 1.2,
         behemothThrowCd: 4.5,
-      },
-      hard: {
-        label: '困難',
-        color: '#ff4f6a',
-        candyMul: 1.5,
-        timeScale: 1.55,
-        timeOffset: 0,
-        hpMul: 1.25,
-        countMul: 1.3,
-        speedMul: 1.04,
-        damageMul: 1.4,
-        behemothThrowCd: 3.8,
       },
     },
   },
