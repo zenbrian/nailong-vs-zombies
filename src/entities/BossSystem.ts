@@ -592,6 +592,15 @@ export class BossSystem implements BossControl {
     fx.enraged(u.name);
   }
 
+  /** 收招／暈眩結束回到走路：每招的冷卻至少剩 moveGap 秒，避免一收招就接下一招 */
+  private toMove(u: Unit): void {
+    u.state = MOVE;
+    const g = CONFIG.boss.moveGap;
+    u.cdA = Math.max(u.cdA, g);
+    u.cdB = Math.max(u.cdB, g);
+    u.cdC = Math.max(u.cdC, g);
+  }
+
   private dmg(u: Unit, base: number, en: EnemySystem): number {
     return base * u.dmgMul * en.difficulty.bossDamageMul;
   }
@@ -631,10 +640,11 @@ export class BossSystem implements BossControl {
     const dz = p.z - en.z[i];
     const d = Math.hypot(dx, dz);
     const pr = CONFIG.player.radius;
+    // 冷卻在預警／出招／收招期間也照常倒數（原本只在走路時倒數，出招頻率比數值慢很多）
+    u.cdA -= dt;
+    u.cdB -= dt;
     switch (u.state) {
       case MOVE: {
-        u.cdA -= dt;
-        u.cdB -= dt;
         if (u.cdA <= 0 && d >= D.chargeMinDist && d <= D.chargeLen) {
           u.chain = u.enraged ? 1 : 0;
           this.startCharge(u, en, i, Math.atan2(dx, dz), D.chargeWindup);
@@ -754,14 +764,14 @@ export class BossSystem implements BossControl {
         }
         if (u.timer <= 0) {
           u.tele = this.tele.release(u.tele);
-          u.state = MOVE;
+          this.toMove(u);
         }
         break;
       }
       default: {
         u.vx = u.vz = 0;
         u.timer -= dt;
-        if (u.timer <= 0) u.state = MOVE;
+        if (u.timer <= 0) this.toMove(u);
       }
     }
   }
@@ -832,10 +842,10 @@ export class BossSystem implements BossControl {
     const dx = p.x - en.x[i];
     const dz = p.z - en.z[i];
     const d = Math.hypot(dx, dz) || 1;
+    u.cdA -= dt;
+    u.cdB -= dt;
     switch (u.state) {
       case MOVE: {
-        u.cdA -= dt;
-        u.cdB -= dt;
         if (u.cdB <= 0) {
           u.state = WINDUP;
           u.move = 'lay';
@@ -903,14 +913,14 @@ export class BossSystem implements BossControl {
         } else {
           this.spitAcid(u, en, i, p);
           u.cdA = M.acidCd * u.cdMul;
-          u.state = MOVE;
+          this.toMove(u);
         }
         break;
       }
       default: {
         u.vx = u.vz = 0;
         u.timer -= dt;
-        if (u.timer <= 0) u.state = MOVE;
+        if (u.timer <= 0) this.toMove(u);
       }
     }
   }
@@ -1064,11 +1074,11 @@ export class BossSystem implements BossControl {
     const d = Math.hypot(dx, dz) || 1;
     const pr = CONFIG.player.radius;
     const iron = u.kind === BOSS_IRON;
+    u.cdA -= dt;
+    u.cdB -= dt;
+    u.cdC -= dt;
     switch (u.state) {
       case MOVE: {
-        u.cdA -= dt;
-        u.cdB -= dt;
-        u.cdC -= dt;
         // 重砸：鐵棺本來就會，瘋狗悲憤後學會
         const smashCd = iron ? u.cdA : u.learned ? u.cdC : Infinity;
         // 跳躍：瘋狗本來就會，鐵棺悲憤後學會
@@ -1198,7 +1208,7 @@ export class BossSystem implements BossControl {
       default: {
         u.vx = u.vz = 0;
         u.timer -= dt;
-        if (u.timer <= 0) u.state = MOVE;
+        if (u.timer <= 0) this.toMove(u);
       }
     }
   }
