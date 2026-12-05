@@ -3,6 +3,7 @@ import { CONFIG } from '../config';
 import type { ChunkManager } from '../world/ChunkManager';
 import type { FlowField } from '../world/FlowField';
 import { boltGeometry, outlineMaterial, toonMaterial } from '../world/toon';
+import type { Player } from './Player';
 
 const BROKEN = 0;
 const REPAIR = 1;
@@ -134,46 +135,41 @@ export class GeneratorSystem {
     this.add(x, z);
   }
 
+  /** 離 (x, z) 最近的玩家的距離平方 */
+  private nearest2(x: number, z: number, ps: readonly Player[]): number {
+    let best = Infinity;
+    for (const q of ps) best = Math.min(best, (q.x - x) ** 2 + (q.z - z) ** 2);
+    return best;
+  }
+
   /**
-   * 每步：處理新區塊的生成、移除太遠的、判斷有沒有走進圓圈開始修、修理中的屍潮清光了沒。
+   * 每步（單人／房主）：處理新區塊的生成、移除太遠的、判斷有沒有人走進圓圈開始修、修理中的屍潮清光了沒。
+   * ps = 線上的玩家（任何一個還站著的人走進圓圈都會開始修）；
    * canSpawn = 現在能不能生成／開始修（Boss 預警與 Boss 戰期間不行）；
    * waveLeft = 發電機屍潮還剩幾隻（還沒湧出＋場上活著的）
    */
-  update(
-    dt: number,
-    time: number,
-    px: number,
-    pz: number,
-    playerOk: boolean,
-    canSpawn: boolean,
-    waveLeft: number,
-    hooks: GeneratorHooks,
-  ): void {
+  update(dt: number, time: number, ps: readonly Player[], canSpawn: boolean, waveLeft: number, hooks: GeneratorHooks): void {
     const C = CONFIG.generator;
     // 1. 新區塊擲骰子
-    if (canSpawn && C.enabled) this.processChunks(time, px, pz);
+    if (canSpawn && C.enabled) this.processChunks(time, ps);
     this.pending.length = 0;
 
+    const R2 = C.ringRadius * C.ringRadius;
     for (let k = this.gens.length - 1; k >= 0; k--) {
       const g = this.gens[k];
-      const d2 = (g.x - px) ** 2 + (g.z - pz) ** 2;
-      // 2. 太遠就移除（正在修的不移除）
-      if (g.state !== REPAIR && d2 > C.despawnDist * C.despawnDist) {
+      // 2. 離所有人都太遠就移除（正在修的不移除）
+      if (g.state !== REPAIR && this.nearest2(g.x, g.z, ps) > C.despawnDist * C.despawnDist) {
         this.scene.remove(g.group);
         this.gens.splice(k, 1);
         continue;
       }
       if (g.state === BROKEN) {
-        // 3. 走進圓圈：開始修（一次只能修一台）
-        if (canSpawn && playerOk && d2 <= C.ringRadius * C.ringRadius && !this.repairing) {
+        // 3. 有人走進圓圈：開始修（一次只能修一台）
+        const inRing = ps.some((q) => q.targetable && (q.x - g.x) ** 2 + (q.z - g.z) ** 2 <= R2);
+        if (canSpawn && inRing && !this.repairing) {
           g.state = REPAIR;
           g.t = 0;
           hooks.start(g.x, g.z);
-        }
-        g.sparkT -= dt;
-        if (g.sparkT <= 0) {
-          g.sparkT = 1.2 + Math.random() * 1.8;
-          if (d2 < 40 * 40) hooks.spark(g.x, g.z);
         }
       } else if (g.state === REPAIR) {
         g.t += dt;
@@ -200,7 +196,52 @@ export class GeneratorSystem {
     }
   }
 
-  private processChunks(time: number, px: number, pz: number): void {
+  /** 壞掉的發電機冒火花（每台機器自己演，只演自己附近的） */
+  tickFx(dt: number, px: number, pz: number, hooks: Pick<GeneratorHooks, 'spark'>): void {
+    for (const g of this.gens) {
+      if (g.state !== BROKEN) continue;
+      g.sparkT -= dt;
+      if (g.sparkT > 0) continue;
+      g.sparkT = 1.2 + Math.random() * 1.8;
+      if ((g.x - px) ** 2 + (g.z - pz) ** 2 < 40 * 40) hooks.spark(g.x, g.z);
+    }
+  }
+
+  /** 房主 → 隊友：場上的發電機 [x, z, state, ...] */
+  netView(): number[] {
+    const out: number[] = [];
+    for (const g of this.gens) out.push(Math.round(g.x * 10) / 10, Math.round(g.z * 10) / 10, g.state);
+    return out;
+  }
+
+  /** 隊友：照房主的清單增減發電機（位置相同的視為同一台） */
+  applyNet(v: unknown): void {
+    if (!Array.isArray(v)) return;
+    const list: { x: number; z: number; s: number }[] = [];
+    for (let k = 0; k + 2 < v.length && list.length < 16; k += 3) {
+      const x = Number(v[k]);
+      const z = Number(v[k + 1]);
+      const s = Number(v[k + 2]) | 0;
+      if (Number.isFinite(x) && Number.isFinite(z) && s >= BROKEN && s <= DONE) list.push({ x, z, s });
+    }
+    for (let k = this.gens.length - 1; k >= 0; k--) {
+      const g = this.gens[k];
+      const m = list.findIndex((q) => Math.abs(q.x - g.x) < 0.3 && Math.abs(q.z - g.z) < 0.3);
+      if (m < 0) {
+        this.scene.remove(g.group);
+        this.gens.splice(k, 1);
+        continue;
+      }
+      g.state = list[m].s;
+      list.splice(m, 1);
+    }
+    for (const q of list) {
+      this.add(q.x, q.z);
+      this.gens[this.gens.length - 1].state = q.s;
+    }
+  }
+
+  private processChunks(time: number, ps: readonly Player[]): void {
     const C = CONFIG.generator;
     const size = CONFIG.world.chunkSize;
     for (let k = 0; k < this.pending.length; k += 2) {
@@ -214,7 +255,7 @@ export class GeneratorSystem {
       for (let r = 0; r < 10; r++) {
         const x = (cx + (Math.random() - 0.5) * 0.7) * size;
         const z = (cz + (Math.random() - 0.5) * 0.7) * size;
-        if ((x - px) ** 2 + (z - pz) ** 2 < C.minPlayerDist * C.minPlayerDist) continue;
+        if (this.nearest2(x, z, ps) < C.minPlayerDist * C.minPlayerDist) continue;
         if (this.chunks.isBlocked(x, z, C.bodyRadius + 1.4)) continue;
         if (this.flow && !this.flow.isReachable(x, z)) continue;
         if (this.gens.some((g) => (g.x - x) ** 2 + (g.z - z) ** 2 < C.minApart * C.minApart)) continue;

@@ -6,7 +6,6 @@ import { type EnemySystem, isBossKind } from '../entities/EnemySystem';
 import type { Player } from '../entities/Player';
 import type { ChunkManager } from '../world/ChunkManager';
 import type { FlowField } from '../world/FlowField';
-import type { DifficultyParams } from './Difficulty';
 
 /** Boss 流程的事件（Game 用來播音效、顯示 HUD）；招式演出（BossFx）也一起由 Game 實作 */
 export interface BossHooks extends BossFx {
@@ -23,6 +22,7 @@ export interface BossHooks extends BossFx {
 }
 
 type Phase = 'idle' | 'warn' | 'fight' | 'clear';
+const PHASES: readonly Phase[] = ['idle', 'warn', 'fight', 'clear'];
 
 /**
  * Boss 與通關的流程（目前只有單人模式啟用）：
@@ -88,12 +88,86 @@ export class BossDirector {
 
   /** Boss 正在狂暴／悲憤 */
   get enraged(): boolean {
+    if (this.net) return this.netBars.some((b) => b.angry);
     return this.sys.angry;
   }
 
   /** 下方血條（雙生屍兩條） */
   bars(out: BossBar[]): number {
-    return this.phase === 'fight' ? this.sys.bars(out) : 0;
+    if (this.phase !== 'fight') return 0;
+    if (!this.net) return this.sys.bars(out);
+    const n = Math.min(out.length, this.netBars.length);
+    for (let k = 0; k < n; k++) {
+      out[k].name = this.netBars[k].name;
+      out[k].frac = this.netBars[k].frac;
+      out[k].angry = this.netBars[k].angry;
+    }
+    return n;
+  }
+
+  // ── 多人：房主算、隊友照著畫 ──
+
+  /** 隊友端：狀態都來自房主（不自己推進時鐘、不生 Boss） */
+  private net = false;
+  private netSec = 0;
+  private netBars: BossBar[] = [];
+
+  /** 房主：送給隊友的狀態（毒圈、階段、血條、招式畫面） */
+  netView(): unknown[] {
+    const r2 = (v: number): number => Math.round(v * 100) / 100;
+    const bars: unknown[] = [];
+    if (this.phase === 'fight') {
+      const buf: BossBar[] = [
+        { name: '', frac: 0, angry: false },
+        { name: '', frac: 0, angry: false },
+      ];
+      const n = this.sys.bars(buf);
+      for (let k = 0; k < n; k++) bars.push(buf[k].name, r2(buf[k].frac), buf[k].angry ? 1 : 0);
+    }
+    return [
+      PHASES.indexOf(this.phase),
+      r2(this.cx),
+      r2(this.cz),
+      r2(this.r),
+      this.wall ? 1 : 0,
+      r2(this.c1x),
+      r2(this.c1z),
+      this.phase === 'warn' ? r2(this.r1) : 0,
+      Math.round(this.secondsToBoss * 10) / 10,
+      this.defeatedCount,
+      bars,
+      this.sys.netView(),
+    ];
+  }
+
+  /** 隊友：套用房主送來的狀態 */
+  applyNet(v: unknown, en: EnemySystem): void {
+    if (!Array.isArray(v) || v.length < 12) return;
+    const num = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+    this.net = true;
+    this.phase = PHASES[num(v[0]) | 0] ?? 'idle';
+    this.cx = num(v[1]);
+    this.cz = num(v[2]);
+    this.r = Math.max(0, num(v[3]));
+    this.wall = v[4] === 1;
+    this.c1x = num(v[5]);
+    this.c1z = num(v[6]);
+    this.r1 = Math.max(0, num(v[7]));
+    this.netSec = num(v[8]);
+    this.defeatedCount = num(v[9]) | 0;
+    const bars = Array.isArray(v[10]) ? (v[10] as unknown[]) : [];
+    this.netBars = [];
+    for (let k = 0; k + 2 < bars.length && this.netBars.length < 2; k += 3) {
+      this.netBars.push({ name: String(bars[k]).slice(0, 12), frac: Math.max(0, Math.min(1, num(bars[k + 1]))), angry: bars[k + 2] === 1 });
+    }
+    this.sys.applyNet(v[11], en);
+    this.visual.set(this.cx, this.cz, this.r, this.wall);
+    this.visual.setTarget(this.c1x, this.c1z, this.phase === 'warn' ? this.r1 : 0);
+  }
+
+  /** 隊友每個邏輯步：自己在圈外就扣自己的血 */
+  clientStep(dt: number, local: Player): void {
+    this.hurtOutside(dt, local);
   }
 
   /** 除錯（U 鍵）：Boss 血量先砍到一半以下，再按一次剩 1 滴 */
@@ -110,6 +184,9 @@ export class BossDirector {
   }
 
   reset(): void {
+    this.net = false;
+    this.netSec = 0;
+    this.netBars = [];
     this.phase = 'idle';
     this.clock = 0;
     this.defeatedCount = 0;
@@ -155,6 +232,7 @@ export class BossDirector {
 
   /** 距離下一隻 Boss 登場還有幾秒（Boss 戰中或通關後是 0） */
   get secondsToBoss(): number {
+    if (this.net) return this.phase === 'idle' || this.phase === 'warn' ? this.netSec : 0;
     return this.phase === 'idle' || this.phase === 'warn' ? Math.max(0, CONFIG.boss.interval - this.clock) : 0;
   }
 
@@ -166,13 +244,21 @@ export class BossDirector {
   /**
    * 殭屍移動之前呼叫：Boss 招式（決定想走的速度、預警、招式傷害、蛋、酸液、光束）
    */
-  preStep(dt: number, p: Player, en: EnemySystem, chunks: ChunkManager, flow: FlowField | undefined, diff: DifficultyParams, hooks: BossHooks): void {
+  preStep(
+    dt: number,
+    ps: readonly Player[],
+    en: EnemySystem,
+    chunks: ChunkManager,
+    flow: FlowField | undefined,
+    hpMul: number,
+    hooks: BossHooks,
+  ): void {
     if (this.phase !== 'fight') return;
     this.arenaInfo.cx = this.cx;
     this.arenaInfo.cz = this.cz;
     this.arenaInfo.r = this.r;
     this.arenaInfo.wall = this.wall;
-    this.sys.preStep(dt, p, en, this.arenaInfo, chunks, flow, diff.hpMul, hooks);
+    this.sys.preStep(dt, ps, en, this.arenaInfo, chunks, flow, hpMul, hooks);
   }
 
   private readonly arenaInfo = { cx: 0, cz: 0, r: 0, wall: false };
@@ -204,6 +290,7 @@ export class BossDirector {
 
   /**
    * 每個邏輯步（殭屍移動之後、刷怪之前）：推進 Boss 時鐘、縮圈、生 Boss、狂暴、圈外扣血、把 Boss 關在圈內。
+   * ps = 還在線上的玩家（毒圈要圈住所有人）；hpMul = Boss 血量倍率（難度＋多人人數）
    */
   update(
     dt: number,
@@ -211,7 +298,7 @@ export class BossDirector {
     local: Player,
     en: EnemySystem,
     chunks: ChunkManager,
-    diff: DifficultyParams,
+    hpMul: number,
     hooks: BossHooks,
   ): void {
     const B = CONFIG.boss;
@@ -239,7 +326,7 @@ export class BossDirector {
           this.lastCountdown = n;
           hooks.countdown(n);
         }
-        if (left <= 0) this.spawnBoss(local, en, chunks, diff, hooks);
+        if (left <= 0) this.spawnBoss(ps, en, chunks, hpMul, hooks);
       }
     }
 
@@ -252,7 +339,14 @@ export class BossDirector {
       }
     }
 
-    // 圈外扣血（縮圈期間與 Boss 戰中）
+    this.hurtOutside(dt, local);
+    this.visual.set(this.cx, this.cz, this.r, this.wall);
+    this.visual.setTarget(this.c1x, this.c1z, this.phase === 'warn' ? this.r1 : 0);
+  }
+
+  /** 圈外扣血（縮圈期間與 Boss 戰中）：每台機器只算自己的角色 */
+  private hurtOutside(dt: number, local: Player): void {
+    const B = CONFIG.boss;
     this.outside = false;
     if (this.r > 0 && !local.downed) {
       const dx = local.x - this.cx;
@@ -268,8 +362,6 @@ export class BossDirector {
         this.hurtTimer = 0;
       }
     }
-    this.visual.set(this.cx, this.cz, this.r, this.wall);
-    this.visual.setTarget(this.c1x, this.c1z, this.phase === 'warn' ? this.r1 : 0);
   }
 
   /** 每幀（畫面）：毒圈光牆動畫、Boss 預警圖形、蛋、光束 */
@@ -378,7 +470,7 @@ export class BossDirector {
 
   // ── Boss ──
 
-  private spawnBoss(local: Player, en: EnemySystem, chunks: ChunkManager, diff: DifficultyParams, hooks: BossHooks): void {
+  private spawnBoss(ps: readonly Player[], en: EnemySystem, chunks: ChunkManager, hpMul: number, hooks: BossHooks): void {
     const B = CONFIG.boss;
     const type = this.typeAt(this.slot);
     this.arenaT = B.warnTime;
@@ -406,9 +498,15 @@ export class BossDirector {
       }
       return;
     }
-    // 在圈內、玩家的對面出現
-    let base = Math.atan2(this.cx - local.x, this.cz - local.z);
-    if (Math.hypot(this.cx - local.x, this.cz - local.z) < 1) base = Math.random() * Math.PI * 2;
+    // 在圈內、玩家（多人＝大家的中心）的對面出現
+    let lx = 0;
+    let lz = 0;
+    for (const q of ps) {
+      lx += q.x / Math.max(1, ps.length);
+      lz += q.z / Math.max(1, ps.length);
+    }
+    let base = Math.atan2(this.cx - lx, this.cz - lz);
+    if (Math.hypot(this.cx - lx, this.cz - lz) < 1) base = Math.random() * Math.PI * 2;
     const dist = this.r * B.arena.bossSpawnFrac;
     const rad = CONFIG.enemy.radius * 2.9 + (type === 'twins' ? B.twins.spawnGap / 2 : 0);
     let x = this.cx + Math.sin(base) * dist;
@@ -427,7 +525,7 @@ export class BossDirector {
     const px = Math.cos(base);
     const pz = -Math.sin(base);
     const slot = this.slot;
-    if (!this.sys.spawn(type, slot, x, z, px, pz, en, diff.hpMul)) return; // 下一步再試
+    if (!this.sys.spawn(type, slot, x, z, px, pz, en, hpMul)) return; // 下一步再試
     this.phase = 'fight';
     hooks.spawned(BossSystem.displayName(type), slot);
   }

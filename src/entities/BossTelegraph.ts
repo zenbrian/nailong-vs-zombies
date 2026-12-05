@@ -123,6 +123,11 @@ export class BossTelegraph {
     for (const d of this.pool) this.release(d);
   }
 
+  /** 目前畫在地上的圖形（多人同步用） */
+  forEachActive(cb: (d: Decal) => void): void {
+    for (const d of this.pool) if (d.active) cb(d);
+  }
+
   render(timeSec: number): void {
     for (const d of this.pool) {
       if (!d.active) continue;

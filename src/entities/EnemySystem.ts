@@ -336,7 +336,7 @@ export class EnemySystem {
   }
 
   /** 取得第 i 隻殭屍在本幀插值後的世界座標（供頭頂血條與手中巨石對位） */
-  /** 網路同步用：第 i 隻的狀態旗標（bit0 追擊、1 變慢、2 閃白、3 屍潮、4 冰奶、5 潮濕、6 麻痺） */
+  /** 網路同步用：第 i 隻的狀態旗標（bit0 追擊、1 變慢、2 閃白、3 屍潮、4 冰奶、5 潮濕、6 麻痺、7 Boss 發紅光） */
   netFlags(i: number): number {
     return (
       (this.state[i] === CHASE ? 1 : 0) |
@@ -345,7 +345,8 @@ export class EnemySystem {
       (this.horde[i] ? 8 : 0) |
       (this.chillT[i] > 0 ? 16 : 0) |
       (this.wetT[i] > 0 ? 32 : 0) |
-      (this.stunT[i] > 0 ? 64 : 0)
+      (this.stunT[i] > 0 ? 64 : 0) |
+      (this.glow[i] ? 128 : 0)
     );
   }
 
@@ -455,6 +456,7 @@ export class EnemySystem {
       this.chillT[j] = f & 16 ? 1 : 0;
       this.wetT[j] = f & 32 ? 1 : 0;
       this.stunT[j] = f & 64 ? 1 : 0;
+      this.glow[j] = f & 128 ? 1 : 0;
       this.maxHp[j] = 255;
       this.hp[j] = hps[j];
       this.variant[j] = this.variantBatches ? variantOf(id, this.variantBatches.length) : 0;

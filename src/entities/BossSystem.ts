@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import type { ChunkManager } from '../world/ChunkManager';
 import type { FlowField } from '../world/FlowField';
-import { ACID_GREEN, BossTelegraph, type Decal, SHOCK_ORANGE, STUN_YELLOW } from './BossTelegraph';
+import { ACID_GREEN, BossTelegraph, type Decal, type DecalShape, SHOCK_ORANGE, STUN_YELLOW } from './BossTelegraph';
 import {
   BOSS_DOG,
   BOSS_DOZER,
@@ -92,13 +92,31 @@ interface Unit {
   /** 最後一次知道的位置（死掉時給演出用） */
   x: number;
   z: number;
+  /** 鎖定的玩家（多人：每隔一段時間輪替；雙生屍兩隻盡量鎖不同人） */
+  target: Player | null;
+  retarget: number;
+}
+
+const SHAPES: readonly DecalShape[] = ['circle', 'lane', 'cone', 'ring'];
+/** 多人：每隔幾秒換一次鎖定目標 */
+const RETARGET = 6;
+
+/** 隊友端收到的酸液飛行（只有畫面） */
+interface NetShot {
+  sx: number;
+  sz: number;
+  tx: number;
+  tz: number;
+  t: number;
+  mesh: THREE.Mesh;
 }
 
 interface Shockwave {
   x: number;
   z: number;
   r: number;
-  hit: boolean;
+  /** 已經被這圈震波打到的玩家 */
+  hit: Set<Player>;
   dmg: number;
   decal: Decal;
 }
@@ -148,8 +166,6 @@ export class BossSystem implements BossControl {
   private readonly shots: AcidShot[] = [];
   private readonly pools: AcidPool[] = [];
   private readonly eggs: Egg[] = [];
-  private poolTick = 0;
-  private beamTick = 0;
   private beamOn = false;
 
   private readonly scene: THREE.Scene;
@@ -286,6 +302,8 @@ export class BossSystem implements BossControl {
         orbit: Math.random() < 0.5 ? 1 : -1,
         x: sx,
         z: sz,
+        target: null,
+        retarget: 0,
       };
       if (kind === BOSS_DOZER) {
         u.cdA = B.dozer.chargeFirst;
@@ -331,6 +349,11 @@ export class BossSystem implements BossControl {
     this.eggMesh.count = 0;
     this.beam.visible = false;
     this.beamOn = false;
+    this.poolTicks.clear();
+    this.beamTicks.clear();
+    for (const s of this.netShots) s.mesh.visible = false;
+    this.netShots.length = 0;
+    this.netBeam = null;
   }
 
   reset(): void {
@@ -424,7 +447,7 @@ export class BossSystem implements BossControl {
    */
   preStep(
     dt: number,
-    p: Player,
+    ps: readonly Player[],
     en: EnemySystem,
     arena: ArenaInfo,
     chunks: ChunkManager,
@@ -436,23 +459,28 @@ export class BossSystem implements BossControl {
     this.en = en;
     this.fx = fx;
     this.arena = arena;
-    this.lastTarget.x = p.x;
-    this.lastTarget.z = p.z;
+    this.ps = ps;
     // 這一步的位置表（Boss 本體＋蛋）
     this.idx.clear();
     for (let i = 0; i < en.count; i++) if (en.kind[i] >= BOSS_DOZER) this.idx.set(en.id[i], i);
 
-    const canTarget = p.targetable && !p.downed;
+    const cands = this.cands;
+    cands.length = 0;
+    for (const q of ps) if (q.targetable && !q.downed) cands.push(q);
     for (const u of this.units) {
       if (u.dead) continue;
       const i = this.idx.get(u.id);
       if (i === undefined) continue;
       u.x = en.x[i];
       u.z = en.z[i];
-      if (!canTarget) {
+      if (cands.length === 0) {
         u.vx = u.vz = 0;
         continue;
       }
+      this.pickTarget(u, cands, en, i, dt);
+      const p = u.target!;
+      this.lastTarget.x = p.x;
+      this.lastTarget.z = p.z;
       this.checkEnrage(u, en, i, fx);
       if (u.kind === BOSS_DOZER) this.stepDozer(u, i, dt, p, en, arena, flow, fx);
       else if (u.kind === BOSS_MOTHER) this.stepMother(u, i, dt, p, en, arena, chunks, flow, hpMul);
@@ -460,10 +488,52 @@ export class BossSystem implements BossControl {
       en.glow[i] = u.enraged || u.grief ? 1 : 0;
     }
 
-    this.stepWaves(dt, p);
-    this.stepAcid(dt, p, en, fx);
+    this.stepWaves(dt);
+    this.stepAcid(dt, en, fx);
     this.stepEggs(dt, en, chunks, hpMul, fx);
-    this.stepBeam(dt, p, en);
+    this.stepBeam(dt, en);
+  }
+
+  /** 這一步所有玩家（招式的範圍傷害打所有人） */
+  private ps: readonly Player[] = [];
+  private readonly cands: Player[] = [];
+
+  /** 選鎖定目標：單人永遠是自己；多人每 RETARGET 秒輪替（出招中不換），雙生屍兩隻盡量鎖不同人 */
+  private pickTarget(u: Unit, cands: readonly Player[], en: EnemySystem, i: number, dt: number): void {
+    u.retarget -= dt;
+    const valid = u.target !== null && cands.includes(u.target);
+    if (valid && (u.retarget > 0 || u.state !== MOVE)) return;
+    u.retarget = RETARGET;
+    if (cands.length === 1) {
+      u.target = cands[0];
+      return;
+    }
+    const other = this.partner(u)?.target ?? null;
+    let best: Player | null = null;
+    let bestD = Infinity;
+    for (const q of cands) {
+      if (q === other) continue;
+      // 近的比較容易被選中，但換人時偏好不同的人
+      let d = Math.hypot(q.x - en.x[i], q.z - en.z[i]) + (q === u.target ? 8 : 0);
+      d *= 0.7 + Math.random() * 0.6;
+      if (d < bestD) {
+        bestD = d;
+        best = q;
+      }
+    }
+    u.target = best ?? cands[0];
+  }
+
+  /** 範圍招式：所有符合條件的玩家都扣血；回傳打到幾個 */
+  private hitAll(dmg: number, inside: (q: Player) => boolean): number {
+    let n = 0;
+    for (const q of this.ps) {
+      if (q.downed || q.hp <= 0) continue;
+      if (!inside(q)) continue;
+      q.takeDamage(dmg);
+      n++;
+    }
+    return n;
   }
 
   private checkEnrage(u: Unit, en: EnemySystem, i: number, fx: BossFx): void {
@@ -561,7 +631,7 @@ export class BossSystem implements BossControl {
           decal.x = en.x[i];
           decal.z = en.z[i];
           decal.r = en.rad[i];
-          this.waves.push({ x: en.x[i], z: en.z[i], r: en.rad[i], hit: false, dmg: this.dmg(u, D.stompDamage, en), decal });
+          this.waves.push({ x: en.x[i], z: en.z[i], r: en.rad[i], hit: new Set(), dmg: this.dmg(u, D.stompDamage, en), decal });
           fx.impact(en.x[i], en.z[i], en.rad[i] + 1, 0.45);
           u.cdB = D.stompCd * u.cdMul;
           u.state = RECOVER;
@@ -571,12 +641,24 @@ export class BossSystem implements BossControl {
       }
       case ACT: {
         // 衝撞：先看有沒有撞到玩家，再看上一步有沒有被建築／空氣牆擋住
-        if (!u.hitDone && d < en.rad[i] + pr + 0.45) {
-          u.hitDone = true;
-          p.takeDamage(this.dmg(u, D.chargeDamage, en));
-          fx.impact(p.x, p.z, 1.2, 0.35);
-          this.endCharge(u, en, i, D);
-          break;
+        if (!u.hitDone) {
+          const reach = en.rad[i] + pr + 0.45;
+          const bx = en.x[i];
+          const bz = en.z[i];
+          let hx = 0;
+          let hz = 0;
+          const n = this.hitAll(this.dmg(u, D.chargeDamage, en), (q) => {
+            if (Math.hypot(q.x - bx, q.z - bz) >= reach) return false;
+            hx = q.x;
+            hz = q.z;
+            return true;
+          });
+          if (n > 0) {
+            u.hitDone = true;
+            fx.impact(hx, hz, 1.2, 0.35);
+            this.endCharge(u, en, i, D);
+            break;
+          }
         }
         let blocked = false;
         if (u.expect > 0 && en.stunT[i] <= 0) {
@@ -655,7 +737,7 @@ export class BossSystem implements BossControl {
     if (u.chain > 0) {
       // 狂暴：連續衝第二次（重新瞄準）
       u.chain--;
-      const p = this.lastTarget;
+      const p = u.target ?? this.lastTarget;
       this.startCharge(u, en, i, Math.atan2(p.x - en.x[i], p.z - en.z[i]), D.chargeWindup2);
       return;
     }
@@ -821,7 +903,26 @@ export class BossSystem implements BossControl {
     this.shots.push({ sx: en.x[i], sz: en.z[i], tx, tz, t: 0, dmg: this.dmg(u, M.acidImpact, en), tele, mesh });
   }
 
-  private stepAcid(dt: number, p: Player, en: EnemySystem, fx: BossFx): void {
+  /** 每個玩家各自的酸液池／光束扣血計時 */
+  private readonly poolTicks = new Map<Player, number>();
+  private readonly beamTicks = new Map<Player, number>();
+
+  /** 持續傷害區：站在裡面的玩家每 tick 秒扣一次（剛踏進去不會馬上扣滿） */
+  private tickHazard(ticks: Map<Player, number>, q: Player, inside: boolean, dt: number, tick: number, dmg: number, minLeft: number): void {
+    let t = ticks.get(q) ?? 0;
+    if (inside) {
+      t -= dt;
+      if (t <= 0) {
+        t = tick;
+        q.takeHazardDamage(dmg);
+      }
+    } else {
+      t = Math.max(minLeft, t - dt);
+    }
+    ticks.set(q, t);
+  }
+
+  private stepAcid(dt: number, en: EnemySystem, fx: BossFx): void {
     const M = CONFIG.boss.mother;
     const pr = CONFIG.player.radius;
     for (let k = this.shots.length - 1; k >= 0; k--) {
@@ -830,7 +931,7 @@ export class BossSystem implements BossControl {
       s.tele.fill = s.t / M.acidFlight;
       if (s.t < M.acidFlight) continue;
       // 落地：直接砸到扣一次血，並留下酸液池
-      if (Math.hypot(p.x - s.tx, p.z - s.tz) < M.acidRadius + pr * 0.5) p.takeDamage(s.dmg);
+      this.hitAll(s.dmg, (q) => Math.hypot(q.x - s.tx, q.z - s.tz) < M.acidRadius + pr * 0.5);
       this.tele.release(s.tele);
       s.mesh.visible = false;
       const decal = this.tele.take('circle', ACID_GREEN);
@@ -845,7 +946,6 @@ export class BossSystem implements BossControl {
       fx.impact(s.tx, s.tz, M.acidRadius * 0.6, 0.12);
       this.shots.splice(k, 1);
     }
-    let inPool = false;
     for (let k = this.pools.length - 1; k >= 0; k--) {
       const q = this.pools[k];
       q.life -= dt;
@@ -855,18 +955,13 @@ export class BossSystem implements BossControl {
         continue;
       }
       q.decal.opacity = 0.42 * Math.min(1, q.life / 0.8);
-      if (Math.hypot(p.x - q.x, p.z - q.z) < M.acidRadius + pr * 0.4) inPool = true;
     }
-    if (inPool) {
-      this.poolTick -= dt;
-      if (this.poolTick <= 0) {
-        this.poolTick = M.acidTick;
-        // 酸液池的傷害只吃出場順序倍率（Boss 死了池子也還在的話照算）
-        const mul = (CONFIG.boss.slotDamageMul[this.slot] ?? 1) * en.difficulty.damageMul;
-        p.takeHazardDamage(M.acidDps * M.acidTick * mul);
-      }
-    } else {
-      this.poolTick = Math.max(0.15, this.poolTick - dt);
+    // 酸液池的傷害只吃出場順序倍率（Boss 死了池子也還在的話照算）
+    const mul = (CONFIG.boss.slotDamageMul[this.slot] ?? 1) * en.difficulty.damageMul;
+    for (const pl of this.ps) {
+      let inPool = false;
+      for (const q of this.pools) if (Math.hypot(pl.x - q.x, pl.z - q.z) < M.acidRadius + pr * 0.4) inPool = true;
+      this.tickHazard(this.poolTicks, pl, inPool, dt, M.acidTick, M.acidDps * M.acidTick * mul, 0.15);
     }
   }
 
@@ -990,10 +1085,14 @@ export class BossSystem implements BossControl {
         if (u.move === 'smash') {
           u.tele = this.tele.release(u.tele);
           // 扇形內：距離與角度都在範圍內
-          const ang = Math.abs(angleDiff(Math.atan2(dx, dz), u.a));
-          if (d <= T.smashRange + pr && (ang <= T.smashHalfAngle || d < en.rad[i] + pr + 0.3)) {
-            p.takeDamage(this.dmg(u, T.smashDamage, en));
-          }
+          const bx = en.x[i];
+          const bz = en.z[i];
+          const close = en.rad[i] + pr + 0.3;
+          this.hitAll(this.dmg(u, T.smashDamage, en), (q) => {
+            const qd = Math.hypot(q.x - bx, q.z - bz);
+            const ang = Math.abs(angleDiff(Math.atan2(q.x - bx, q.z - bz), u.a));
+            return qd <= T.smashRange + pr && (ang <= T.smashHalfAngle || qd < close);
+          });
           fx.impact(en.x[i] + Math.sin(u.a) * T.smashRange * 0.55, en.z[i] + Math.cos(u.a) * T.smashRange * 0.55, 2.6, 0.5);
           if (iron) u.cdA = T.smashCd * u.cdMul;
           else u.cdC = T.smashCd * u.cdMul;
@@ -1031,7 +1130,7 @@ export class BossSystem implements BossControl {
         if (u.timer > 0) break;
         u.vx = u.vz = 0;
         u.tele = this.tele.release(u.tele);
-        if (Math.hypot(p.x - u.tx, p.z - u.tz) < T.leapRadius + pr * 0.5) p.takeDamage(this.dmg(u, T.leapDamage, en));
+        this.hitAll(this.dmg(u, T.leapDamage, en), (q) => Math.hypot(q.x - u.tx, q.z - u.tz) < T.leapRadius + pr * 0.5);
         fx.impact(u.tx, u.tz, T.leapRadius, 0.45);
         if (iron) u.cdC = T.leapCd * u.cdMul;
         else u.cdA = T.leapCd * u.cdMul;
@@ -1048,7 +1147,7 @@ export class BossSystem implements BossControl {
   }
 
   /** 雙生屍之間的光束：兩隻都活著時存在，玩家碰到會一直扣血 */
-  private stepBeam(dt: number, p: Player, en: EnemySystem): void {
+  private stepBeam(dt: number, en: EnemySystem): void {
     this.beamOn = false;
     if (this.type !== 'twins' || this.units.length < 2 || this.units[0].dead || this.units[1].dead) return;
     const ia = this.idx.get(this.units[0].id);
@@ -1056,27 +1155,25 @@ export class BossSystem implements BossControl {
     if (ia === undefined || ib === undefined) return;
     this.beamOn = true;
     const T = CONFIG.boss.twins;
-    const d = segDist(p.x, p.z, en.x[ia], en.z[ia], en.x[ib], en.z[ib]);
-    if (d < T.beamWidth + CONFIG.player.radius) {
-      this.beamTick -= dt;
-      if (this.beamTick <= 0) {
-        this.beamTick = T.beamTick;
-        p.takeHazardDamage(T.beamDamage * (CONFIG.boss.slotDamageMul[this.slot] ?? 1) * en.difficulty.damageMul);
-      }
-    } else {
-      this.beamTick = Math.max(0.1, this.beamTick - dt);
+    const dmg = T.beamDamage * (CONFIG.boss.slotDamageMul[this.slot] ?? 1) * en.difficulty.damageMul;
+    for (const q of this.ps) {
+      const d = segDist(q.x, q.z, en.x[ia], en.z[ia], en.x[ib], en.z[ib]);
+      this.tickHazard(this.beamTicks, q, d < T.beamWidth + CONFIG.player.radius, dt, T.beamTick, dmg, 0.1);
     }
   }
 
-  private stepWaves(dt: number, p: Player): void {
+  private stepWaves(dt: number): void {
     const D = CONFIG.boss.dozer;
     const pr = CONFIG.player.radius;
     for (let k = this.waves.length - 1; k >= 0; k--) {
       const w = this.waves[k];
       w.r += D.stompSpeed * dt;
-      if (!w.hit && Math.abs(Math.hypot(p.x - w.x, p.z - w.z) - w.r) < D.stompWidth / 2 + pr) {
-        w.hit = true;
-        p.takeDamage(w.dmg);
+      for (const q of this.ps) {
+        if (w.hit.has(q) || q.downed) continue;
+        if (Math.abs(Math.hypot(q.x - w.x, q.z - w.z) - w.r) < D.stompWidth / 2 + pr) {
+          w.hit.add(q);
+          q.takeDamage(w.dmg);
+        }
       }
       w.decal.r = w.r;
       w.decal.opacity = 0.85 * Math.min(1, (D.stompRadius - w.r) / 3 + 0.2);
@@ -1087,6 +1184,71 @@ export class BossSystem implements BossControl {
     }
   }
 
+  // ── 多人同步（房主 → 隊友：只有畫面，傷害都是房主算） ──
+
+  private netAt = 0;
+  private netBeam: number[] | null = null;
+  private readonly netShots: NetShot[] = [];
+
+  /** 房主：目前的預警圖形、酸液、蛋、光束 */
+  netView(): unknown[] | null {
+    if (!this.type) return null;
+    const r2 = (v: number): number => Math.round(v * 100) / 100;
+    const dec: number[] = [];
+    this.tele.forEachActive((d) => {
+      dec.push(SHAPES.indexOf(d.shape), d.color, r2(d.x), r2(d.z), r2(d.a), r2(d.r), r2(d.len), r2(d.w), r2(d.half), r2(d.fill), r2(d.opacity), d.pulse);
+    });
+    const sh: number[] = [];
+    for (const s of this.shots) sh.push(r2(s.sx), r2(s.sz), r2(s.tx), r2(s.tz), r2(s.t));
+    const eg: number[] = [];
+    for (const e of this.eggs) eg.push(e.id, r2(e.t));
+    const beam = this.beamOn && this.units.length >= 2 ? [this.units[0].id, this.units[1].id] : 0;
+    return [dec, sh, eg, beam];
+  }
+
+  /** 隊友：照房主送來的畫面擺好（v = null：Boss 不在場上） */
+  applyNet(v: unknown, en: EnemySystem): void {
+    this.en = en;
+    this.netAt = performance.now() / 1000;
+    this.tele.releaseAll();
+    for (const s of this.netShots) s.mesh.visible = false;
+    this.netShots.length = 0;
+    this.eggs.length = 0;
+    this.netBeam = null;
+    if (!Array.isArray(v) || v.length < 4) return;
+    const num = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+    const dec = Array.isArray(v[0]) ? (v[0] as unknown[]) : [];
+    for (let k = 0; k + 11 < dec.length; k += 12) {
+      const shape = SHAPES[num(dec[k]) | 0];
+      if (!shape) continue;
+      const d = this.tele.take(shape, num(dec[k + 1]));
+      d.x = num(dec[k + 2]);
+      d.z = num(dec[k + 3]);
+      d.a = num(dec[k + 4]);
+      d.r = num(dec[k + 5]);
+      d.len = num(dec[k + 6]);
+      d.w = num(dec[k + 7]);
+      d.half = num(dec[k + 8]);
+      d.fill = num(dec[k + 9]);
+      d.opacity = num(dec[k + 10]);
+      d.pulse = num(dec[k + 11]);
+    }
+    const sh = Array.isArray(v[1]) ? (v[1] as unknown[]) : [];
+    for (let k = 0; k + 4 < sh.length && this.netShots.length < 24; k += 5) {
+      let mesh = this.blobPool.find((m) => !m.visible);
+      if (!mesh) {
+        mesh = new THREE.Mesh(this.blobGeo, this.blobMat);
+        this.scene.add(mesh);
+        this.blobPool.push(mesh);
+      }
+      mesh.visible = true;
+      this.netShots.push({ sx: num(sh[k]), sz: num(sh[k + 1]), tx: num(sh[k + 2]), tz: num(sh[k + 3]), t: num(sh[k + 4]), mesh });
+    }
+    const eg = Array.isArray(v[2]) ? (v[2] as unknown[]) : [];
+    for (let k = 0; k + 1 < eg.length && this.eggs.length < MAX_EGGS; k += 2) this.eggs.push({ id: num(eg[k]), t: num(eg[k + 1]) });
+    if (Array.isArray(v[3]) && v[3].length === 2) this.netBeam = [num(v[3][0]), num(v[3][1])];
+  }
+
   // ── 畫面 ──
 
   render(alpha: number, timeSec: number): void {
@@ -1094,8 +1256,14 @@ export class BossSystem implements BossControl {
     this.tele.render(timeSec);
     // 酸液飛行：拋物線
     const M = CONFIG.boss.mother;
+    const since = this.netAt > 0 ? performance.now() / 1000 - this.netAt : 0;
     for (const s of this.shots) {
       const u = Math.min(1, s.t / M.acidFlight);
+      s.mesh.position.set(s.sx + (s.tx - s.sx) * u, 1.2 + 5 * u * (1 - u), s.sz + (s.tz - s.sz) * u);
+    }
+    for (const s of this.netShots) {
+      const u = Math.min(1, (s.t + since) / M.acidFlight);
+      s.mesh.visible = u < 1;
       s.mesh.position.set(s.sx + (s.tx - s.sx) * u, 1.2 + 5 * u * (1 - u), s.sz + (s.tz - s.sz) * u);
     }
     if (!en) return;
@@ -1107,7 +1275,7 @@ export class BossSystem implements BossControl {
       const i = en.indexOfId(e.id);
       if (i < 0 || en.kind[i] !== EGG) continue;
       en.getRenderPos(i, alpha, this.pos);
-      const k = 1 - Math.max(0, e.t) / M.eggHatch;
+      const k = 1 - Math.max(0, e.t - since) / M.eggHatch;
       const wob = Math.sin(timeSec * (6 + k * 22)) * 0.06 * (0.3 + k * 1.7);
       d.position.set(this.pos.x, 0, this.pos.z);
       d.rotation.set(wob, 0, wob * 0.7);
@@ -1126,9 +1294,10 @@ export class BossSystem implements BossControl {
       if (this.eggMesh.instanceColor) this.eggMesh.instanceColor.needsUpdate = true;
     }
     // 光束
-    if (this.beamOn && this.units.length >= 2) {
-      const ia = en.indexOfId(this.units[0].id);
-      const ib = en.indexOfId(this.units[1].id);
+    const beamIds = this.netBeam ?? (this.beamOn && this.units.length >= 2 ? [this.units[0].id, this.units[1].id] : null);
+    if (beamIds) {
+      const ia = en.indexOfId(beamIds[0]);
+      const ib = en.indexOfId(beamIds[1]);
       if (ia >= 0 && ib >= 0) {
         en.getRenderPos(ia, alpha, this.pos);
         en.getRenderPos(ib, alpha, this.pos2);

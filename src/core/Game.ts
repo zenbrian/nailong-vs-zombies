@@ -156,18 +156,43 @@ export class Game {
   private readonly genHooks: GeneratorHooks = {
     start: (x, z) => {
       this.spawner.startGenWave(x, z, this.diff, CONFIG.generator.waveMul);
-      this.bossHud.announce('發電機修理中！', '清光來襲的殭屍就能修好', 2.6);
-      this.audio.waveWarning();
+      this.genStartFx();
+      if (this.mode === 'host') this.session?.send({ t: 'gen', e: 'start' });
     },
     repaired: (x, z) => {
-      this.particles.sparkle(x, 1.4, z, 0xffd23f);
-      this.particles.sparkle(x, 2.4, z, 0xfff2a8);
-      this.rig.addTrauma(0.2);
-      this.bossHud.announce('發電機修好了！', '獲得一次升級', 2.2, 'good');
-      this.local.progression.grantLevel();
+      this.genDoneFx(x, z);
+      if (this.mode === 'host') this.session?.send({ t: 'gen', e: 'done', x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 });
     },
     spark: (x, z) => this.particles.sparkle(x, 2.0, z, 0xffb347),
   };
+  private genStartFx(): void {
+    this.bossHud.announce('發電機修理中！', '清光來襲的殭屍就能修好', 2.6);
+    this.audio.waveWarning();
+  }
+  /** 修好：每個人都升一級 */
+  private genDoneFx(x: number, z: number): void {
+    this.particles.sparkle(x, 1.4, z, 0xffd23f);
+    this.particles.sparkle(x, 2.4, z, 0xfff2a8);
+    this.rig.addTrauma(0.2);
+    this.bossHud.announce('發電機修好了！', '獲得一次升級', 2.2, 'good');
+    this.local.progression.grantLevel();
+  }
+  /** 隊友端：房主送來的發電機屍潮剩幾隻 */
+  private netGenLeft = 0;
+  /** 房主：Boss／發電機畫面多久送一次 */
+  private bossNetTimer = 0;
+  /** 多人：Boss 血量的人數倍率（已除掉 hpMul） */
+  private bossTeamMul = 1;
+  /** Boss 演出（不轉送的本機版本；隊友收到房主的事件時呼叫） */
+  private bossFx!: BossHooks;
+  private readonly onlineBuf: Player[] = [];
+  /** 線上的玩家（斷線的人不算進毒圈、不會被 Boss 鎖定） */
+  private onlinePlayers(): readonly Player[] {
+    const b = this.onlineBuf;
+    b.length = 0;
+    for (const q of this.players) if (this.isOnline(q)) b.push(q);
+    return b.length > 0 ? b : this.players;
+  }
   private readonly bossHooks: BossHooks;
   /** 打倒最後一隻 Boss 後，過幾秒才跳通關畫面（讓爆炸演出播完） */
   private victoryDelay = 0;
@@ -329,7 +354,7 @@ export class Game {
     this.hud.setVisible(false);
     this.bossHud = new BossHud(root);
     this.genHud = new GeneratorHud(root);
-    this.bossHooks = {
+    const bossFx: BossHooks = {
       announce: () => {
         this.bossHud.announce('⚠ 一分鐘後 Boss 來襲', '往圈內集合！待在圈外會扣血', 4.2);
         this.audio.waveWarning();
@@ -367,10 +392,15 @@ export class Game {
       },
       stunned: () => this.bossHud.announce('撞牆暈眩！', '現在打牠傷害加重', 1.6, 'good'),
       defeated: (slot, cleared) => {
+        // 每個人自己的獎勵：最後一隻 = 奶糖直接入袋；其他 = 保底升一級，而且這次一定有一張金卡（金卡全拿過就沒有）
+        const prog = this.local.progression;
         if (cleared) {
+          this.local.candies += CONFIG.boss.rewardCandies;
           this.bossHud.announce('全部 Boss 擊倒！', '通關！', 2.4, 'good');
           this.victoryDelay = 2.4;
         } else {
+          prog.specials.force = 'gold';
+          prog.addXp(Math.max(1, prog.xpToNext() - prog.xp));
           this.bossHud.announce(
             `擊倒 Boss！（${slot + 1} / ${CONFIG.boss.count}）`,
             `下一隻 Boss ${fmtTime(CONFIG.boss.interval)} 後出現`,
@@ -383,6 +413,20 @@ export class Game {
         this.rig.addTrauma(0.5);
       },
     };
+    this.bossFx = bossFx;
+    // 房主：本機演出之後，同一個事件轉送給隊友（隊友收到後呼叫 bossFx 同名函式）
+    const wrapped = {} as Record<string, (...a: unknown[]) => void>;
+    for (const k of Object.keys(bossFx)) {
+      const f = (bossFx as unknown as Record<string, (...a: unknown[]) => void>)[k];
+      wrapped[k] = (...a: unknown[]) => {
+        f(...a);
+        if (this.mode === 'host') {
+          const r = a.map((v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v));
+          this.session?.send({ t: 'boss', e: k, a: r });
+        }
+      };
+    }
+    this.bossHooks = wrapped as unknown as BossHooks;
     this.titleScreen = new TitleScreen(root, save);
     const syncAudioUi = (): void => {
       this.hud.setSfxMuted(this.audio.sfxMuted);
@@ -525,8 +569,10 @@ export class Game {
     if (mp) this.hostReceive(dt);
     difficultyAt(this.time, this.diff, this.difficultyId);
     if (mp) this.applyTeamScaling();
-    // Boss（目前只有單人）
-    const bossOn = !mp && CONFIG.boss.enabled;
+    // Boss（單人＋多人房主；隊友端跟著房主的畫面）
+    const bossOn = CONFIG.boss.enabled;
+    const live = mp ? this.onlinePlayers() : this.players;
+    const bossHp = this.diff.hpMul * (mp ? this.bossTeamMul : 1);
 
     // 1. 用目前位置建空間雜湊（本步的瞄準、殭屍互推、子彈判定都用它）
     this.hash.build(en.x, en.z, en.count);
@@ -542,7 +588,7 @@ export class Game {
     const wasInsideArena = this.boss.isInside(p.x, p.z, CONFIG.player.radius);
     p.update(dt, this.intent, this.chunks);
     if (bossOn) this.boss.constrainPlayer(p, wasInsideArena); // 空氣牆：只進不出
-    if (!mp) this.generators.collide(p, CONFIG.player.radius);
+    this.generators.collide(p, CONFIG.player.radius);
     if (!wasExhausted && p.exhausted) this.audio.exhausted();
     if (mp) this.applyTether();
     // 區塊載入屬於遊戲邏輯（會觸發刷怪），放在邏輯步裡，不依賴畫面是否有在畫
@@ -555,7 +601,7 @@ export class Game {
     }
     en.attacker = this.mySlot;
     // Boss 招式（決定 Boss 這一步想怎麼走、預警與招式傷害）
-    if (bossOn) this.boss.preStep(dt, p, en, this.chunks, useFlow ? this.flow : undefined, this.diff, this.bossHooks);
+    if (bossOn) this.boss.preStep(dt, live, en, this.chunks, useFlow ? this.flow : undefined, bossHp, this.bossHooks);
     en.update(dt, this.players, this.hash, this.chunks, useFlow ? this.flow : undefined);
     en.attacker = this.mySlot;
     this.boulders.update(dt, p, this.particles, {
@@ -564,7 +610,7 @@ export class Game {
         this.audio.boulderImpact();
       },
     });
-    if (bossOn) this.boss.update(dt, this.players, p, en, this.chunks, this.diff, this.bossHooks);
+    if (bossOn) this.boss.update(dt, live, p, en, this.chunks, bossHp, this.bossHooks);
     this.localContactFx(lastStandMul);
     if (!p.downed) this.stepLocalWeapons(dt);
 
@@ -583,11 +629,17 @@ export class Game {
       if (mp) this.session?.send({ t: 'wave', e: 'spawn', bh: this.spawner.lastWaveHadBehemoth });
     }
     this.updateBgmIntensity(dt, this.spawner.waveIncoming);
-    // 發電機（單人）：Boss 預警與 Boss 戰期間不生成、也不能開始修
-    if (!mp) {
-      const genOk = this.boss.phase === 'idle';
-      const left = this.spawner.genWavePending + en.countGenHorde();
-      this.generators.update(dt, this.time, p.x, p.z, !p.downed, genOk, left, this.genHooks);
+    // 發電機：Boss 預警與 Boss 戰期間不生成、也不能開始修
+    const genLeft = this.spawner.genWavePending + en.countGenHorde();
+    this.generators.update(dt, this.time, live, this.boss.phase === 'idle', genLeft, this.genHooks);
+    this.generators.tickFx(dt, p.x, p.z, this.genHooks);
+    // 房主：每秒 10 次把 Boss／毒圈／發電機的畫面送給隊友
+    if (mp) {
+      this.bossNetTimer -= dt;
+      if (this.bossNetTimer <= 0) {
+        this.bossNetTimer = 0.1;
+        this.session?.send({ t: 'bv', b: this.boss.netView(), g: this.generators.netView(), gl: genLeft });
+      }
     }
 
     // 5. 子彈與扇形光波：移動 → 判定 → 發射新的
@@ -634,15 +686,10 @@ export class Game {
           // 雙生屍要兩隻都倒才算打倒；最後一隻打完就直接通關，奶糖直接入袋；其他的掉在地上＋保底升一級
           if (!this.boss.onBossUnitKilled(en.id[i], en, this.bossHooks)) {
             // 只倒了一隻（另一隻悲憤）
-          } else if (this.boss.cleared) {
-            this.local.candies += CONFIG.boss.rewardCandies;
-          } else {
+          } else if (!this.boss.cleared) {
+            // 獎勵（保底升級）在 bossHooks.defeated 裡給每個人；地上再掉奶糖和愛心
             this.pickups.spawnCandies(CONFIG.boss.rewardCandies, en.x[i], en.z[i], 1.4);
             this.pickups.spawn(HEAL, en.x[i], en.z[i]);
-            // 保底升一級，而且這次升級一定有一張金卡（金卡全拿過就沒有）
-            const prog = this.local.progression;
-            prog.specials.force = 'gold';
-            prog.addXp(Math.max(1, prog.xpToNext() - prog.xp));
           }
         } else if (isBehemoth) {
           this.particles.boulderSmash(en.x[i], en.z[i], 1.5);
@@ -665,6 +712,11 @@ export class Game {
     if (mp) {
       this.stepLocalMp(dt);
       this.hostPostStep(dt);
+      // 打倒最後一隻 Boss：全隊一起通關
+      if (this.boss.cleared && this.state === 'playing') {
+        this.victoryDelay -= dt;
+        if (this.victoryDelay <= 0) this.hostVictory();
+      }
     } else if (p.hp <= 0) this.gameOver();
     else if (this.boss.cleared) {
       this.victoryDelay -= dt;
@@ -837,8 +889,8 @@ export class Game {
       this.waveRushTimer > 0 ||
       fx.has('berserk') ||
       fx.has('adrenaline') ||
-      (this.mode === 'sp' &&
-        (this.boss.fighting || (this.boss.phase === 'warn' && this.boss.secondsToBoss <= CONFIG.boss.countdownFrom)))
+      this.boss.fighting ||
+      (this.boss.phase === 'warn' && this.boss.secondsToBoss <= CONFIG.boss.countdownFrom)
         ? 2
         : this.time >= 60 || this.enemies.count >= 24
           ? 1
@@ -1302,7 +1354,7 @@ export class Game {
   private updateZoneGuide(): void {
     const p = this.local.player;
     const active =
-      this.mode === 'sp' && (this.state === 'playing' || this.state === 'levelup') && this.boss.target(this.zoneTarget);
+      (this.state === 'playing' || this.state === 'levelup') && this.boss.target(this.zoneTarget);
     const t = this.zoneTarget;
     const dist = active ? Math.hypot(p.viewX - t.x, p.viewZ - t.z) - t.r : 0;
     // 進到圈內 1 公尺以上才收起來，避免在圈邊來回閃
@@ -1325,9 +1377,10 @@ export class Game {
   /** 發電機提示：畫面外的發電機 → 邊緣箭頭；修理中 → 上方剩幾隻 */
   private updateGenHud(): void {
     const p = this.local.player;
-    const on = this.mode === 'sp' && (this.state === 'playing' || this.state === 'paused' || this.state === 'levelup');
+    const on = this.state === 'playing' || this.state === 'paused' || this.state === 'levelup';
     const rep = on ? this.generators.repairing : null;
-    this.genHud.setStatus(rep ? this.spawner.genWavePending + this.enemies.countGenHorde() : -1);
+    const left = this.mode === 'client' ? this.netGenLeft : this.spawner.genWavePending + this.enemies.countGenHorde();
+    this.genHud.setStatus(rep ? left : -1);
     if (on && !p.downed && this.generators.nearestBroken(p.viewX, p.viewZ, this.genPt)) {
       const t = this.genPt;
       this.rig.toScreen(t.x, 1, t.z, this.screenPt);
@@ -1505,7 +1558,10 @@ export class Game {
     this.spawner.reset();
     // 單人 Boss 模式：屍潮固定排在每個 Boss 週期中段，跟 Boss 錯開
     // （Boss 戰時兩個時鐘都停，所以一直對得上：75 秒屍潮 → 150 秒廣播 → 210 秒 Boss）
-    if (this.mode === 'sp' && CONFIG.boss.enabled) this.spawner.setWaveSchedule(CONFIG.boss.waveAt, CONFIG.boss.interval);
+    if (this.mode !== 'client' && CONFIG.boss.enabled) this.spawner.setWaveSchedule(CONFIG.boss.waveAt, CONFIG.boss.interval);
+    this.netGenLeft = 0;
+    this.bossNetTimer = 0;
+    this.bossTeamMul = 1;
     if (freshMap) {
       this.chunks.reset(seed);
       this.chunks.update(this.local.player.x, this.local.player.z); // 重新載入開局區塊 → 觸發開局刷怪
@@ -1678,7 +1734,7 @@ export class Game {
         return;
       }
       if (msg.t === 'over') {
-        this.showMpGameOver(msg.stats as MpResultRow[], Number(msg.time) || this.time);
+        this.showMpGameOver(msg.stats as MpResultRow[], Number(msg.time) || this.time, msg.clear === true);
         return;
       }
       if (msg.t === 'room') {
@@ -1865,6 +1921,7 @@ export class Game {
     this.diff.hpMul *= sc.hpMul[k];
     // 除掉已乘上的 hpMul，讓巨石巨屍只套用 behemothHp 倍率、不重複疊乘
     this.spawner.behemothHpMul = sc.behemothHp[k] / sc.hpMul[k];
+    this.bossTeamMul = sc.bossHp[k] / sc.hpMul[k];
     this.pickups.playerCount = n;
   }
 
@@ -2183,10 +2240,15 @@ export class Game {
     this.readInput();
     const lastStandMul = this.updateLocalBuffs(dt);
     const wasExhausted = p.exhausted;
-    p.godMode = this.debugInvincible;
+    p.godMode = this.debugInvincible || this.boss.cleared;
+    const wasInsideArena = this.boss.isInside(p.x, p.z, CONFIG.player.radius);
     p.update(dt, this.intent, this.chunks);
+    this.boss.constrainPlayer(p, wasInsideArena); // 空氣牆：只進不出（每個人擋自己）
+    this.generators.collide(p, CONFIG.player.radius);
     if (!wasExhausted && p.exhausted) this.audio.exhausted();
     this.applyTether();
+    this.boss.clientStep(dt, p);
+    this.generators.tickFx(dt, p.x, p.z, this.genHooks);
     this.updateChunksMulti();
     en.attacker = this.mySlot;
     this.boulders.update(dt, p, this.particles, {
@@ -2264,6 +2326,24 @@ export class Game {
         case 'wave':
           if (msg.e === 'spawn') this.onWaveSpawned(msg.bh === true);
           break;
+        case 'bv':
+          this.boss.applyNet(msg.b, this.enemies);
+          this.generators.applyNet(msg.g);
+          this.netGenLeft = Math.max(0, Number(msg.gl) | 0);
+          break;
+        case 'boss': {
+          // 房主的 Boss 事件：照名字呼叫本機的演出（只接受 bossFx 裡有的名字）
+          const name = String(msg.e);
+          const f = Object.prototype.hasOwnProperty.call(this.bossFx, name)
+            ? (this.bossFx as unknown as Record<string, (...a: unknown[]) => void>)[name]
+            : null;
+          if (f && Array.isArray(msg.a)) f(...(msg.a as unknown[]).slice(0, 4));
+          break;
+        }
+        case 'gen':
+          if (msg.e === 'start') this.genStartFx();
+          else if (msg.e === 'done') this.genDoneFx(Number(msg.x) || 0, Number(msg.z) || 0);
+          break;
         case 'revived':
           this.reviveLocal();
           break;
@@ -2338,7 +2418,19 @@ export class Game {
     this.showMpGameOver(rows, this.time);
   }
 
-  private showMpGameOver(rows: MpResultRow[], time: number): void {
+  /** 房主：打倒全部 Boss，全隊通關 */
+  private hostVictory(): void {
+    const s = this.session;
+    if (!s) return;
+    const rows: MpResultRow[] = s.lobby.players.map((lp) => {
+      const st = this.mpStats.get(lp.slot) ?? { kills: 0, downs: 0, revives: 0, level: 1, candies: 0 };
+      return { slot: lp.slot, name: lp.name, color: lp.color, kills: st.kills, level: st.level, downs: st.downs, revives: st.revives };
+    });
+    s.send({ t: 'over', stats: rows, time: this.time, clear: true });
+    this.showMpGameOver(rows, this.time, true);
+  }
+
+  private showMpGameOver(rows: MpResultRow[], time: number, clear = false): void {
     if (this.state === 'gameover') return;
     this.state = 'gameover';
     this.releaseInputs();
@@ -2348,8 +2440,13 @@ export class Game {
     this.hud.hideSynergyBanner();
     this.team.setDowned(false, 0, 0, false);
     this.audio.stopBgm(0.35);
-    this.audio.gameOver(false);
-    const res = recordMultiplayerCandies(this.local.candies, this.difficultyId);
+    if (clear) this.audio.levelUp('gold');
+    this.audio.gameOver(clear);
+    this.bossHud.reset();
+    this.genHud.reset();
+    // 通關：每個人都記一次通關（可能解鎖下一個難度），奶糖多拿通關獎勵
+    const cl = clear ? recordClear(this.difficultyId, time) : null;
+    const res = recordMultiplayerCandies(this.local.candies + (clear ? CONFIG.boss.clearCandies : 0), this.difficultyId);
     const mode = getDifficultyMode(this.difficultyId);
     const host = this.mode === 'host';
     const safe = Array.isArray(rows) ? rows : [];
@@ -2367,8 +2464,9 @@ export class Game {
         ? `<b class="go-candy-formula">+${res.finalCandies}<small>${res.baseCandies}×${res.candyMul}</small></b>`
         : `<b>+${res.finalCandies}</b>`;
     this.gameOverOverlay.innerHTML =
-      `<div class="px-title big">GAME OVER</div>` +
-      `<div class="ov-sub">全員倒下了　<span class="go-diff" style="--diff-color:${mode.color}">${mode.label}</span>　存活 ${fmtTime(time)}</div>` +
+      (clear ? `<div class="px-title big clear-title">CLEAR!</div>` : `<div class="px-title big">GAME OVER</div>`) +
+      `<div class="ov-sub">${clear ? `打倒了 ${CONFIG.boss.count} 隻 Boss` : '全員倒下了'}　<span class="go-diff" style="--diff-color:${mode.color}">${mode.label}</span>　${clear ? '通關' : '存活'} ${fmtTime(time)}</div>` +
+      (cl?.unlocked ? `<div class="go-unlock">🔓 解鎖新難度「${getDifficultyMode(cl.unlocked).label}」！</div>` : '') +
       `<table class="go-team px-box"><tr><th>玩家</th><th>等級</th><th>擊殺</th><th>救人</th><th>倒地</th></tr>${table}</table>` +
       `<div class="go-candy">你的奶糖 ${candyDisplay}　存款 ${res.candyBank}</div>` +
       `<div class="go-actions">` +
@@ -2525,7 +2623,7 @@ export class Game {
     // Boss：毒圈動畫、下方血條
     this.boss.render(a, performance.now() / 1000);
     let bars = 0;
-    if (this.mode === 'sp' && (this.state === 'playing' || this.state === 'paused' || this.state === 'levelup')) {
+    if (this.state === 'playing' || this.state === 'paused' || this.state === 'levelup') {
       bars = this.boss.bars(this.bossBars);
     }
     this.bossHud.setBars(this.bossBars, bars);
