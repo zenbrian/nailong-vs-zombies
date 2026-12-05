@@ -535,7 +535,7 @@ export const CONFIG = {
    */
   generator: {
     enabled: true,
-    chunkChance: 0.05, // 每個新載入的區塊有機率出現一台
+    chunkChance: 0.15, // 每個新載入的區塊有機率出現一台（原 0.05 太少見）
     firstAt: 30, // 開局幾秒後才會開始出現
     maxBroken: 2, // 場上同時最多幾台還沒修好的
     minGap: 60, // 兩台之間至少隔幾秒才會再生成
