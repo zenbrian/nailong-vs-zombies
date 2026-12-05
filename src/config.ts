@@ -568,6 +568,8 @@ export const CONFIG = {
     // 依出場順序（第 1／2／3 隻）的倍率；血量另外會乘上當下難度的 hpMul（已隨時間成長），所以這裡不用拉太開
     slotHpMul: [0.75, 1.3, 2] as readonly number[], // 第 1 隻比較弱、之後拉大（原 1 / 1.25 / 1.6）
     slotDamageMul: [0.8, 1.15, 1.5] as readonly number[], // 原 1 / 1.15 / 1.3
+    // 招式冷卻在預警／出招／收招期間也會倒數；收招回到走路後每招至少再等 moveGap 秒
+    moveGap: 0.8,
     slotCdMul: [1.15, 0.9, 0.75] as readonly number[], // 招式冷卻（越大越慢出招；原 1 / 0.9 / 0.8）
     // 2026-12 Boss 調整：血量 −30%（鐵棺 −40%）、招式冷卻 ×0.85、傷害 +20%，拿掉狂暴（太強）
     // 狂暴（第 3 隻推土巨屍、屍母血量低於一半）：目前關閉；雙生屍沒有狂暴，悲憤照舊
@@ -580,7 +582,7 @@ export const CONFIG = {
     dozer: {
       name: '推土巨屍',
       chargeFirst: 3, // 登場後幾秒第一次衝撞
-      chargeCd: 6, // 原 7
+      chargeCd: 5, // 原 7 → 6 → 5
       chargeWindup: 1.0, // 地上紅色長條預警
       chargeWindup2: 0.6, // 狂暴時第二次衝撞的預警
       chargeMinDist: 4,
@@ -591,7 +593,7 @@ export const CONFIG = {
       wallStun: 2, // 撞牆暈眩秒數
       stunTakenMul: 1.5, // 暈眩時受到的傷害倍率
       recover: 0.6,
-      stompCd: 6.8, // 原 8
+      stompCd: 5.5, // 原 8 → 6.8 → 5.5
       stompRange: 8, // 玩家在這個距離內才會踏地
       // 踏地：朝玩家方向的扇形（原本是往外擴散的整圈震波，跑不掉也閃不掉），預警時往旁邊閃出扇形就躲得掉
       stompWindup: 1.0, // 原 0.8
@@ -605,7 +607,7 @@ export const CONFIG = {
       preferDist: 10,
       retreatDist: 7,
       eggFirst: 4,
-      eggCd: 11, // 原 13
+      eggCd: 10, // 原 13 → 11 → 10
       eggMin: 3,
       eggMax: 5,
       eggSpread: 3.4, // 蛋放在身邊多遠
@@ -634,7 +636,7 @@ export const CONFIG = {
       smashDamage: 24, // 原 20
       guardFrac: 0.35, // 鐵棺站在「瘋狗 → 玩家」連線上的位置（擋子彈）
       leapFirst: 3,
-      leapCd: 5.1, // 原 6
+      leapCd: 4.5, // 原 6 → 5.1 → 4.5
       leapMinDist: 4,
       leapRange: 15,
       leapWindup: 1.0,
