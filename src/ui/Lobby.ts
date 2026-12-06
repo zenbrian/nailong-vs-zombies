@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import { CHARACTERS, getCharacter, type CharacterDef } from '../systems/Characters';
 import { DIFFICULTY_IDS, getDifficultyMode, isDifficultyId, type DifficultyId } from '../systems/Difficulty';
-import type { SaveSnapshot } from '../systems/SaveData';
+import { isDifficultyUnlocked, loadSave, type SaveSnapshot } from '../systems/SaveData';
 import { ICON_LOCK } from './pixelIcons';
 import {
   Session,
@@ -248,7 +248,7 @@ export class Lobby {
       }
       case 'diff': {
         const d = t.dataset.diff;
-        if (isDifficultyId(d)) {
+        if (isDifficultyId(d) && isDifficultyUnlocked(d, loadSave().records)) {
           this.diff = d;
           this.session?.hostSet({ diff: d });
         }
@@ -517,7 +517,9 @@ export class Lobby {
           `style="--pc:${c.hex}" title="${c.name}" aria-label="${c.name}"${taken.has(c.id) ? ' disabled' : ''}></button>`,
       )
       .join('');
-    const diffBtns = DIFFICULTY_IDS.map((id) => {
+    // 地獄：房主自己通關過困難才看得到；隊友只有在房主選了地獄時才看得到
+    const hellOk = lobby.diff === 'hell' || (isHost && isDifficultyUnlocked('hell', loadSave().records));
+    const diffBtns = DIFFICULTY_IDS.filter((id) => id !== 'hell' || hellOk).map((id) => {
       const m = getDifficultyMode(id);
       return `<button type="button" class="mp-diff${lobby.diff === id ? ' active' : ''}" data-act="diff" data-diff="${id}" style="--dc:${m.color}"${isHost ? '' : ' disabled'}>${m.label}</button>`;
     }).join('');

@@ -130,6 +130,28 @@ export class CameraRig {
   }
 
   /**
+   * 指向箭頭用：從 (fromX, fromZ) 沿地面往目標走最多 maxDist 公尺，投影那個點。
+   * 地面上的直線投影到螢幕還是直線，所以「從起點往這個點」的螢幕方向跟往真正目標一樣，
+   * 但這個點一定在鏡頭前面、也不會因為太遠被透視壓扁（遠處目標直接投影方向會偏）。
+   * maxDist 要比畫面半寬大（才不會把畫面外的目標誤判成在畫面內），也要小於約 30（鏡頭後方的距離）。
+   */
+  toScreenToward(
+    fromX: number,
+    fromZ: number,
+    tx: number,
+    tz: number,
+    y: number,
+    maxDist: number,
+    out: { x: number; y: number },
+  ): void {
+    const dx = tx - fromX;
+    const dz = tz - fromZ;
+    const d = Math.hypot(dx, dz);
+    const k = d > maxDist ? maxDist / d : 1;
+    this.toScreen(fromX + dx * k, y, fromZ + dz * k, out);
+  }
+
+  /**
    * 世界座標 → 螢幕像素座標（浮動文字、指向箭頭用）。
    * 鏡頭是斜俯視，畫面下方（靠鏡頭那側）約 30 公尺外的點會跑到鏡頭後面，
    * 直接投影上下左右會整個顛倒 → 先把它推到鏡頭前一點點再投影：位置會在很遠的畫面外，但方向正確。

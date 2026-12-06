@@ -1053,7 +1053,8 @@ export class BossSystem implements BossControl {
         const rx = x + Math.sin(a) * 0.8;
         const rz = z + Math.cos(a) * 0.8;
         if (chunks.isBlocked(rx, rz, CONFIG.enemy.radius)) continue;
-        en.spawn(rx, rz, CHASE, hpMul, RUNNER, true);
+        // 孵出來的殭屍打死不給經驗（避免拖著不打蛋來刷經驗）
+        if (en.spawn(rx, rz, CHASE, hpMul, RUNNER, true)) en.noXp[en.count - 1] = 1;
       }
       fx.hatch(x, z);
       this.eggs.splice(k, 1);

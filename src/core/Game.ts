@@ -668,6 +668,8 @@ export class Game {
         const isBehemoth = kind === BEHEMOTH;
         const isBoss = isBossKind(kind);
         const isHeavy = isTank || isBehemoth || isBoss;
+        // 屍母孵出來的殭屍：照算擊殺，但不給經驗
+        const xpKind = en.noXp[i] ? 0 : CONFIG.enemy.kinds[kind].xp;
         // 擊殺與經驗算給最後打中的人（單人模式永遠是自己）
         const by = en.lastHitBy[i];
         let killerHpFrac = p.hp / p.maxHp;
@@ -676,17 +678,18 @@ export class Game {
           // 金卡「吸血」：回復最大血量的一定比例（坦克／巨石巨屍比較多）
           if (ls) stolen += isBehemoth || isBoss ? ls.behemothHealPct : isTank ? ls.tankHealPct : ls.healPct;
           // 殺死直接拿經驗（巨石巨屍給 25 XP；「大胃王」有加成）
-          this.local.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[kind].xp * p.stats.xpMul);
+          if (xpKind > 0) this.local.progression.addXp(CONFIG.enemy.xp * xpKind * p.stats.xpMul);
         } else {
           const r = this.remotes.get(by);
           if (r) killerHpFrac = r.hpFrac;
           // 多人助攻經驗：非尾刀且未倒地可拿部分經驗；坦克／巨石巨屍全隊 100% 共享
-          if (mp && !p.downed) {
+          if (mp && !p.downed && xpKind > 0) {
             const share = isHeavy ? 1 : CONFIG.multiplayer.assistXpRatio;
-            this.local.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[kind].xp * share * p.stats.xpMul);
+            this.local.progression.addXp(CONFIG.enemy.xp * xpKind * share * p.stats.xpMul);
           }
         }
-        if (mp) this.killBatch.push(Math.round(en.x[i] * 10) / 10, Math.round(en.z[i] * 10) / 10, kind, by);
+        // 種類 +100 = 不給經驗（隊友端看到就不加經驗）
+        if (mp) this.killBatch.push(Math.round(en.x[i] * 10) / 10, Math.round(en.z[i] * 10) / 10, kind + (en.noXp[i] ? 100 : 0), by);
         this.particles.death(en.x[i], en.z[i]);
         if (kind === EGG) {
           // 屍母的蛋：打破或孵化都只有碎掉的效果，不掉補給
@@ -1390,7 +1393,7 @@ export class Game {
       return;
     }
     this.bossHud.setZoneSafe(false);
-    this.rig.toScreen(t.x, 0.4, t.z, this.zonePt);
+    this.rig.toScreenToward(p.viewX, p.viewZ, t.x, t.z, 0.4, 4, this.zonePt);
     const ang = Math.atan2(this.zonePt.y - py, this.zonePt.x - px);
     const R = 84;
     this.bossHud.setZoneGuide(true, px + Math.cos(ang) * R, py + Math.sin(ang) * R, ang, Math.max(0, dist), this.boss.outside);
@@ -1405,7 +1408,7 @@ export class Game {
     else this.genHud.setStatus(-1);
     if (on && !p.downed && this.generators.nearestBroken(p.viewX, p.viewZ, this.genPt)) {
       const t = this.genPt;
-      this.rig.toScreen(t.x, 1, t.z, this.screenPt);
+      this.rig.toScreenToward(p.viewX, p.viewZ, t.x, t.z, 1, 24, this.screenPt);
       this.genHud.setArrow(true, this.screenPt.x, this.screenPt.y, Math.hypot(t.x - p.viewX, t.z - p.viewZ));
     } else this.genHud.setArrow(false);
   }
@@ -2309,18 +2312,22 @@ export class Game {
           for (let j = 0; j + 3 < k.length; j += 4) {
             const x = Number(k[j]);
             const z = Number(k[j + 1]);
-            const kind = Number(k[j + 2]) | 0;
+            const rawKind = Number(k[j + 2]) | 0;
             const by = Number(k[j + 3]) | 0;
+            // 種類 +100 = 屍母孵出來的殭屍，不給經驗
+            const noXp = rawKind >= 100;
+            const kind = noXp ? rawKind - 100 : rawKind;
             if (!CONFIG.enemy.kinds[kind]) continue;
+            const xpKind = noXp ? 0 : CONFIG.enemy.kinds[kind].xp;
             const isTank = kind === TANK;
             const isBehemoth = kind === BEHEMOTH;
             if (by === this.mySlot) {
               this.local.kills++;
               if (ls) stolen += isBehemoth ? ls.behemothHealPct : isTank ? ls.tankHealPct : ls.healPct;
-              this.local.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[kind].xp * p.stats.xpMul);
-            } else if (!p.downed) {
+              if (xpKind > 0) this.local.progression.addXp(CONFIG.enemy.xp * xpKind * p.stats.xpMul);
+            } else if (!p.downed && xpKind > 0) {
               const share = isTank || isBehemoth ? 1 : CONFIG.multiplayer.assistXpRatio;
-              this.local.progression.addXp(CONFIG.enemy.xp * CONFIG.enemy.kinds[kind].xp * share * p.stats.xpMul);
+              this.local.progression.addXp(CONFIG.enemy.xp * xpKind * share * p.stats.xpMul);
             }
             this.particles.death(x, z);
             if (isBehemoth) this.particles.boulderSmash(x, z, 1.5);

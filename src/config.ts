@@ -539,7 +539,7 @@ export const CONFIG = {
     minGap: 60, // 兩台之間至少隔幾秒才會再生成
     minPlayerDist: 14, // 生成點離玩家至少多遠
     minApart: 24, // 兩台發電機之間至少多遠
-    lifetime: 90, // 還沒修的發電機生成後幾秒沒人來修就消失（開始修之後不會消失；原本是離太遠就消失）
+    lifetime: 120, // 還沒修的發電機生成後幾秒沒人來修就消失（開始修之後不會消失；原本是離太遠就消失）
     expireWarn: 15, // 剩幾秒時頭上的 ⚡ 開始閃
     despawnDist: 70, // 修好的發電機離玩家超過這個距離就移除
     ringRadius: 4, // 走進這個範圍就開始修
@@ -767,6 +767,20 @@ export const CONFIG = {
         damageMul: 1.4, // 原 1.2
         bossDamageMul: 1.2, // Boss 傷害維持原本的 1.2
         behemothThrowCd: 4.0, // 原 4.5
+      },
+      // 地獄：通關困難才解鎖（沒解鎖前主畫面、多人房間都看不到）。數量、速度、跑者同困難，只加血量與傷害
+      hell: {
+        label: '地獄',
+        color: '#c04bff',
+        candyMul: 2,
+        timeScale: 1.25,
+        timeOffset: 0,
+        hpMul: 1.7, // 困難的 1.55 倍（Boss 血量也吃這個）
+        runnerAdd: 0.1,
+        speedMul: 1.08,
+        damageMul: 2.4, // 一般殭屍碰一下 24 血（困難 14）
+        bossDamageMul: 1.8, // 困難的 1.5 倍
+        behemothThrowCd: 4.0,
       },
     },
   },

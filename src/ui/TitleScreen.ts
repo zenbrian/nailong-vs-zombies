@@ -135,7 +135,7 @@ export class TitleScreen {
             <section>
               <h3>地圖</h3>
               <p><span class="hp">愛心</span>補血、<span class="en">閃電</span>補能量，主要靠探索新區域撿到。</p>
-              <p><b>發電機</b>：走進光圈守住 20 秒就修好、直接升一級，守的時候殭屍會一波波湧來；沒人修 90 秒後會消失。</p>
+              <p><b>發電機</b>：走進光圈守住 20 秒就修好、直接升一級，守的時候殭屍會一波波湧來；沒人修 120 秒後會消失。</p>
             </section>
             <section>
               <h3>難度與多人</h3>
@@ -314,7 +314,10 @@ export class TitleScreen {
     this.bestTimeVal.textContent = rec.bestTime > 0 ? fmtTime(rec.bestTime) : '--:--';
     this.bestKillsVal.textContent = String(rec.bestKills);
 
-    this.diffEl.innerHTML = DIFFICULTY_IDS.map((id) => {
+    // 地獄沒解鎖前整格不顯示（不是鎖頭）
+    const ids = DIFFICULTY_IDS.filter((id) => id !== 'hell' || isDifficultyUnlocked(id, this.save.records));
+    this.diffEl.style.gridTemplateColumns = `repeat(${ids.length}, 1fr)`;
+    this.diffEl.innerHTML = ids.map((id) => {
       const m = getDifficultyMode(id);
       const unlocked = isDifficultyUnlocked(id, this.save.records);
       const active = id === this.diffId;

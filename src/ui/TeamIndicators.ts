@@ -141,7 +141,7 @@ export class TeamIndicators {
         e.arrow.classList.remove('visible');
       } else {
         e.tag.classList.remove('visible');
-        rig.toScreen(p.viewX, 0.5, p.viewZ, this.pt);
+        rig.toScreenToward(me.viewX, me.viewZ, p.viewX, p.viewZ, 0.5, 24, this.pt);
         const cx = w / 2;
         const cy = h / 2;
         const dx = this.pt.x - cx;

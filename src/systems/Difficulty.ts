@@ -3,10 +3,10 @@ import { CONFIG } from '../config';
 export type DifficultyId = keyof typeof CONFIG.difficulty.modes;
 export type DifficultyModeConfig = (typeof CONFIG.difficulty.modes)[DifficultyId];
 
-export const DIFFICULTY_IDS: readonly DifficultyId[] = ['easy', 'normal', 'hard'];
+export const DIFFICULTY_IDS: readonly DifficultyId[] = ['easy', 'normal', 'hard', 'hell'];
 
 export function isDifficultyId(v: string | null | undefined): v is DifficultyId {
-  return v === 'easy' || v === 'normal' || v === 'hard';
+  return v === 'easy' || v === 'normal' || v === 'hard' || v === 'hell';
 }
 
 export function getDifficultyMode(id: DifficultyId): DifficultyModeConfig {
