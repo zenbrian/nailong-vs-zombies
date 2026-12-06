@@ -258,9 +258,9 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): 
   }
   s.pierce = L.pierce;
 
-  // 奶蛋專屬：扇形光波（散射加寬張角、貫穿加射程與波速、狙擊／狂暴同步加成）
+  // 奶蛋專屬：扇形光波（散射加寬張角、貫穿加射程／波速＋每級 +8% 傷害、狙擊／狂暴同步加成）
   const fw = t.fanWave.stats;
-  fw.damage = s.damage;
+  fw.damage = s.damage * (1 + 0.08 * L.pierce);
   fw.interval = s.interval;
   fw.arcRad = (((ws.fanArcDeg ?? 68) + L.multi * 14) * Math.PI) / 180;
   fw.range = (ws.fanRange ?? 7.4) * (1 + 0.18 * L.pierce) * (fx.has('sniper') ? 1.25 : 1);
