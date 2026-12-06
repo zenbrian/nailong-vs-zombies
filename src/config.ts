@@ -243,11 +243,11 @@ export const CONFIG = {
   specialUpgrades: {
     // 每次升級出現金卡的機率，依等級分段（取符合的最高一段；未到第一段不會出現）
     goldChanceByLevel: [
-      { level: 5, chance: 0.03 },
-      { level: 10, chance: 0.08 },
-      { level: 20, chance: 0.1 }, // 最高 10%
+      { level: 5, chance: 0.02 }, // 原 3%
+      { level: 10, chance: 0.05 }, // 原 8%
+      { level: 20, chance: 0.07 }, // 最高 7%（原 10%）
     ],
-    goldOwnedMul: 0.5, // 每拿一張金卡，之後出現金卡的機率再 ×0.5（10% → 5% → 2.5%…）
+    goldOwnedMul: 0.5, // 每拿一張金卡，之後出現金卡的機率再 ×0.5（7% → 3.5% → 1.75%…）
     redChance: 0.4, // 沒出金卡時，出現紅卡的機率
     redMinLevel: 2,
     redDuration: 30, // 紅卡效果秒數
