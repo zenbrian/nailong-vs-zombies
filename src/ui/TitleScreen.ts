@@ -5,12 +5,8 @@ import { isDifficultyUnlocked, unlockPrerequisite, type SaveSnapshot } from '../
 import {
   ICON_CANDY,
   ICON_LOCK,
-  ICON_MUSIC_OFF,
-  ICON_MUSIC_ON,
   ICON_SLIDERS,
   ICON_SKULL,
-  ICON_SOUND_OFF,
-  ICON_SOUND_ON,
   ICON_TROPHY,
 } from './pixelIcons';
 
@@ -46,8 +42,6 @@ export class TitleScreen {
   private readonly diffEl: HTMLElement;
   private readonly actionBtn: HTMLButtonElement;
   private readonly rosterEl: HTMLElement;
-  private readonly bgmBtn: HTMLButtonElement;
-  private readonly sfxBtn: HTMLButtonElement;
   private readonly unlockFlashEl: HTMLElement;
   private readonly unlockBannerEl: HTMLElement;
   private unlockBannerTimer = 0;
@@ -62,8 +56,6 @@ export class TitleScreen {
   onSelectCharacter: ((char: CharacterDef, unlocked: boolean) => void) | null = null;
   onSelectDifficulty: ((diff: DifficultyId) => void) | null = null;
   onUnlockCharacter: ((char: CharacterDef) => SaveSnapshot | null) | null = null;
-  onToggleBgm: (() => void) | null = null;
-  onToggleSfx: (() => void) | null = null;
   /** 點音量設定鈕 */
   onOpenVolume: (() => void) | null = null;
   /** 按「多人遊戲」：打開多人大廳 */
@@ -90,8 +82,6 @@ export class TitleScreen {
         </div>
         <div class="ts-audio">
           <button type="button" class="hud-mute ts-help-btn px-box" aria-label="遊戲說明" title="遊戲說明">？說明</button>
-          <button type="button" class="hud-mute ts-bgm px-box" aria-label="切換 BGM" title="關閉 BGM">${ICON_MUSIC_ON}</button>
-          <button type="button" class="hud-mute ts-sfx px-box" aria-label="切換音效" title="關閉音效">${ICON_SOUND_ON}</button>
           <button type="button" class="hud-mute ts-vol px-box" aria-label="音量設定" title="音量設定">${ICON_SLIDERS}</button>
         </div>
       </div>
@@ -160,15 +150,11 @@ export class TitleScreen {
     this.diffEl = this.el.querySelector('.ts-diff')!;
     this.actionBtn = this.el.querySelector('.ts-action')!;
     this.rosterEl = this.el.querySelector('.ts-roster')!;
-    this.bgmBtn = this.el.querySelector('.ts-bgm')!;
-    this.sfxBtn = this.el.querySelector('.ts-sfx')!;
     this.unlockFlashEl = this.el.querySelector('.ts-unlock-flash')!;
     this.unlockBannerEl = this.el.querySelector('.ts-unlock-banner')!;
     this.helpEl = this.el.querySelector('.ts-help')!;
 
     this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
-    this.bgmBtn.addEventListener('click', () => this.onToggleBgm?.());
-    this.sfxBtn.addEventListener('click', () => this.onToggleSfx?.());
     this.el.querySelector('.ts-vol')!.addEventListener('click', () => this.onOpenVolume?.());
     this.actionBtn.addEventListener('click', () => this.handleAction());
     this.el.querySelector('.ts-help-btn')!.addEventListener('click', () => this.setHelp(true));
@@ -253,15 +239,6 @@ export class TitleScreen {
     window.clearTimeout(this.unlockBannerTimer);
     this.unlockBannerEl.classList.remove('visible');
     this.el.classList.remove('visible');
-  }
-
-  setAudioState(sfxMuted: boolean, bgmMuted: boolean): void {
-    this.sfxBtn.classList.toggle('muted', sfxMuted);
-    this.sfxBtn.innerHTML = sfxMuted ? ICON_SOUND_OFF : ICON_SOUND_ON;
-    this.sfxBtn.title = sfxMuted ? '開啟音效' : '關閉音效';
-    this.bgmBtn.classList.toggle('muted', bgmMuted);
-    this.bgmBtn.innerHTML = bgmMuted ? ICON_MUSIC_OFF : ICON_MUSIC_ON;
-    this.bgmBtn.title = bgmMuted ? '開啟 BGM' : '關閉 BGM';
   }
 
   private handleAction(): void {

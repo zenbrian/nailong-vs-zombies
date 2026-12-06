@@ -100,8 +100,9 @@ export class SoundEngine {
   private _sfxMuted: boolean = loadBool(SFX_MUTE_KEY, LEGACY_MUTE_KEY);
   private _bgmMuted: boolean = loadBool(BGM_MUTE_KEY, LEGACY_MUTE_KEY);
   /** 音量設定滑桿值（0～100） */
-  private _bgmLevel: number = loadLevel(BGM_LEVEL_KEY);
-  private _sfxLevel: number = loadLevel(SFX_LEVEL_KEY);
+  // 舊版的靜音開關已移除：之前按了靜音的玩家，滑桿直接顯示 0
+  private _bgmLevel: number = this._bgmMuted ? 0 : loadLevel(BGM_LEVEL_KEY);
+  private _sfxLevel: number = this._sfxMuted ? 0 : loadLevel(SFX_LEVEL_KEY);
   private _sfxVolume: number = (CONFIG.audio.sfxVolume * this._sfxLevel) / VOLUME_DEFAULT_LEVEL;
   private _bgmVolume: number = (CONFIG.audio.bgmVolume * this._bgmLevel) / VOLUME_DEFAULT_LEVEL;
   private bgmDucked = false;
@@ -247,20 +248,22 @@ export class SoundEngine {
     return this._sfxLevel;
   }
 
-  /** 音量設定的音樂滑桿（0～100）：存起來；靜音中拉大就順便解除靜音 */
+  /** 音量設定的音樂滑桿（0～100）：存起來；拉到 0 = 靜音（停掉 BGM），拉上來就恢復 */
   setBgmLevel(level: number): void {
     this._bgmLevel = Math.max(0, Math.min(100, Math.round(level)));
     saveLevel(BGM_LEVEL_KEY, this._bgmLevel);
     this.setBgmVolume((CONFIG.audio.bgmVolume * this._bgmLevel) / VOLUME_DEFAULT_LEVEL);
-    if (this._bgmLevel > 0 && this._bgmMuted) this.setBgmMuted(false);
+    const mute = this._bgmLevel === 0;
+    if (mute !== this._bgmMuted) this.setBgmMuted(mute);
   }
 
-  /** 音量設定的音效滑桿（0～100）：存起來；靜音中拉大就順便解除靜音 */
+  /** 音量設定的音效滑桿（0～100）：存起來；拉到 0 = 靜音 */
   setSfxLevel(level: number): void {
     this._sfxLevel = Math.max(0, Math.min(100, Math.round(level)));
     saveLevel(SFX_LEVEL_KEY, this._sfxLevel);
     this.setSfxVolume((CONFIG.audio.sfxVolume * this._sfxLevel) / VOLUME_DEFAULT_LEVEL);
-    if (this._sfxLevel > 0 && this._sfxMuted) this.setSfxMuted(false);
+    const mute = this._sfxLevel === 0;
+    if (mute !== this._sfxMuted) this.setSfxMuted(mute);
   }
 
   /** 換曲：主曲／Boss 戰（第 1、2 隻）／最終 Boss（第 3 隻） */

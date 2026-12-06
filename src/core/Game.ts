@@ -424,32 +424,10 @@ export class Game {
     }
     this.bossHooks = wrapped as unknown as BossHooks;
     this.titleScreen = new TitleScreen(root, save);
-    const syncAudioUi = (): void => {
-      this.hud.setSfxMuted(this.audio.sfxMuted);
-      this.hud.setBgmMuted(this.audio.bgmMuted);
-      this.titleScreen.setAudioState(this.audio.sfxMuted, this.audio.bgmMuted);
-    };
-    syncAudioUi();
-    this.hud.onToggleSfx = () => {
-      this.audio.toggleSfxMute();
-      syncAudioUi();
-    };
-    this.hud.onToggleBgm = () => {
-      this.audio.toggleBgmMute();
-      syncAudioUi();
-    };
-    this.titleScreen.onToggleSfx = this.hud.onToggleSfx;
-    this.titleScreen.onToggleBgm = this.hud.onToggleBgm;
-    // 音量設定：主畫面、遊戲中共用；單人遊戲中打開會先暫停
+    // 音量設定：主畫面、遊戲中共用；單人遊戲中打開會先暫停（拉到 0 = 靜音）
     this.volumePanel = new VolumePanel(root);
-    this.volumePanel.onBgm = (v) => {
-      this.audio.setBgmLevel(v);
-      syncAudioUi();
-    };
-    this.volumePanel.onSfx = (v) => {
-      this.audio.setSfxLevel(v);
-      syncAudioUi();
-    };
+    this.volumePanel.onBgm = (v) => this.audio.setBgmLevel(v);
+    this.volumePanel.onSfx = (v) => this.audio.setSfxLevel(v);
     this.volumePanel.onSfxPreview = () => this.audio.uiClick();
     const openVolume = (): void => {
       if (this.state === 'playing' && this.mode === 'sp') this.pause();

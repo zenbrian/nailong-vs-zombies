@@ -4,12 +4,8 @@ import {
   ICON_BOLT,
   ICON_CANDY,
   ICON_HEART,
-  ICON_MUSIC_OFF,
-  ICON_MUSIC_ON,
   ICON_SLIDERS,
   ICON_SKULL,
-  ICON_SOUND_OFF,
-  ICON_SOUND_ON,
 } from './pixelIcons';
 import { ALL_SPECIALS, type RedId, type Specials } from '../systems/Specials';
 import { getDifficultyMode, type DifficultyId } from '../systems/Difficulty';
@@ -33,27 +29,8 @@ export class Hud {
   private readonly levelText: HTMLElement;
   private readonly killText: HTMLElement;
   private readonly candyText: HTMLElement;
-  private readonly sfxBtn: HTMLButtonElement;
-  private readonly bgmBtn: HTMLButtonElement;
-  /** 點擊音效／配樂開關鈕時呼叫 */
-  onToggleSfx: (() => void) | null = null;
-  onToggleBgm: (() => void) | null = null;
   /** 點音量設定鈕 */
   onOpenVolume: (() => void) | null = null;
-
-  setSfxMuted(muted: boolean): void {
-    this.sfxBtn.classList.toggle('muted', muted);
-    this.sfxBtn.innerHTML = muted ? ICON_SOUND_OFF : ICON_SOUND_ON;
-    this.sfxBtn.setAttribute('aria-pressed', String(muted));
-    this.sfxBtn.title = muted ? '開啟音效' : '關閉音效';
-  }
-
-  setBgmMuted(muted: boolean): void {
-    this.bgmBtn.classList.toggle('muted', muted);
-    this.bgmBtn.innerHTML = muted ? ICON_MUSIC_OFF : ICON_MUSIC_ON;
-    this.bgmBtn.setAttribute('aria-pressed', String(muted));
-    this.bgmBtn.title = muted ? '開啟 BGM' : '關閉 BGM';
-  }
 
   private readonly waveEl: HTMLElement;
   private waveShown = false;
@@ -251,8 +228,6 @@ export class Hud {
           <div class="hud-right-group">
             <div class="hud-right-top">
               <div class="hud-right px-box">${ICON_SKULL}<span class="kills">0</span>${ICON_CANDY}<span class="candies">0</span></div>
-              <button type="button" class="hud-mute hud-bgm px-box" aria-label="切換 BGM" title="關閉 BGM">${ICON_MUSIC_ON}</button>
-              <button type="button" class="hud-mute hud-sfx px-box" aria-label="切換音效" title="關閉音效">${ICON_SOUND_ON}</button>
               <button type="button" class="hud-mute hud-vol px-box" aria-label="音量設定" title="音量設定">${ICON_SLIDERS}</button>
             </div>
             <div class="hud-diff" data-diff="easy">簡單</div>
@@ -299,9 +274,7 @@ export class Hud {
     this.levelText = q('#hud .level');
     this.killText = q('#hud .kills');
     this.candyText = q('#hud .candies');
-    this.bgmBtn = root.querySelector<HTMLButtonElement>('#hud .hud-bgm')!;
-    this.sfxBtn = root.querySelector<HTMLButtonElement>('#hud .hud-sfx')!;
-    // 擋下指標事件，避免點音訊鈕時誤觸右搖桿或開槍
+    // 擋下指標事件，避免點音量鈕時誤觸右搖桿或開槍
     const bindToggle = (btn: HTMLButtonElement, fn: () => void): void => {
       btn.addEventListener('pointerdown', (e) => e.stopPropagation());
       btn.addEventListener('click', (e) => {
@@ -309,8 +282,6 @@ export class Hud {
         fn();
       });
     };
-    bindToggle(this.bgmBtn, () => this.onToggleBgm?.());
-    bindToggle(this.sfxBtn, () => this.onToggleSfx?.());
     bindToggle(root.querySelector<HTMLButtonElement>('#hud .hud-vol')!, () => this.onOpenVolume?.());
   }
 
