@@ -1100,6 +1100,109 @@ body::after {
   gap: 10px;
 }
 
+/* 主畫面「？說明」按鈕＋遊戲說明視窗 */
+.ts-help-btn {
+  font-family: var(--font-text);
+  font-size: 13px;
+  color: var(--px-white);
+  padding: 7px 10px;
+}
+.ts-help {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--safe-t) + 16px) calc(var(--safe-r) + 16px) calc(var(--safe-b) + 16px) calc(var(--safe-l) + 16px);
+  background: rgba(8, 4, 16, 0.72);
+}
+.ts-help.visible {
+  display: flex;
+}
+.ts-help-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: min(560px, 100%);
+  max-height: 100%;
+  padding: 16px 18px;
+}
+.ts-help-title {
+  font-size: 18px;
+}
+.ts-help-body {
+  align-self: stretch;
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 4px;
+  font-family: var(--font-text);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--px-white);
+}
+.ts-help-body section + section {
+  margin-top: 10px;
+}
+.ts-help-body h3 {
+  margin: 0 0 2px;
+  font-size: 15px;
+  font-weight: normal;
+  color: var(--px-orange);
+  text-shadow: 1px 1px 0 var(--px-ink);
+}
+.ts-help-body p {
+  margin: 0 0 3px;
+}
+.ts-help-body b {
+  font-weight: normal;
+  color: var(--px-teal);
+}
+.ts-help-body kbd {
+  font-family: var(--font-text);
+  padding: 0 5px;
+  background: #3d3354;
+  border-bottom: 2px solid #231c33;
+}
+.ts-help-body .gold {
+  color: var(--px-gold);
+}
+.ts-help-body .red {
+  color: var(--px-red);
+}
+.ts-help-body .hp {
+  color: var(--hp);
+}
+.ts-help-body .en {
+  color: var(--en);
+}
+.ts-help-close {
+  flex: none;
+  font-family: var(--font-text);
+  padding: 10px 28px;
+}
+@media (max-height: 500px) {
+  .ts-help-panel {
+    gap: 8px;
+    padding: 10px 14px;
+  }
+  .ts-help-title {
+    font-size: 14px;
+  }
+  .ts-help-body {
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .ts-help-body h3 {
+    font-size: 13px;
+  }
+  .ts-help-close {
+    padding: 7px 22px;
+    font-size: 13px;
+  }
+}
+
 .ts-main {
   flex: 1;
   display: flex;

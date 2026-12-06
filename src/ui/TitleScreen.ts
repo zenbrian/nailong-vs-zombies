@@ -36,6 +36,8 @@ function statPips(value: number, cls: string): string {
 export class TitleScreen {
   private readonly el: HTMLElement;
   private readonly candyVal: HTMLElement;
+  private readonly helpEl: HTMLElement;
+  private helpOpen = false;
   private readonly bestDiffVal: HTMLElement;
   private readonly bestTimeVal: HTMLElement;
   private readonly bestKillsVal: HTMLElement;
@@ -84,6 +86,7 @@ export class TitleScreen {
           </div>
         </div>
         <div class="ts-audio">
+          <button type="button" class="hud-mute ts-help-btn px-box" aria-label="遊戲說明" title="遊戲說明">？說明</button>
           <button type="button" class="hud-mute ts-bgm px-box" aria-label="切換 BGM" title="關閉 BGM">${ICON_MUSIC_ON}</button>
           <button type="button" class="hud-mute ts-sfx px-box" aria-label="切換音效" title="關閉音效">${ICON_SOUND_ON}</button>
         </div>
@@ -111,6 +114,37 @@ export class TitleScreen {
       </div>
       <div class="ts-unlock-flash"></div>
       <div class="ts-unlock-banner"></div>
+      <div class="ts-help" role="dialog" aria-modal="true" aria-label="遊戲說明">
+        <div class="ts-help-panel px-box">
+          <div class="ts-help-title px-title">HOW TO PLAY</div>
+          <div class="ts-help-body">
+            <section>
+              <h3>操作</h3>
+              <p><b>電腦</b>　WASD／方向鍵移動，按住 <kbd>Shift</kbd> 奔跑（消耗能量），按住滑鼠左鍵朝游標射擊</p>
+              <p><b>手機</b>　左半邊螢幕拖曳移動（推到底奔跑），右半邊拖曳朝那個方向射擊</p>
+            </section>
+            <section>
+              <h3>目標</h3>
+              <p>在屍潮中活下來，打倒 <b>3 隻 Boss</b> 就通關。</p>
+              <p>Boss 來之前 1 分鐘毒圈開始縮小，跟著箭頭跑進安全區，待在圈外會一直扣血。</p>
+            </section>
+            <section>
+              <h3>升級</h3>
+              <p>打殭屍拿經驗，升級時三選一。<span class="gold">金卡</span>是永久強化、一局每種只出一次；<span class="red">紅卡</span>是限時爆發。特定卡片湊在一起會觸發連動加成。</p>
+            </section>
+            <section>
+              <h3>地圖</h3>
+              <p><span class="hp">愛心</span>補血、<span class="en">閃電</span>補能量，主要靠探索新區域撿到。</p>
+              <p><b>發電機</b>：走進光圈守住 20 秒就修好、直接升一級，守的時候殭屍會一波波湧來；沒人修 90 秒後會消失。</p>
+            </section>
+            <section>
+              <h3>難度與多人</h3>
+              <p>通關解鎖下一個難度，難度越高奶糖倍率越高。多人模式隊友倒地時，站到他旁邊就能救起來。</p>
+            </section>
+          </div>
+          <button type="button" class="ts-help-close px-btn">知道了</button>
+        </div>
+      </div>
     `;
     root.appendChild(this.el);
 
@@ -126,11 +160,18 @@ export class TitleScreen {
     this.sfxBtn = this.el.querySelector('.ts-sfx')!;
     this.unlockFlashEl = this.el.querySelector('.ts-unlock-flash')!;
     this.unlockBannerEl = this.el.querySelector('.ts-unlock-banner')!;
+    this.helpEl = this.el.querySelector('.ts-help')!;
 
     this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.bgmBtn.addEventListener('click', () => this.onToggleBgm?.());
     this.sfxBtn.addEventListener('click', () => this.onToggleSfx?.());
     this.actionBtn.addEventListener('click', () => this.handleAction());
+    this.el.querySelector('.ts-help-btn')!.addEventListener('click', () => this.setHelp(true));
+    this.el.querySelector('.ts-help-close')!.addEventListener('click', () => this.setHelp(false));
+    // 點說明框外面的暗色背景也能關
+    this.helpEl.addEventListener('click', (e) => {
+      if (e.target === this.helpEl) this.setHelp(false);
+    });
     this.el.querySelector('.ts-mp')!.addEventListener('click', () => {
       if (this.visible) this.onMultiplayer?.();
     });
@@ -165,6 +206,14 @@ export class TitleScreen {
 
     window.addEventListener('keydown', (e) => {
       if (!this.visible) return;
+      if (this.helpOpen) {
+        // 說明開著：Esc／Enter／Space 關掉說明，不會直接開始遊戲
+        if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          this.setHelp(false);
+        }
+        return;
+      }
       if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
         this.handleAction();
@@ -187,8 +236,15 @@ export class TitleScreen {
     this.el.classList.add('visible');
   }
 
+  /** 打開／關閉遊戲說明 */
+  private setHelp(open: boolean): void {
+    this.helpOpen = open;
+    this.helpEl.classList.toggle('visible', open);
+  }
+
   hide(): void {
     this.visible = false;
+    this.setHelp(false);
     window.clearTimeout(this.unlockBannerTimer);
     this.unlockBannerEl.classList.remove('visible');
     this.el.classList.remove('visible');
