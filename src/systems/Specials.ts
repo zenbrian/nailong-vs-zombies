@@ -122,7 +122,7 @@ export class Specials {
     this.force = null;
     // 只排除已經拿到的金卡：出現了沒選，之後還有機會再出現
     const goldPool = GOLD_SPECIALS.filter((d) => !this.owned.has(d.id as GoldId));
-    // 每拿一張金卡，之後出現機率就再減半一次（10% → 5% → 2.5%…）
+    // 每拿一張金卡，之後出現機率就再減半一次（7% → 3.5% → 1.75%…）
     const goldChance = goldChanceAt(level) * su.goldOwnedMul ** this.owned.size;
     const wantGold = force === 'gold' || (force === null && Math.random() < goldChance);
     if (wantGold && goldPool.length > 0) return pickRandom(goldPool);
