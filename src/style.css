@@ -2958,6 +2958,27 @@ body::after {
   color: #ff9db4;
 }
 
+/* 縮圈期間已在下一個安全區裡：角色腳下綠色小字 */
+#zone-safe {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  pointer-events: none;
+  display: none;
+  font-family: var(--font-text);
+  font-size: 12px;
+  color: #7dff9a;
+  text-shadow:
+    1px 1px 0 var(--px-ink),
+    0 0 4px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+  translate: -50% 0;
+}
+#zone-safe.visible {
+  display: block;
+}
+
 /* 在毒圈外：上方紅字＋畫面邊緣紫光 */
 #zone-warning {
   position: fixed;

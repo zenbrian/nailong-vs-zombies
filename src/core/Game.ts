@@ -1372,15 +1372,24 @@ export class Game {
     const dist = active ? Math.hypot(p.viewX - t.x, p.viewZ - t.z) - t.r : 0;
     // 進到圈內 1 公尺以上才收起來，避免在圈邊來回閃
     const show = active && !p.downed && dist > -1;
+    // 縮圈期間已經站在下一個圈裡：顯示「已在安全區」（Boss 戰中一定在圈內，不顯示）
+    const safe = active && !p.downed && !show && this.boss.phase === 'warn';
     this.bossHud.setZoneWarning(active && this.boss.outside);
-    if (!show) {
+    if (!show && !safe) {
       this.bossHud.setZoneGuide(false);
+      this.bossHud.setZoneSafe(false);
       return;
     }
     // 方向用螢幕座標算（鏡頭有傾斜，世界方向直接畫會歪）
     this.rig.toScreen(p.viewX, 0.4, p.viewZ, this.screenPt);
     const px = this.screenPt.x;
     const py = this.screenPt.y;
+    if (safe) {
+      this.bossHud.setZoneGuide(false);
+      this.bossHud.setZoneSafe(true, px, py + 46);
+      return;
+    }
+    this.bossHud.setZoneSafe(false);
     this.rig.toScreen(t.x, 0.4, t.z, this.zonePt);
     const ang = Math.atan2(this.zonePt.y - py, this.zonePt.x - px);
     const R = 84;
