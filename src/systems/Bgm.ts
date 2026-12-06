@@ -15,6 +15,9 @@
 
 const LOOKAHEAD_MS = 50;
 const SCHEDULE_AHEAD_SEC = 0.13;
+/** 換曲：舊曲淡出幾秒 → 新曲從頭開始、淡入幾秒 */
+const SONG_FADE_OUT = 1.0;
+const SONG_FADE_IN = 1.4;
 
 /** 整體移調（-2 半音：D 小調 → Drop-C C 小調，更有重金屬低沉壓迫感） */
 const KEY_SHIFT = -2;
@@ -227,8 +230,12 @@ export class BgmSequencer {
   private ducked = false;
   private song: Song = MAIN_SONG;
   private songId: BgmSongId = 'main';
-  /** 等下一拍再換的曲子（換曲時從頭開始） */
+  /** 淡出完要換的曲子（換曲時從頭開始） */
   private pendingSong: BgmSongId | null = null;
+  /** 舊曲淡出結束、換新曲的時間點（AudioContext 時間） */
+  private switchAt = 0;
+  /** 換曲淡入淡出用的音量 */
+  private fade: GainNode | null = null;
 
   /** 十六分音符長度（秒） */
   private get stepSec(): number {
@@ -252,7 +259,10 @@ export class BgmSequencer {
     const flt = ctx.createBiquadFilter();
     flt.type = 'lowpass';
     flt.frequency.value = 11000;
-    flt.connect(destination);
+    const fade = ctx.createGain();
+    fade.gain.value = 1;
+    flt.connect(fade).connect(destination);
+    this.fade = fade;
     this.filter = flt;
     this.masterOut = flt;
 
@@ -320,21 +330,48 @@ export class BgmSequencer {
     this.applyFilter();
   }
 
-  /** 換曲（主曲／Boss／最終 Boss）：播放中就等下一拍換、從頭開始；沒在播就直接換 */
+  /** 換曲（主曲／Boss／最終 Boss）：播放中就先把舊曲淡出、新曲從頭淡入；沒在播就直接換 */
   setSong(id: BgmSongId): void {
     if (id === (this.pendingSong ?? this.songId)) return;
-    if (!this.running) {
+    const ctx = this.ctx;
+    if (!this.running || !ctx || !this.fade) {
       this.applySong(id);
+      this.setFadeNow(1);
       return;
     }
-    this.pendingSong = id === this.songId ? null : id;
+    const g = this.fade.gain;
+    const now = ctx.currentTime;
+    if (id === this.songId) {
+      // 淡出途中又改回原本的曲子：取消換曲，音量拉回來
+      this.pendingSong = null;
+      this.switchAt = 0;
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(Math.max(0.0001, g.value), now);
+      g.linearRampToValueAtTime(1, now + 0.4);
+      return;
+    }
+    this.pendingSong = id;
+    if (this.switchAt === 0) {
+      this.switchAt = now + SONG_FADE_OUT;
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(Math.max(0.0001, g.value), now);
+      g.linearRampToValueAtTime(0.0001, this.switchAt);
+    }
   }
 
   private applySong(id: BgmSongId): void {
     this.songId = id;
     this.song = SONGS[id];
     this.pendingSong = null;
+    this.switchAt = 0;
     this.stepIdx = 0;
+  }
+
+  private setFadeNow(v: number): void {
+    if (!this.ctx || !this.fade) return;
+    const now = this.ctx.currentTime;
+    this.fade.gain.cancelScheduledValues(now);
+    this.fade.gain.setValueAtTime(v, now);
   }
 
   start(fromBeginning = false): void {
@@ -348,6 +385,9 @@ export class BgmSequencer {
   }
 
   stop(resetPosition = false): void {
+    // 停止時還在淡出：直接換好，下次開始就是新曲、正常音量
+    if (this.pendingSong) this.applySong(this.pendingSong);
+    this.setFadeNow(1);
     this.running = false;
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
@@ -371,7 +411,16 @@ export class BgmSequencer {
       this.nextNoteTime = ctx.currentTime + 0.03;
     }
     while (this.nextNoteTime < ctx.currentTime + SCHEDULE_AHEAD_SEC) {
-      if (this.pendingSong && this.stepIdx % 4 === 0) this.applySong(this.pendingSong);
+      if (this.pendingSong && this.nextNoteTime >= this.switchAt) {
+        // 舊曲淡出完：新曲從頭開始、淡入
+        this.applySong(this.pendingSong);
+        if (this.fade) {
+          const g = this.fade.gain;
+          g.cancelScheduledValues(this.nextNoteTime);
+          g.setValueAtTime(0.0001, this.nextNoteTime);
+          g.linearRampToValueAtTime(1, this.nextNoteTime + SONG_FADE_IN);
+        }
+      }
       this.playStep(this.stepIdx, this.nextNoteTime);
       this.nextNoteTime += this.stepSec;
       this.stepIdx = (this.stepIdx + 1) % (this.song.chords.length * 16);
