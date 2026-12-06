@@ -5,6 +5,10 @@ import { BgmSequencer, type BgmSongId } from './Bgm';
 const LEGACY_MUTE_KEY = STORAGE_PREFIX + 'audioMuted';
 const SFX_MUTE_KEY = STORAGE_PREFIX + 'sfxMuted';
 const BGM_MUTE_KEY = STORAGE_PREFIX + 'bgmMuted';
+const BGM_LEVEL_KEY = STORAGE_PREFIX + 'bgmLevel';
+const SFX_LEVEL_KEY = STORAGE_PREFIX + 'sfxLevel';
+/** 音量設定滑桿的預設值（0～100）：80 = config 的預設音量，拉到 100 = 預設的 1.25 倍 */
+export const VOLUME_DEFAULT_LEVEL = 80;
 
 export interface ShotAudioOpts {
   sniper?: boolean;
@@ -25,6 +29,24 @@ function loadBool(key: string, fallbackKey?: string): boolean {
     return false;
   } catch {
     return false;
+  }
+}
+
+function loadLevel(key: string): number {
+  try {
+    const v = localStorage.getItem(key);
+    const n = v === null ? NaN : Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : VOLUME_DEFAULT_LEVEL;
+  } catch {
+    return VOLUME_DEFAULT_LEVEL;
+  }
+}
+
+function saveLevel(key: string, level: number): void {
+  try {
+    localStorage.setItem(key, String(level));
+  } catch {
+    // 無痕模式等存不了就略過
   }
 }
 
@@ -77,8 +99,12 @@ export class SoundEngine {
 
   private _sfxMuted: boolean = loadBool(SFX_MUTE_KEY, LEGACY_MUTE_KEY);
   private _bgmMuted: boolean = loadBool(BGM_MUTE_KEY, LEGACY_MUTE_KEY);
-  private _sfxVolume: number = CONFIG.audio.sfxVolume;
-  private _bgmVolume: number = CONFIG.audio.bgmVolume;
+  /** 音量設定滑桿值（0～100） */
+  // 舊版的靜音開關已移除：之前按了靜音的玩家，滑桿直接顯示 0
+  private _bgmLevel: number = this._bgmMuted ? 0 : loadLevel(BGM_LEVEL_KEY);
+  private _sfxLevel: number = this._sfxMuted ? 0 : loadLevel(SFX_LEVEL_KEY);
+  private _sfxVolume: number = (CONFIG.audio.sfxVolume * this._sfxLevel) / VOLUME_DEFAULT_LEVEL;
+  private _bgmVolume: number = (CONFIG.audio.bgmVolume * this._bgmLevel) / VOLUME_DEFAULT_LEVEL;
   private bgmDucked = false;
   private readonly bgmSeq = new BgmSequencer();
   private bgmBuffer: AudioBuffer | null = null;
@@ -205,13 +231,39 @@ export class SoundEngine {
   }
 
   setBgmVolume(vol: number): void {
-    this._bgmVolume = Math.max(0, Math.min(1, vol));
+    this._bgmVolume = Math.max(0, Math.min(1.5, vol));
     this.syncGains();
   }
 
   setSfxVolume(vol: number): void {
-    this._sfxVolume = Math.max(0, Math.min(1, vol));
+    this._sfxVolume = Math.max(0, Math.min(1.5, vol));
     this.syncGains();
+  }
+
+  get bgmLevel(): number {
+    return this._bgmLevel;
+  }
+
+  get sfxLevel(): number {
+    return this._sfxLevel;
+  }
+
+  /** 音量設定的音樂滑桿（0～100）：存起來；拉到 0 = 靜音（停掉 BGM），拉上來就恢復 */
+  setBgmLevel(level: number): void {
+    this._bgmLevel = Math.max(0, Math.min(100, Math.round(level)));
+    saveLevel(BGM_LEVEL_KEY, this._bgmLevel);
+    this.setBgmVolume((CONFIG.audio.bgmVolume * this._bgmLevel) / VOLUME_DEFAULT_LEVEL);
+    const mute = this._bgmLevel === 0;
+    if (mute !== this._bgmMuted) this.setBgmMuted(mute);
+  }
+
+  /** 音量設定的音效滑桿（0～100）：存起來；拉到 0 = 靜音 */
+  setSfxLevel(level: number): void {
+    this._sfxLevel = Math.max(0, Math.min(100, Math.round(level)));
+    saveLevel(SFX_LEVEL_KEY, this._sfxLevel);
+    this.setSfxVolume((CONFIG.audio.sfxVolume * this._sfxLevel) / VOLUME_DEFAULT_LEVEL);
+    const mute = this._sfxLevel === 0;
+    if (mute !== this._sfxMuted) this.setSfxMuted(mute);
   }
 
   /** 換曲：主曲／Boss 戰（第 1、2 隻）／最終 Boss（第 3 隻） */

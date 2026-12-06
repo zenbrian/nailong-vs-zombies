@@ -28,6 +28,7 @@ import {
 import { GOLD_SPECIALS } from '../systems/Specials';
 import { LevelUpModal } from '../ui/LevelUpModal';
 import { TitleScreen } from '../ui/TitleScreen';
+import { VolumePanel } from '../ui/VolumePanel';
 import { CameraRig } from '../world/CameraRig';
 import { ChunkManager } from '../world/ChunkManager';
 import { FlowField } from '../world/FlowField';
@@ -220,6 +221,7 @@ export class Game {
   private readonly touchLayer: HTMLElement;
   private readonly hud: Hud;
   private readonly titleScreen: TitleScreen;
+  private readonly volumePanel: VolumePanel;
   private readonly debug: DebugPanel | null;
   private readonly pauseOverlay: HTMLElement;
   private readonly gameOverOverlay: HTMLElement;
@@ -422,22 +424,17 @@ export class Game {
     }
     this.bossHooks = wrapped as unknown as BossHooks;
     this.titleScreen = new TitleScreen(root, save);
-    const syncAudioUi = (): void => {
-      this.hud.setSfxMuted(this.audio.sfxMuted);
-      this.hud.setBgmMuted(this.audio.bgmMuted);
-      this.titleScreen.setAudioState(this.audio.sfxMuted, this.audio.bgmMuted);
+    // 音量設定：主畫面、遊戲中共用；單人遊戲中打開會先暫停（拉到 0 = 靜音）
+    this.volumePanel = new VolumePanel(root);
+    this.volumePanel.onBgm = (v) => this.audio.setBgmLevel(v);
+    this.volumePanel.onSfx = (v) => this.audio.setSfxLevel(v);
+    this.volumePanel.onSfxPreview = () => this.audio.uiClick();
+    const openVolume = (): void => {
+      if (this.state === 'playing' && this.mode === 'sp') this.pause();
+      this.volumePanel.show(this.audio.bgmLevel, this.audio.sfxLevel);
     };
-    syncAudioUi();
-    this.hud.onToggleSfx = () => {
-      this.audio.toggleSfxMute();
-      syncAudioUi();
-    };
-    this.hud.onToggleBgm = () => {
-      this.audio.toggleBgmMute();
-      syncAudioUi();
-    };
-    this.titleScreen.onToggleSfx = this.hud.onToggleSfx;
-    this.titleScreen.onToggleBgm = this.hud.onToggleBgm;
+    this.hud.onOpenVolume = openVolume;
+    this.titleScreen.onOpenVolume = openVolume;
     this.titleScreen.onSelectCharacter = (ch, unlocked) => void this.applyCharacter(ch, unlocked);
     this.titleScreen.onSelectDifficulty = (diff) => {
       this.difficultyId = diff;
