@@ -360,7 +360,7 @@ export class Game {
         this.bossHud.announce('⚠ 一分鐘後 Boss 來襲', '往圈內集合！待在圈外會扣血', 4.2);
         this.audio.waveWarning();
       },
-      halfway: () => this.bossHud.announce('Boss 還有 30 秒', '', 2.4),
+      halfway: () => this.bossHud.announce('Boss 還有 30 秒', '毒圈 5 秒後再縮一次！', 2.4),
       countdown: (n) => {
         this.bossHud.countdown(n);
         this.audio.heartbeat(true, 'lowhp');

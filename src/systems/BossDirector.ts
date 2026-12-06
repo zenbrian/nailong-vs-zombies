@@ -43,13 +43,20 @@ export class BossDirector {
   private halfwayFired = false;
   private hurtTimer = 0;
 
-  // 毒圈：c0/r0 → c1/r1 在 warnTime 內縮小；wall = Boss 登場後的空氣牆
+  // 毒圈：c0/r0 → 中圈 cm/rm → 最終圈 c1/r1，兩段縮；wall = Boss 登場後的空氣牆
   private c0x = 0;
   private c0z = 0;
   private r0 = 0;
+  private cmx = 0;
+  private cmz = 0;
+  private rm = 0;
   private c1x = 0;
   private c1z = 0;
   private r1 = 0;
+  /** 畫在地上的下一個圈（第一段結束前 = 中圈，之後 = 最終圈） */
+  private tx = 0;
+  private tz = 0;
+  private tr = 0;
   private arenaT = 0;
   /** 目前的圈（每步更新） */
   cx = 0;
@@ -130,9 +137,9 @@ export class BossDirector {
       r2(this.cz),
       r2(this.r),
       this.wall ? 1 : 0,
-      r2(this.c1x),
-      r2(this.c1z),
-      this.phase === 'warn' ? r2(this.r1) : 0,
+      r2(this.tx),
+      r2(this.tz),
+      this.phase === 'warn' ? r2(this.tr) : 0,
       Math.round(this.secondsToBoss * 10) / 10,
       this.defeatedCount,
       bars,
@@ -150,9 +157,9 @@ export class BossDirector {
     this.cz = num(v[2]);
     this.r = Math.max(0, num(v[3]));
     this.wall = v[4] === 1;
-    this.c1x = num(v[5]);
-    this.c1z = num(v[6]);
-    this.r1 = Math.max(0, num(v[7]));
+    this.tx = num(v[5]);
+    this.tz = num(v[6]);
+    this.tr = Math.max(0, num(v[7]));
     this.netSec = num(v[8]);
     this.defeatedCount = num(v[9]) | 0;
     const bars = Array.isArray(v[10]) ? (v[10] as unknown[]) : [];
@@ -162,7 +169,7 @@ export class BossDirector {
     }
     this.sys.applyNet(v[11], en);
     this.visual.set(this.cx, this.cz, this.r, this.wall);
-    this.visual.setTarget(this.c1x, this.c1z, this.phase === 'warn' ? this.r1 : 0);
+    this.visual.setTarget(this.tx, this.tz, this.phase === 'warn' ? this.tr : 0);
   }
 
   /** 隊友每個邏輯步：自己在圈外就扣自己的血 */
@@ -202,13 +209,13 @@ export class BossDirector {
   }
 
   /**
-   * 玩家該去的地方：縮圈期間 = 最後會縮到的圈，Boss 戰中 = 目前的圈；沒有毒圈時 null
+   * 玩家該去的地方：縮圈期間 = 下一個圈（地上畫的那個），Boss 戰中 = 目前的圈；沒有毒圈時 null
    */
   target(out: { x: number; z: number; r: number }): boolean {
     if (this.phase === 'warn') {
-      out.x = this.c1x;
-      out.z = this.c1z;
-      out.r = this.r1;
+      out.x = this.tx;
+      out.z = this.tz;
+      out.r = this.tr;
       return true;
     }
     if (this.phase === 'fight' && this.r > 0) {
@@ -341,7 +348,7 @@ export class BossDirector {
 
     this.hurtOutside(dt, local);
     this.visual.set(this.cx, this.cz, this.r, this.wall);
-    this.visual.setTarget(this.c1x, this.c1z, this.phase === 'warn' ? this.r1 : 0);
+    this.visual.setTarget(this.tx, this.tz, this.phase === 'warn' ? this.tr : 0);
   }
 
   /** 圈外扣血（縮圈期間與 Boss 戰中）：每台機器只算自己的角色 */
@@ -424,16 +431,23 @@ export class BossDirector {
     this.r0 = Math.min(A.startMax, Math.max(A.startMin, mec.r + A.startPad));
     const n = Math.max(1, Math.min(A.finalRadius.length, ps.length));
     this.r1 = A.finalRadius[n - 1];
-    // 最終圓心：起始圓心附近建築最少的位置（同分時選比較近的）
+    this.rm = Math.max(A.midRadius, this.r1 + 6);
+    // 最終圓心：離起始圓心 finalOffset 遠、隨機方向，挑建築最少的位置（加一點隨機，不會每次同一個方向）
+    // 最終圈一定整個在起始圈裡面
+    const maxOff = Math.max(0, Math.min(A.finalOffset[1], this.r0 - this.r1 - 2));
+    const minOff = Math.min(A.finalOffset[0], maxOff);
     let best = -Infinity;
     this.c1x = this.c0x;
     this.c1z = this.c0z;
-    const step = A.centerSearch / 2;
-    for (let gx = -2; gx <= 2; gx++) {
-      for (let gz = -2; gz <= 2; gz++) {
-        const x = this.c0x + gx * step;
-        const z = this.c0z + gz * step;
-        const score = this.openScore(x, z, this.r1, chunks) - Math.hypot(gx, gz) * 0.4;
+    const a0 = Math.random() * Math.PI * 2;
+    const dirs = 12;
+    for (let j = 0; j < dirs; j++) {
+      const a = a0 + (j / dirs) * Math.PI * 2;
+      for (let k = 0; k < 3; k++) {
+        const off = minOff + ((maxOff - minOff) * k) / 2;
+        const x = this.c0x + Math.sin(a) * off;
+        const z = this.c0z + Math.cos(a) * off;
+        const score = this.openScore(x, z, this.r1, chunks) + Math.random() * 3;
         if (score > best) {
           best = score;
           this.c1x = x;
@@ -441,6 +455,15 @@ export class BossDirector {
         }
       }
     }
+    // 中圈圓心：在起始圓心往最終圓心的線上，要整個在起始圈內、又要整個包住最終圈
+    const dx = this.c1x - this.c0x;
+    const dz = this.c1z - this.c0z;
+    const D = Math.hypot(dx, dz);
+    const lo = Math.max(0, D - (this.rm - this.r1));
+    const hi = Math.max(lo, this.r0 - this.rm);
+    const t = Math.min(hi, Math.max(lo, D * 0.55));
+    this.cmx = D > 0 ? this.c0x + (dx / D) * t : this.c0x;
+    this.cmz = D > 0 ? this.c0z + (dz / D) * t : this.c0z;
     this.arenaT = 0;
     this.wall = false;
     this.updateArena();
@@ -459,13 +482,27 @@ export class BossDirector {
     return open;
   }
 
+  /** 兩段縮圈：起始圈 →（shrink1）中圈 → 停一下 →（shrink2）最終圈 */
   private updateArena(): void {
-    const u = Math.min(1, this.arenaT / CONFIG.boss.warnTime);
-    // 前段縮得快、最後放慢，讓人有時間進來
-    const e = 1 - Math.pow(1 - u, 1.6);
-    this.cx = this.c0x + (this.c1x - this.c0x) * e;
-    this.cz = this.c0z + (this.c1z - this.c0z) * e;
-    this.r = this.r0 + (this.r1 - this.r0) * e;
+    const A = CONFIG.boss.arena;
+    const T = this.arenaT;
+    const prog = (s: readonly number[]): number => Math.min(1, Math.max(0, (T - s[0]) / (s[1] - s[0])));
+    const e1 = prog(A.shrink1);
+    const e2 = prog(A.shrink2);
+    if (e2 <= 0) {
+      this.cx = this.c0x + (this.cmx - this.c0x) * e1;
+      this.cz = this.c0z + (this.cmz - this.c0z) * e1;
+      this.r = this.r0 + (this.rm - this.r0) * e1;
+    } else {
+      this.cx = this.cmx + (this.c1x - this.cmx) * e2;
+      this.cz = this.cmz + (this.c1z - this.cmz) * e2;
+      this.r = this.rm + (this.r1 - this.rm) * e2;
+    }
+    // 地上畫的下一個圈：第一段縮完之前 = 中圈，之後 = 最終圈
+    const toFinal = T >= A.shrink1[1];
+    this.tx = toFinal ? this.c1x : this.cmx;
+    this.tz = toFinal ? this.c1z : this.cmz;
+    this.tr = toFinal ? this.r1 : this.rm;
   }
 
   // ── Boss ──
