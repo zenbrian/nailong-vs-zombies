@@ -905,6 +905,10 @@ export class Game {
           ? 1
           : 0;
     this.audio.setBgmIntensity(bgmIntensity);
+    // Boss 戰專用曲：第 1、2 隻同一首，最後一隻另一首
+    this.audio.setBgmSong(
+      this.boss.fighting ? (this.boss.currentSlot >= CONFIG.boss.count - 1 ? 'final' : 'boss') : 'main',
+    );
   }
 
   /** 子彈與扇形光波：移動 → 判定 → 發射新的 */
@@ -1588,6 +1592,7 @@ export class Game {
     this.hud.setWaveWarning(false);
     this.audio.setBgmIntensity(0);
     this.audio.setBgmDuck(false);
+    this.audio.setBgmSong('main');
     this.audio.playBgm(0.4, true);
     this.audio.restart();
   }

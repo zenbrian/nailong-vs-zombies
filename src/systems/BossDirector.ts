@@ -232,6 +232,11 @@ export class BossDirector {
     return this.phase === 'fight';
   }
 
+  /** 場上這隻是第幾隻（從 0 開始；給 BGM 選曲用） */
+  get currentSlot(): number {
+    return this.slot;
+  }
+
   /** 全部打完了 */
   get cleared(): boolean {
     return this.phase === 'clear';
