@@ -129,9 +129,16 @@ export class CameraRig {
     return v.x > -m && v.x < m && v.y > -m && v.y < m;
   }
 
-  /** 世界座標 → 螢幕像素座標（給浮動文字用） */
+  /**
+   * 世界座標 → 螢幕像素座標（浮動文字、指向箭頭用）。
+   * 鏡頭是斜俯視，畫面下方（靠鏡頭那側）約 30 公尺外的點會跑到鏡頭後面，
+   * 直接投影上下左右會整個顛倒 → 先把它推到鏡頭前一點點再投影：位置會在很遠的畫面外，但方向正確。
+   */
   toScreen(x: number, y: number, z: number, out: { x: number; y: number }): void {
-    const v = this.tmp.set(x, y, z).project(this.camera);
+    const cam = this.camera;
+    const v = this.tmp.set(x, y, z).applyMatrix4(cam.matrixWorldInverse);
+    if (v.z > -0.01) v.z = -0.01; // 鏡頭空間看向 -Z；z ≥ 0 = 在鏡頭後方
+    v.applyMatrix4(cam.projectionMatrix);
     out.x = (v.x * 0.5 + 0.5) * window.innerWidth;
     out.y = (-v.y * 0.5 + 0.5) * window.innerHeight;
   }
