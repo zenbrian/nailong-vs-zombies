@@ -110,12 +110,12 @@ function readRecord(diff: DifficultyId): DifficultyRecord {
 }
 
 function readRecords(): Record<DifficultyId, DifficultyRecord> {
-  return { easy: readRecord('easy'), normal: readRecord('normal'), hard: readRecord('hard') };
+  return { easy: readRecord('easy'), normal: readRecord('normal'), hard: readRecord('hard'), hell: readRecord('hell') };
 }
 
 /** 解鎖這個難度要先通關哪個難度（沒有前置就是 null） */
 export function unlockPrerequisite(diff: DifficultyId): DifficultyId | null {
-  return diff === 'normal' ? 'easy' : diff === 'hard' ? 'normal' : null;
+  return diff === 'normal' ? 'easy' : diff === 'hard' ? 'normal' : diff === 'hell' ? 'hard' : null;
 }
 
 /**
@@ -125,6 +125,8 @@ export function unlockPrerequisite(diff: DifficultyId): DifficultyId | null {
  * - 否則沿用舊規則：hardUnlockRequired = false 時全部解鎖。
  */
 export function isDifficultyUnlocked(diff: DifficultyId, records: Record<DifficultyId, DifficultyRecord>): boolean {
+  // 地獄：一定要通關過困難（多人跟著房主玩過也不算），沒解鎖前 UI 整個隱藏
+  if (diff === 'hell') return records.hard.clears > 0 || records.hell.clears > 0;
   if (CONFIG.boss.enabled && CONFIG.boss.unlockByClear) {
     const pre = unlockPrerequisite(diff);
     if (!pre) return true;
@@ -145,7 +147,7 @@ export function recordClear(diff: DifficultyId, timeSec: number): { unlocked: Di
   writeStr(`${CLEARS_KEY}_${diff}`, String(rec.clears + 1));
   const isBestClear = rec.bestClear <= 0 || timeSec < rec.bestClear;
   if (isBestClear) writeStr(`${BEST_CLEAR_KEY}_${diff}`, String(timeSec));
-  const next = (['easy', 'normal', 'hard'] as DifficultyId[]).find((d) => unlockPrerequisite(d) === diff) ?? null;
+  const next = (['easy', 'normal', 'hard', 'hell'] as DifficultyId[]).find((d) => unlockPrerequisite(d) === diff) ?? null;
   const after = readRecords();
   const unlocked = next && !isDifficultyUnlocked(next, before) && isDifficultyUnlocked(next, after) ? next : null;
   return { unlocked, isBestClear };

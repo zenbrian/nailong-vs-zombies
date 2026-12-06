@@ -314,7 +314,10 @@ export class TitleScreen {
     this.bestTimeVal.textContent = rec.bestTime > 0 ? fmtTime(rec.bestTime) : '--:--';
     this.bestKillsVal.textContent = String(rec.bestKills);
 
-    this.diffEl.innerHTML = DIFFICULTY_IDS.map((id) => {
+    // 地獄沒解鎖前整格不顯示（不是鎖頭）
+    const ids = DIFFICULTY_IDS.filter((id) => id !== 'hell' || isDifficultyUnlocked(id, this.save.records));
+    this.diffEl.style.gridTemplateColumns = `repeat(${ids.length}, 1fr)`;
+    this.diffEl.innerHTML = ids.map((id) => {
       const m = getDifficultyMode(id);
       const unlocked = isDifficultyUnlocked(id, this.save.records);
       const active = id === this.diffId;
