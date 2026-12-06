@@ -1,6 +1,6 @@
 import { STORAGE_PREFIX } from './StorageMigration';
 import { CONFIG } from '../config';
-import { BgmSequencer } from './Bgm';
+import { BgmSequencer, type BgmSongId } from './Bgm';
 
 const LEGACY_MUTE_KEY = STORAGE_PREFIX + 'audioMuted';
 const SFX_MUTE_KEY = STORAGE_PREFIX + 'sfxMuted';
@@ -212,6 +212,11 @@ export class SoundEngine {
   setSfxVolume(vol: number): void {
     this._sfxVolume = Math.max(0, Math.min(1, vol));
     this.syncGains();
+  }
+
+  /** 換曲：主曲／Boss 戰（第 1、2 隻）／最終 Boss（第 3 隻） */
+  setBgmSong(id: BgmSongId): void {
+    this.bgmSeq.setSong(id);
   }
 
   /** 動態調整 16-bit BGM 張力：0 一般 / 1 混戰 / 2 屍潮或紅卡 */

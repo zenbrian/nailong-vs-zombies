@@ -13,11 +13,8 @@
  * - 2（屍潮／狂暴／腎上腺素）：全開！破音更兇、雙踏連踩、主旋律疊高八度咆哮和聲
  */
 
-const BPM = 138;
-const STEP_SEC = 60 / BPM / 4; // 十六分音符長度（約 0.1087 秒）
 const LOOKAHEAD_MS = 50;
 const SCHEDULE_AHEAD_SEC = 0.13;
-const TOTAL_STEPS = 256; // 16 小節 × 16 步
 
 /** 整體移調（-2 半音：D 小調 → Drop-C C 小調，更有重金屬低沉壓迫感） */
 const KEY_SHIFT = -2;
@@ -114,6 +111,113 @@ const BASS_PATTERN = [1, 2, 1, 2, 1, 0, 1, 2, 1, 2, 1, 2, 3, 2, 1, 2] as const;
 const CHUG_NORMAL = [2, 0, 1, 1, 2, 0, 1, 0, 2, 0, 1, 1, 2, 0, 1, 1] as const;
 const CHUG_HEAVY = [2, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 2, 1, 2, 1] as const;
 
+/** 一首曲子：和弦（每小節 [貝斯根音, 強力和弦根音, 三音, 五音]）、主旋律（每小節 16 步：>0 音高、0 休止、-1 延長）、節奏型 */
+interface Song {
+  bpm: number;
+  /** 整體移調（半音） */
+  keyShift: number;
+  /** 主奏再移幾個半音（通常 -12） */
+  leadOctave: number;
+  chords: readonly (readonly number[])[];
+  lead: readonly (readonly number[])[];
+  bass: readonly number[];
+  chugNormal: readonly number[];
+  chugHeavy: readonly number[];
+  /** 張力 2 時的大鼓（1 = 踩）；沒給就用原本的 16 分雙踏 */
+  kick2?: readonly number[];
+}
+
+const MAIN_SONG: Song = {
+  bpm: 138,
+  keyShift: KEY_SHIFT,
+  leadOctave: LEAD_OCTAVE_SHIFT,
+  chords: CHORDS,
+  lead: LEAD_BARS,
+  bass: BASS_PATTERN,
+  chugNormal: CHUG_NORMAL,
+  chugHeavy: CHUG_HEAVY,
+};
+
+// ── Boss 戰（第 1、2 隻）：C 弗里幾亞調式，152 BPM，馬蹄奔馳節奏（gallop），陰暗壓迫 ──
+const GALLOP = [2, 0, 1, 1, 2, 0, 1, 1, 2, 0, 1, 1, 2, 1, 1, 1] as const;
+// prettier-ignore
+const BOSS_SONG: Song = {
+  bpm: 152,
+  keyShift: 0,
+  leadOctave: -12,
+  chords: [
+    // A：C C Db C ｜ C Ab Bb G
+    [36, 48, 51, 55], [36, 48, 51, 55], [37, 49, 53, 56], [36, 48, 51, 55],
+    [36, 48, 51, 55], [32, 44, 48, 51], [34, 46, 50, 53], [31, 43, 47, 50],
+    // B：Ab Bb C C ｜ Ab Bb Db G
+    [32, 44, 48, 51], [34, 46, 50, 53], [36, 48, 51, 55], [36, 48, 51, 55],
+    [32, 44, 48, 51], [34, 46, 50, 53], [37, 49, 53, 56], [31, 43, 47, 50],
+  ],
+  lead: [
+    [72, 0, 72, 75, 72, 0, 79, -1, 77, 0, 75, 0, 73, -1, 72, 0],
+    [72, 0, 72, 75, 79, -1, 80, -1, 79, 0, 77, 0, 75, -1, -1, 0],
+    [73, 0, 73, 77, 80, -1, 77, 0, 73, 0, 77, 0, 80, -1, 82, 0],
+    [84, -1, -1, 0, 82, 0, 80, 0, 79, -1, 77, 0, 75, 0, 73, 0],
+    [72, 0, 72, 75, 72, 0, 79, -1, 77, 0, 75, 0, 73, -1, 72, 0],
+    [80, 0, 80, 79, 75, -1, 72, 0, 75, 0, 79, 0, 80, -1, 84, 0],
+    [82, 0, 82, 80, 77, -1, 74, 0, 77, 0, 80, 0, 82, -1, 86, 0],
+    [83, -1, -1, 0, 79, 0, 77, 0, 74, -1, 71, 0, 74, 0, 77, 0],
+    [84, -1, 80, 0, 84, 0, 87, -1, 84, 0, 80, 0, 79, -1, 80, 0],
+    [86, -1, 82, 0, 86, 0, 89, -1, 86, 0, 82, 0, 80, -1, 82, 0],
+    [84, -1, -1, 0, 87, -1, -1, 0, 91, -1, 89, 0, 87, 0, 84, 0],
+    [86, 0, 87, 0, 86, 0, 84, 0, 82, 0, 80, 0, 79, -1, -1, 0],
+    [80, 0, 84, 0, 87, 0, 84, 0, 80, 0, 84, 0, 87, -1, 89, 0],
+    [82, 0, 86, 0, 89, 0, 86, 0, 82, 0, 86, 0, 89, -1, 91, 0],
+    [92, -1, 89, 0, 85, 0, 89, 0, 92, -1, 94, 0, 92, 0, 89, 0],
+    [91, -1, -1, 0, 89, 0, 86, 0, 83, 0, 86, 0, 89, 0, 83, 0],
+  ],
+  bass: [1, 0, 2, 2, 1, 0, 2, 2, 1, 0, 2, 2, 1, 2, 3, 2],
+  chugNormal: GALLOP,
+  chugHeavy: GALLOP,
+  kick2: [1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1],
+};
+
+// ── 最終 Boss（第 3 隻）：D 和聲小調，168 BPM，全程 16 分雙踏，副歌拉高成史詩感 ──
+// prettier-ignore
+const FINAL_SONG: Song = {
+  bpm: 168,
+  keyShift: 0,
+  leadOctave: -12,
+  chords: [
+    // A：Dm Bb Gm A ｜ Dm Bb C A
+    [38, 50, 53, 57], [34, 46, 50, 53], [43, 43, 46, 50], [33, 45, 49, 52],
+    [38, 50, 53, 57], [34, 46, 50, 53], [36, 48, 52, 55], [33, 45, 49, 52],
+    // B（副歌）：Bb C Dm Dm ｜ Gm A Bb A
+    [34, 46, 50, 53], [36, 48, 52, 55], [38, 50, 53, 57], [38, 50, 53, 57],
+    [43, 43, 46, 50], [33, 45, 49, 52], [34, 46, 50, 53], [33, 45, 49, 52],
+  ],
+  lead: [
+    [74, 0, 77, 81, 86, -1, 85, 0, 86, 0, 81, 0, 77, 0, 74, 0],
+    [82, 0, 77, 74, 70, -1, 74, 0, 77, 0, 82, 0, 81, -1, 77, 0],
+    [79, 0, 82, 86, 91, -1, 89, 0, 86, 0, 82, 0, 79, 0, 82, 0],
+    [85, -1, -1, 0, 81, 0, 85, 0, 88, -1, -1, 0, 85, 0, 81, 0],
+    [86, 0, 85, 86, 88, 0, 86, 85, 86, -1, 81, 0, 77, 0, 81, 0],
+    [82, 0, 81, 82, 86, 0, 82, 81, 82, -1, 77, 0, 74, 0, 77, 0],
+    [84, 0, 82, 84, 88, 0, 84, 82, 84, -1, 79, 0, 76, 0, 79, 0],
+    [85, -1, -1, -1, 88, -1, -1, 0, 89, 0, 88, 0, 85, 0, 81, 0],
+    [86, -1, -1, 0, 89, -1, 86, 0, 82, -1, -1, 0, 86, 0, 89, 0],
+    [88, -1, -1, 0, 91, -1, 88, 0, 84, -1, -1, 0, 88, 0, 91, 0],
+    [93, -1, -1, 0, 89, 0, 86, 0, 89, -1, 93, 0, 98, -1, -1, 0],
+    [96, 0, 94, 0, 93, 0, 91, 0, 89, 0, 88, 0, 86, -1, -1, 0],
+    [91, 0, 86, 91, 94, 0, 91, 0, 86, 0, 82, 86, 91, -1, -1, 0],
+    [88, 0, 85, 88, 93, 0, 88, 0, 85, 0, 81, 85, 88, -1, -1, 0],
+    [89, 0, 86, 89, 94, -1, 93, 0, 91, 0, 89, 0, 88, 0, 86, 0],
+    [85, 0, 88, 0, 91, 0, 93, -1, 97, -1, -1, 0, 93, 0, 88, 0],
+  ],
+  bass: [1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 3, 2, 1, 2],
+  chugNormal: CHUG_HEAVY,
+  chugHeavy: CHUG_HEAVY,
+  kick2: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+};
+
+export type BgmSongId = 'main' | 'boss' | 'final';
+const SONGS: Record<BgmSongId, Song> = { main: MAIN_SONG, boss: BOSS_SONG, final: FINAL_SONG };
+
 export class BgmSequencer {
   private running = false;
   private timerId: number | null = null;
@@ -121,6 +225,15 @@ export class BgmSequencer {
   private nextNoteTime = 0;
   private intensity: 0 | 1 | 2 = 0;
   private ducked = false;
+  private song: Song = MAIN_SONG;
+  private songId: BgmSongId = 'main';
+  /** 等下一拍再換的曲子（換曲時從頭開始） */
+  private pendingSong: BgmSongId | null = null;
+
+  /** 十六分音符長度（秒） */
+  private get stepSec(): number {
+    return 60 / this.song.bpm / 4;
+  }
 
   private ctx: AudioContext | null = null;
   private masterOut: AudioNode | null = null;
@@ -207,6 +320,23 @@ export class BgmSequencer {
     this.applyFilter();
   }
 
+  /** 換曲（主曲／Boss／最終 Boss）：播放中就等下一拍換、從頭開始；沒在播就直接換 */
+  setSong(id: BgmSongId): void {
+    if (id === (this.pendingSong ?? this.songId)) return;
+    if (!this.running) {
+      this.applySong(id);
+      return;
+    }
+    this.pendingSong = id === this.songId ? null : id;
+  }
+
+  private applySong(id: BgmSongId): void {
+    this.songId = id;
+    this.song = SONGS[id];
+    this.pendingSong = null;
+    this.stepIdx = 0;
+  }
+
   start(fromBeginning = false): void {
     if (!this.ctx || !this.masterOut) return;
     if (fromBeginning) this.stepIdx = 0;
@@ -241,39 +371,43 @@ export class BgmSequencer {
       this.nextNoteTime = ctx.currentTime + 0.03;
     }
     while (this.nextNoteTime < ctx.currentTime + SCHEDULE_AHEAD_SEC) {
+      if (this.pendingSong && this.stepIdx % 4 === 0) this.applySong(this.pendingSong);
       this.playStep(this.stepIdx, this.nextNoteTime);
-      this.nextNoteTime += STEP_SEC;
-      this.stepIdx = (this.stepIdx + 1) % TOTAL_STEPS;
+      this.nextNoteTime += this.stepSec;
+      this.stepIdx = (this.stepIdx + 1) % (this.song.chords.length * 16);
     }
   }
 
   private playStep(step: number, time: number): void {
     const bar = Math.floor(step / 16);
     const beatStep = step % 16;
-    const chord = CHORDS[bar];
-    const leadRow = LEAD_BARS[bar];
+    const S = this.song;
+    const STEP_SEC = this.stepSec;
+    const KEY = S.keyShift;
+    const chord = S.chords[bar];
+    const leadRow = S.lead[bar];
 
     // 1. 重金屬失真電吉他主旋律（降八度＋Drop-C 移調）
     const note = leadRow[beatStep];
     if (note > 0) {
       let lenSteps = 1;
       for (let k = beatStep + 1; k < 16 && leadRow[k] === -1; k++) lenSteps++;
-      this.playLeadGuitar(midi(note + KEY_SHIFT + LEAD_OCTAVE_SHIFT), lenSteps * STEP_SEC, time);
+      this.playLeadGuitar(midi(note + KEY + S.leadOctave), lenSteps * STEP_SEC, time);
     }
 
     // 2. 悶音強力和弦節奏吉他（根音＋五度同時進破音箱）
-    const chugPat = this.intensity >= 1 ? CHUG_HEAVY : CHUG_NORMAL;
+    const chugPat = this.intensity >= 1 ? S.chugHeavy : S.chugNormal;
     const chug = chugPat[beatStep];
     if (chug > 0) {
-      const rootMidi = chord[1] + KEY_SHIFT;
+      const rootMidi = chord[1] + KEY;
       const accent = chug === 2;
       this.playPowerChord(rootMidi, accent ? STEP_SEC * 1.45 : STEP_SEC * 0.62, time, accent);
     }
 
     // 3. 重低音金屬貝斯（低沉厚重、緊貼大鼓）
-    const bassKind = BASS_PATTERN[beatStep];
+    const bassKind = S.bass[beatStep];
     if (bassKind > 0) {
-      const root = chord[0] + KEY_SHIFT;
+      const root = chord[0] + KEY;
       const n = bassKind === 3 ? root + 7 : root;
       this.playMetalBass(midi(n), bassKind === 2 ? STEP_SEC * 0.68 : STEP_SEC * 0.95, time, bassKind === 1);
     }
@@ -301,7 +435,9 @@ export class BgmSequencer {
       const kickNormal = beatStep === 0 || beatStep === 2 || beatStep === 6 || beatStep === 8 || beatStep === 10;
       const kickRush =
         this.intensity === 2
-          ? beatStep % 2 === 0 || beatStep === 1 || beatStep === 9 || beatStep === 15
+          ? S.kick2
+            ? S.kick2[beatStep] === 1
+            : beatStep % 2 === 0 || beatStep === 1 || beatStep === 9 || beatStep === 15
           : kickNormal || (this.intensity === 1 && (beatStep === 14 || beatStep === 15));
       if (kickRush) {
         const accent = beatStep === 0 || beatStep === 8 ? 1.05 : 0.82;

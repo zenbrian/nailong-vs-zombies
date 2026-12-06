@@ -539,7 +539,9 @@ export const CONFIG = {
     minGap: 60, // 兩台之間至少隔幾秒才會再生成
     minPlayerDist: 14, // 生成點離玩家至少多遠
     minApart: 24, // 兩台發電機之間至少多遠
-    despawnDist: 70, // 離玩家超過這個距離（而且沒在修）就移除
+    lifetime: 90, // 還沒修的發電機生成後幾秒沒人來修就消失（開始修之後不會消失；原本是離太遠就消失）
+    expireWarn: 15, // 剩幾秒時頭上的 ⚡ 開始閃
+    despawnDist: 70, // 修好的發電機離玩家超過這個距離就移除
     ringRadius: 4, // 走進這個範圍就開始修
     bodyRadius: 1.3, // 本體碰撞半徑（玩家走不進去）
     holdTime: 20, // 要在圈內守幾秒（離開圈子進度暫停、不會倒退）
@@ -583,7 +585,7 @@ export const CONFIG = {
       name: '推土巨屍',
       chargeFirst: 3, // 登場後幾秒第一次衝撞
       chargeCd: 5, // 原 7 → 6 → 5
-      chargeWindup: 1.0, // 地上紅色長條預警
+      chargeWindup: 0.65, // 地上紅色長條預警（原 1.0；方向一開始就鎖定，橫向閃還來得及）
       chargeWindup2: 0.6, // 狂暴時第二次衝撞的預警
       chargeMinDist: 4,
       chargeSpeed: 17,
@@ -664,13 +666,17 @@ export const CONFIG = {
     rewardCandies: 5, // 每打倒一隻掉幾顆奶糖
     clearCandies: 30, // 通關額外奶糖（再乘難度倍率）
     unlockByClear: true, // 通關簡單解鎖普通、通關普通解鎖困難（已經玩過的難度一律視為已解鎖）
-    // 毒圈：廣播時圈住所有玩家，warnTime 內縮到最終半徑，Boss 登場後變成「只進不出」的空氣牆
+    // 毒圈：廣播時圈住所有玩家，分兩段縮到最終圈（最終圈偏離起始圓心，要跑一段路），Boss 登場後變成「只進不出」的空氣牆
     arena: {
       startPad: 8, // 起始圓 = 包住所有玩家的最小圓 + 這麼多
-      startMin: 30,
-      startMax: 60,
+      startMin: 70, // 原 30（單人一律是這個）
+      startMax: 90, // 原 60
+      midRadius: 40, // 第一段縮到這麼大
       finalRadius: [16, 18, 20, 22] as readonly number[], // 依人數（索引 = 人數 - 1）
-      centerSearch: 8, // 最終圓心在起始圓心附近這個範圍內，挑建築最少的位置
+      finalOffset: [30, 45] as readonly number[], // 最終圓心離起始圓心多遠（隨機方向，挑建築最少的位置）
+      // 縮圈時間表（廣播後第幾秒）：0～8 不動、8～25 縮到中圈、25～35 停、35～52 縮到最終圈、52～60 停
+      shrink1: [8, 25] as readonly number[],
+      shrink2: [35, 52] as readonly number[],
       outsideDps: 10, // 圈外每秒扣血
       outsideTick: 0.5, // 圈外扣血間隔（秒）
       bossSpawnFrac: 0.55, // Boss 出現在最終圓內、離圓心「半徑 × 這個比例」的位置（在玩家對面）

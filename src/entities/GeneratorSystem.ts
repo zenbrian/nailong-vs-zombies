@@ -25,6 +25,8 @@ interface Gen {
   lamp: THREE.Mesh;
   /** 下次冒火花的倒數 */
   sparkT: number;
+  /** 還沒開始修時剩幾秒消失（開始修之後不會消失） */
+  life: number;
 }
 
 export interface GeneratorHooks {
@@ -158,8 +160,11 @@ export class GeneratorSystem {
     const R2 = C.ringRadius * C.ringRadius;
     for (let k = this.gens.length - 1; k >= 0; k--) {
       const g = this.gens[k];
-      // 2. 離所有人都太遠就移除（正在修的不移除）
-      if (g.state !== REPAIR && this.nearest2(g.x, g.z, ps) > C.despawnDist * C.despawnDist) {
+      // 2. 還沒修的：生成後 lifetime 秒沒人來修就消失（跟距離無關）；修好的：離所有人都太遠就移除
+      if (g.state === BROKEN && canSpawn) g.life -= dt; // Boss 戰期間不能修，也不倒數
+      const expired = g.state === BROKEN && g.life <= 0;
+      const farDone = g.state === DONE && this.nearest2(g.x, g.z, ps) > C.despawnDist * C.despawnDist;
+      if (expired || farDone) {
         this.scene.remove(g.group);
         this.gens.splice(k, 1);
         continue;
@@ -325,7 +330,7 @@ export class GeneratorSystem {
     group.position.set(x, 0, z);
     group.rotation.y = Math.random() * Math.PI * 2;
     this.scene.add(group);
-    this.gens.push({ x, z, state: BROKEN, t: 0, hold: false, group, bolt, ring, halo, lamp, sparkT: 0.5 });
+    this.gens.push({ x, z, state: BROKEN, t: 0, hold: false, group, bolt, ring, halo, lamp, sparkT: 0.5, life: CONFIG.generator.lifetime });
   }
 
   render(timeSec: number): void {
@@ -334,7 +339,9 @@ export class GeneratorSystem {
       const haloMat = g.halo.material as THREE.MeshBasicMaterial;
       const body = g.group.getObjectByName('body') as THREE.Mesh;
       if (g.state === BROKEN) {
-        g.bolt.visible = true;
+        // 快消失時 ⚡ 一閃一閃（越接近越快）
+        const warn = CONFIG.generator.expireWarn;
+        g.bolt.visible = g.life > warn || Math.sin(timeSec * (g.life > warn / 2 ? 10 : 20)) > -0.2;
         g.bolt.rotation.y = timeSec * 2.2;
         g.bolt.position.y = 3.3 + Math.sin(timeSec * 3) * 0.18;
         g.ring.visible = true;

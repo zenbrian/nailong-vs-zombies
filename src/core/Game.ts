@@ -167,7 +167,6 @@ export class Game {
     spark: (x, z) => this.particles.sparkle(x, 2.0, z, 0xffb347),
   };
   private genStartFx(): void {
-    this.bossHud.announce('發電機修理中！', `守在圈內 ${CONFIG.generator.holdTime} 秒就能修好`, 2.6);
     this.audio.waveWarning();
   }
   /** 修好：每個人都升一級 */
@@ -175,7 +174,6 @@ export class Game {
     this.particles.sparkle(x, 1.4, z, 0xffd23f);
     this.particles.sparkle(x, 2.4, z, 0xfff2a8);
     this.rig.addTrauma(0.2);
-    this.bossHud.announce('發電機修好了！', '獲得一次升級', 2.2, 'good');
     this.local.progression.grantLevel();
   }
   /** 縮圈期間：距離下一批四面八方的殭屍還有幾秒 */
@@ -357,10 +355,10 @@ export class Game {
     this.genHud = new GeneratorHud(root);
     const bossFx: BossHooks = {
       announce: () => {
-        this.bossHud.announce('⚠ 一分鐘後 Boss 來襲', '往圈內集合！待在圈外會扣血', 4.2);
+        this.bossHud.announce('⚠ Boss 來襲', '前往安全區！', 3.6);
         this.audio.waveWarning();
       },
-      halfway: () => this.bossHud.announce('Boss 還有 30 秒', '', 2.4),
+      halfway: () => {}, // 不顯示文字：毒圈與倒數看得出來
       countdown: (n) => {
         this.bossHud.countdown(n);
         this.audio.heartbeat(true, 'lowhp');
@@ -372,12 +370,12 @@ export class Game {
         this.rig.addTrauma(0.55);
       },
       enraged: (name) => {
-        this.bossHud.announce(`${name} 狂暴了！`, '速度與攻擊提升', 2.4);
+        this.bossHud.announce(`${name} 狂暴了！`, '', 2);
         this.audio.behemothRoar();
         this.rig.addTrauma(0.35);
       },
       grief: (name) => {
-        this.bossHud.announce(`${name} 悲憤了！`, '回血、變快，還學會了對方的招式', 2.8);
+        this.bossHud.announce(`${name} 悲憤了！`, '', 2);
         this.audio.behemothRoar();
         this.rig.addTrauma(0.4);
       },
@@ -391,23 +389,18 @@ export class Game {
         this.particles.death(x, z);
         this.audio.zombieDeath(false);
       },
-      stunned: () => this.bossHud.announce('撞牆暈眩！', '現在打牠傷害加重', 1.6, 'good'),
+      stunned: () => this.bossHud.announce('暈眩！', '', 1.4, 'good'),
       defeated: (slot, cleared) => {
         // 每個人自己的獎勵：最後一隻 = 奶糖直接入袋；其他 = 保底升一級，而且這次一定有一張金卡（金卡全拿過就沒有）
         const prog = this.local.progression;
         if (cleared) {
           this.local.candies += CONFIG.boss.rewardCandies;
-          this.bossHud.announce('全部 Boss 擊倒！', '通關！', 2.4, 'good');
+          this.bossHud.announce('通關！', '', 2.4, 'good');
           this.victoryDelay = 2.4;
         } else {
           prog.specials.force = 'gold';
           prog.addXp(Math.max(1, prog.xpToNext() - prog.xp));
-          this.bossHud.announce(
-            `擊倒 Boss！（${slot + 1} / ${CONFIG.boss.count}）`,
-            `下一隻 Boss ${fmtTime(CONFIG.boss.interval)} 後出現`,
-            3.6,
-            'good',
-          );
+          this.bossHud.announce(`擊倒 Boss！ ${slot + 1} / ${CONFIG.boss.count}`, '', 2.4, 'good');
         }
         this.audio.levelUp('gold');
         this.audio.shockwave();
@@ -912,6 +905,10 @@ export class Game {
           ? 1
           : 0;
     this.audio.setBgmIntensity(bgmIntensity);
+    // Boss 戰專用曲：第 1、2 隻同一首，最後一隻另一首
+    this.audio.setBgmSong(
+      this.boss.fighting ? (this.boss.currentSlot >= CONFIG.boss.count - 1 ? 'final' : 'boss') : 'main',
+    );
   }
 
   /** 子彈與扇形光波：移動 → 判定 → 發射新的 */
@@ -1595,6 +1592,7 @@ export class Game {
     this.hud.setWaveWarning(false);
     this.audio.setBgmIntensity(0);
     this.audio.setBgmDuck(false);
+    this.audio.setBgmSong('main');
     this.audio.playBgm(0.4, true);
     this.audio.restart();
   }
