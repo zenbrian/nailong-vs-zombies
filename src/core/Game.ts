@@ -355,7 +355,7 @@ export class Game {
     this.genHud = new GeneratorHud(root);
     const bossFx: BossHooks = {
       announce: () => {
-        this.bossHud.announce('⚠ Boss 來襲', '', 3);
+        this.bossHud.announce('⚠ Boss 來襲', '前往安全區！', 3.6);
         this.audio.waveWarning();
       },
       halfway: () => {}, // 不顯示文字：毒圈與倒數看得出來
