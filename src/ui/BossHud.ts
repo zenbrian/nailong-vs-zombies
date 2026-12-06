@@ -12,6 +12,8 @@ export class BossHud {
   private readonly zoneTip: HTMLElement;
   private readonly zoneDist: HTMLElement;
   private readonly zoneWarn: HTMLElement;
+  private readonly zoneSafe: HTMLElement;
+  private zoneSafeShown = false;
   private zoneShown = false;
   private zoneUrgent = false;
   private zoneWarnShown = false;
@@ -28,7 +30,8 @@ export class BossHud {
       <div id="boss-intro"><div class="bi-kicker"></div><div class="bi-name"></div></div>
       <div id="boss-bar">${'<div class="bbar-row"><div class="bbar-name"></div><div class="bbar-track"><div class="bbar-fill"></div></div></div>'.repeat(2)}</div>
       <div id="zone-arrow"><div class="za-tip"></div><span class="za-dist"></span></div>
-      <div id="zone-warning">⚠ 在毒圈外！快回到圈內</div>`,
+      <div id="zone-warning">⚠ 在毒圈外！快回到圈內</div>
+      <div id="zone-safe">✓ 已在安全區</div>`,
     );
     this.bannerEl = root.querySelector<HTMLElement>('#boss-banner')!;
     this.countEl = root.querySelector<HTMLElement>('#boss-countdown')!;
@@ -47,6 +50,16 @@ export class BossHud {
     this.zoneTip = this.zoneArrow.querySelector<HTMLElement>('.za-tip')!;
     this.zoneDist = this.zoneArrow.querySelector<HTMLElement>('.za-dist')!;
     this.zoneWarn = root.querySelector<HTMLElement>('#zone-warning')!;
+    this.zoneSafe = root.querySelector<HTMLElement>('#zone-safe')!;
+  }
+
+  /** 縮圈期間已經站在下一個安全區裡：角色腳下顯示綠色提示（x/y = 角色在螢幕上的位置） */
+  setZoneSafe(show: boolean, x = 0, y = 0): void {
+    if (show !== this.zoneSafeShown) {
+      this.zoneSafeShown = show;
+      this.zoneSafe.classList.toggle('visible', show);
+    }
+    if (show) this.zoneSafe.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
   }
 
   /**
