@@ -158,6 +158,8 @@ export class EnemySystem {
    * 1 = 一般屍潮，HORDE_GEN = 修發電機時叫出來的
    */
   readonly horde: Uint8Array;
+  /** 1 = 打死不給經驗（屍母的蛋孵出來的殭屍） */
+  readonly noXp: Uint8Array;
   /** 碰撞半徑（坦克、巨石巨屍比較大） */
   readonly rad: Float32Array;
   readonly yaw: Float32Array;
@@ -277,6 +279,7 @@ export class EnemySystem {
     this.state = new Uint8Array(n);
     this.kind = new Uint8Array(n);
     this.horde = new Uint8Array(n);
+    this.noXp = new Uint8Array(n);
     this.rad = new Float32Array(n);
     this.yaw = new Float32Array(n);
     this.wanderX = new Float32Array(n);
@@ -562,6 +565,7 @@ export class EnemySystem {
     this.state[i] = state;
     this.kind[i] = kind;
     this.horde[i] = horde === true ? 1 : horde ? horde : 0;
+    this.noXp[i] = 0;
     this.rad[i] = CONFIG.enemy.radius * kd.scale;
     this.yaw[i] = Math.random() * Math.PI * 2;
     this.wanderTimer[i] = 0;
@@ -609,6 +613,7 @@ export class EnemySystem {
     this.state[i] = this.state[l];
     this.kind[i] = this.kind[l];
     this.horde[i] = this.horde[l];
+    this.noXp[i] = this.noXp[l];
     this.rad[i] = this.rad[l];
     this.yaw[i] = this.yaw[l];
     this.wanderX[i] = this.wanderX[l];
