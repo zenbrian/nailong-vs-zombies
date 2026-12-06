@@ -159,7 +159,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     multipliers: { hp: 1.1, energy: 1.25, damage: 1 },
     weaponStats: {
       interval: 0.6,
-      damage: 18,
+      damage: 27, // 原 18：單體 DPS 30 → 45（散射不加光波傷害，用基礎值補）
       speed: 19,
       life: 0.42,
       shots: 1,
