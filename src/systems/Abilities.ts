@@ -77,7 +77,7 @@ export interface AbilityDef {
 }
 
 export const ABILITIES: readonly AbilityDef[] = [
-  { id: 'dmg', name: '奶泡增量', category: '攻擊', icon: '💥', describe: () => '主武器傷害 +40%' },
+  { id: 'dmg', name: '奶泡增量', category: '攻擊', icon: '💥', describe: (lv) => `主武器傷害 +${pctOf(dmgStep(lv))}` },
   { id: 'rate', name: '連發', category: '攻擊', icon: '⏩', describe: () => '主武器攻速 +15%' },
   { id: 'multi', name: '散射', category: '攻擊', icon: '🔱', describe: () => '多發射 1 顆奶泡' },
   { id: 'pierce', name: '貫穿', category: '攻擊', icon: '🎯', describe: () => '子彈多穿透 1 隻' },
@@ -189,6 +189,22 @@ export const ABILITIES: readonly AbilityDef[] = [
   },
 ];
 
+/**
+ * 奶泡增量：遞增成長（第 1 級 +15%，之後每級比上一級多 +5%）。
+ * 累積：1 級 ×1.15、3 級 ×1.6、5 級 ×2.25、8 級 ×3.6、10 級 ×4.75（原本每級固定 +40%：5 級 ×3、10 級 ×5）
+ */
+const DMG_FIRST = 0.15;
+const DMG_STEP = 0.05;
+/** 第 lv 級這一級加多少 */
+function dmgStep(lv: number): number {
+  return DMG_FIRST + DMG_STEP * Math.max(0, lv - 1);
+}
+/** 奶泡增量 lv 級時主武器傷害的總倍率 */
+export function dmgUpgradeMul(lv: number): number {
+  const n = Math.max(0, lv);
+  return 1 + DMG_FIRST * n + (DMG_STEP * n * (n - 1)) / 2;
+}
+
 export function createLevels(): AbilityLevels {
   const l = {} as AbilityLevels;
   for (const a of ABILITIES) l[a.id] = 0;
@@ -214,7 +230,7 @@ export function recomputeStats(L: AbilityLevels, t: StatTargets, fx: Specials): 
   const ws = ch.weaponStats;
   const s = t.milkShot.stats;
   // 順序：角色專屬主武器基礎值 × 角色倍率 → 普通卡等級 → 金卡倍率 → 紅卡倍率
-  s.damage = ws.damage * mul.damage * (1 + 0.4 * L.dmg);
+  s.damage = ws.damage * mul.damage * dmgUpgradeMul(L.dmg);
   s.interval = ws.interval / (1 + 0.15 * L.rate);
   s.speed = ws.speed;
   s.life = ws.life;
