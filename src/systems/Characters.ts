@@ -129,14 +129,14 @@ export const CHARACTERS: readonly CharacterDef[] = [
     multipliers: { hp: 1.35, energy: 0.9, damage: 1 },
     weaponStats: {
       interval: 0.78,
-      damage: 7.6, // 原 6.8：近距離 DPS 43.6 → 48.7（手槍的 1.2 倍），補償要貼近的風險
+      damage: 9, // 原 7.6：貼臉 DPS 48.7 → 57.7（中距離只中 1~2 顆，用單顆傷害補）
       speed: 22,
       life: 0.56,
       shots: 5,
       extraShotsPerMulti: 3, // 原 2（5→7 只 +40%，比手槍的 +100% 吃虧）；改 3 後第一張 +60%
-      spreadRad: 0.125,
-      // 散射時錐形只稍微變寬（總張角 0.5 rad，每級 +0.05；Lv5 約 ±21°），加的彈丸往錐內塞密
-      coneRad: 0.5,
+      spreadRad: 0.105, // 5 顆平均分在 0.42 rad 內
+      // 散射時錐形只稍微變寬（總張角 0.42 rad，每級 +0.05；Lv5 約 ±19°），加的彈丸往錐內塞密
+      coneRad: 0.42, // 原 0.5：收窄一點，中距離多中幾顆
       conePerMulti: 0.05,
       repeatHitMul: 0.7, // 散射加的彈丸重複打中同一隻算 70%（手槍等預設 40%）
       randomSpread: 0.04,
