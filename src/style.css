@@ -1203,6 +1203,69 @@ body::after {
   }
 }
 
+/* 音量設定視窗（主畫面、遊戲中共用；蓋在暫停畫面上面） */
+.px-icon.sliders {
+  height: 14px;
+}
+#volume-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(8, 4, 16, 0.6);
+}
+#volume-panel.visible {
+  display: flex;
+}
+.vp-box {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  width: min(360px, 100%);
+  padding: 16px 20px;
+}
+.vp-title {
+  align-self: center;
+  font-size: 18px;
+}
+.vp-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--font-text);
+  font-size: 15px;
+  color: var(--px-white);
+}
+.vp-name {
+  flex: none;
+  width: 2.6em;
+}
+.vp-row input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  accent-color: var(--px-teal);
+  cursor: pointer;
+}
+.vp-val {
+  flex: none;
+  width: 2.4em;
+  text-align: right;
+  font-family: var(--font-num);
+  font-weight: normal;
+  font-size: 11px;
+  color: var(--px-gold);
+}
+.vp-close {
+  align-self: center;
+  font-family: var(--font-text);
+  padding: 10px 30px;
+}
+
 .ts-main {
   flex: 1;
   display: flex;

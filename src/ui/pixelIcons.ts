@@ -23,6 +23,8 @@ const BOLT = ['...XXX', '..XXX.', '.XXX..', 'XXXXXX', '..XXX.', '.XXX..', '.XX..
 
 const SKULL = ['.XXXXX.', 'XXXXXXX', 'X..X..X', 'X..X..X', 'XXXXXXX', '.XXXXX.', '.X.X.X.'];
 
+const SLIDERS = ['.X..X..X.', '.X..X.XXX', 'XXX.X..X.', '.X..X..X.', '.X.XXX.X.', '.X..X..X.', '.X..X..X.'];
+
 const SOUND_ON = [
   '...XX..X.',
   '..XXX...X',
@@ -105,4 +107,5 @@ export const ICON_LOCK = pixelSvg(LOCK, '#9c8ea8', 'lock');
 export const ICON_SOUND_ON = pixelSvg(SOUND_ON, '#3ff2e0', 'sound');
 export const ICON_SOUND_OFF = pixelSvg(SOUND_OFF, '#9c8ea8', 'sound');
 export const ICON_MUSIC_ON = pixelSvg(MUSIC_ON, '#ff4fd8', 'music');
+export const ICON_SLIDERS = pixelSvg(SLIDERS, '#ffd23f', 'sliders');
 export const ICON_MUSIC_OFF = pixelSvg(MUSIC_OFF, '#9c8ea8', 'music');

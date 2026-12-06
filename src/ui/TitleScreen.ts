@@ -7,6 +7,7 @@ import {
   ICON_LOCK,
   ICON_MUSIC_OFF,
   ICON_MUSIC_ON,
+  ICON_SLIDERS,
   ICON_SKULL,
   ICON_SOUND_OFF,
   ICON_SOUND_ON,
@@ -63,6 +64,8 @@ export class TitleScreen {
   onUnlockCharacter: ((char: CharacterDef) => SaveSnapshot | null) | null = null;
   onToggleBgm: (() => void) | null = null;
   onToggleSfx: (() => void) | null = null;
+  /** 點音量設定鈕 */
+  onOpenVolume: (() => void) | null = null;
   /** 按「多人遊戲」：打開多人大廳 */
   onMultiplayer: (() => void) | null = null;
 
@@ -89,6 +92,7 @@ export class TitleScreen {
           <button type="button" class="hud-mute ts-help-btn px-box" aria-label="遊戲說明" title="遊戲說明">？說明</button>
           <button type="button" class="hud-mute ts-bgm px-box" aria-label="切換 BGM" title="關閉 BGM">${ICON_MUSIC_ON}</button>
           <button type="button" class="hud-mute ts-sfx px-box" aria-label="切換音效" title="關閉音效">${ICON_SOUND_ON}</button>
+          <button type="button" class="hud-mute ts-vol px-box" aria-label="音量設定" title="音量設定">${ICON_SLIDERS}</button>
         </div>
       </div>
 
@@ -165,6 +169,7 @@ export class TitleScreen {
     this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.bgmBtn.addEventListener('click', () => this.onToggleBgm?.());
     this.sfxBtn.addEventListener('click', () => this.onToggleSfx?.());
+    this.el.querySelector('.ts-vol')!.addEventListener('click', () => this.onOpenVolume?.());
     this.actionBtn.addEventListener('click', () => this.handleAction());
     this.el.querySelector('.ts-help-btn')!.addEventListener('click', () => this.setHelp(true));
     this.el.querySelector('.ts-help-close')!.addEventListener('click', () => this.setHelp(false));

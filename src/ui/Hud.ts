@@ -6,6 +6,7 @@ import {
   ICON_HEART,
   ICON_MUSIC_OFF,
   ICON_MUSIC_ON,
+  ICON_SLIDERS,
   ICON_SKULL,
   ICON_SOUND_OFF,
   ICON_SOUND_ON,
@@ -37,6 +38,8 @@ export class Hud {
   /** 點擊音效／配樂開關鈕時呼叫 */
   onToggleSfx: (() => void) | null = null;
   onToggleBgm: (() => void) | null = null;
+  /** 點音量設定鈕 */
+  onOpenVolume: (() => void) | null = null;
 
   setSfxMuted(muted: boolean): void {
     this.sfxBtn.classList.toggle('muted', muted);
@@ -250,6 +253,7 @@ export class Hud {
               <div class="hud-right px-box">${ICON_SKULL}<span class="kills">0</span>${ICON_CANDY}<span class="candies">0</span></div>
               <button type="button" class="hud-mute hud-bgm px-box" aria-label="切換 BGM" title="關閉 BGM">${ICON_MUSIC_ON}</button>
               <button type="button" class="hud-mute hud-sfx px-box" aria-label="切換音效" title="關閉音效">${ICON_SOUND_ON}</button>
+              <button type="button" class="hud-mute hud-vol px-box" aria-label="音量設定" title="音量設定">${ICON_SLIDERS}</button>
             </div>
             <div class="hud-diff" data-diff="easy">簡單</div>
           </div>
@@ -307,6 +311,7 @@ export class Hud {
     };
     bindToggle(this.bgmBtn, () => this.onToggleBgm?.());
     bindToggle(this.sfxBtn, () => this.onToggleSfx?.());
+    bindToggle(root.querySelector<HTMLButtonElement>('#hud .hud-vol')!, () => this.onOpenVolume?.());
   }
 
   update(p: Player, timeSec: number, kills: number, candies: number, level: number, xpFrac: number): void {
