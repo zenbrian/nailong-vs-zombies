@@ -583,7 +583,7 @@ export const CONFIG = {
       name: '推土巨屍',
       chargeFirst: 3, // 登場後幾秒第一次衝撞
       chargeCd: 5, // 原 7 → 6 → 5
-      chargeWindup: 1.0, // 地上紅色長條預警
+      chargeWindup: 0.65, // 地上紅色長條預警（原 1.0；方向一開始就鎖定，橫向閃還來得及）
       chargeWindup2: 0.6, // 狂暴時第二次衝撞的預警
       chargeMinDist: 4,
       chargeSpeed: 17,
